@@ -1,0 +1,340 @@
+-- allium: 3
+-- 31-quant-sandbox.allium
+
+-- Scope: A place where a quant runs candidate code, not yet in any release, on
+--   production inputs and the shared calculation graph, without any of it
+--   becoming official (D-090, gap review item 8).
+-- Includes: the sandbox model version registered from a commit, the sandbox
+--   request, what a sandbox result may and may not be used for, read-only
+--   sharing of a result, expiry, adoption by a later release, isolation and
+--   priority of sandbox work.
+-- Excludes:
+--   - Releasing the code: the normal path (05, 21, 24) is the only way to
+--     official use. Nothing here shortens it.
+--   - Hypothetical changes to inputs on a desk view: what-if (14). A sandbox
+--     changes the code, a what-if changes the data.
+--   - Per-user quotas and cost charging (open question, 15).
+--   - Interactive editors and notebooks: the quant works in their own tools and
+--     submits a commit.
+-- Dependencies: 01, 02, 04c, 05, 07, 23.
+--
+-- Entry (user, 2026-11-25): a quant submits a commit hash of the code
+-- repository. Veridian registers a sandbox model version whose identity is the
+-- code hash, as for any model version (02). It needs no review. Because the
+-- identity is the code, the same code carried later into a release keeps its
+-- code hash, so the nodes already computed for it are reused.
+--
+-- Data (user, 2026-11-25): a sandbox request reads production inputs the
+-- requester is already entitled to. Its results are of the data class sandbox
+-- (01): unofficial everywhere, never in a report, a publication, a sign-off or
+-- an impact basis, and never mistaken for a production figure. Candidate code
+-- is not reviewed, so it runs under the strictest isolation Veridian has
+-- (confirmed, D-091) and at the lowest queue priority.
+
+use "./01-bitemporal-data.allium" as data
+use "./02-calculation-graph.allium" as graph
+use "./05-configuration-release.allium" as cfg
+use "./07-julia-workers.allium" as workers
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum SandboxVersionState { building | ready | build_failed | withdrawn }
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- How long a sandbox result lives without use. Short, like the ephemeral
+    -- tier it lives in (23, D-066). Reuse extends it as in 23.
+    sandbox_result_ttl: Duration = 7.days
+    -- The longest a share to a colleague may last.
+    share_max_period: Duration = 14.days
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract SandboxBuild {
+    build_from_commit: (repository_ref: String, commit_hash: String) -> String
+    commit_code_hash: (repository_ref: String, commit_hash: String) -> String
+
+    @invariant BuildIsReproducible
+        -- The build of a commit is the same for the same commit, and has the
+        -- identity of the code (commit_code_hash), the same hash the code would
+        -- have in a release (02, 05). The build runs without network access and
+        -- reads only the repository named at submission.
+
+    @invariant BuildHasNoDataAccess
+        -- Building a commit reads no input version and no production data.
+}
+
+contract SandboxIsolation {
+    @invariant StrictestIsolation
+        -- A sandbox worker runs with the production worker restrictions
+        -- (network policy and system-call filter, 07), not the lighter
+        -- development ones, and with no credentials of its own.
+
+    @invariant NeverOfficial
+        -- A node, result or figure of data class sandbox is never: a reported
+        -- figure (13), a publication (06), a sign-off input (13), an impact basis
+        -- (24), a golden set (10b), a scenario set version (25), an alert
+        -- figure (13b), a P&L or limit usage figure (26, 30). The planner
+        -- refuses a production or regulatory request that would read one.
+
+    @invariant NoWriteBack
+        -- A sandbox run creates no input version of any class but sandbox, and
+        -- changes no production calculation node.
+
+    @invariant AlwaysMarkedUnofficial
+        -- Every screen, export and API answer showing a sandbox result marks it
+        -- unofficial with its code hash, as_of, known_at and the requester.
+
+    @invariant ProductionNodesAreNotRecomputed
+        -- Prerequisites that already exist as production nodes (same calc_id)
+        -- are reused as they are. A sandbox request never starts a production
+        -- recomputation or changes the memo of a production node.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- The registration of a commit as a model version for sandbox use. The
+-- ModelVersion it points to has no first_release (02) until a release adopts it.
+entity SandboxModelVersion {
+    submitted_by: data/User
+    repository_ref: String
+    commit_hash: String
+    code_hash: String
+    function_name: String
+    label: String
+    model: graph/ModelVersion?
+    registered_at: Timestamp
+    build_failure: String? when state = build_failed
+    adopted_in: cfg/ConfigurationRelease?
+    state: SandboxVersionState
+
+    transitions state {
+        building -> ready
+        building -> build_failed
+        ready -> withdrawn
+        build_failed -> withdrawn
+        terminal: withdrawn
+    }
+
+    invariant ReadyHasAModel {
+        state = ready implies model != null
+    }
+}
+
+-- A result shared read-only with a colleague. Never a copy: the colleague reads
+-- the same ephemeral node, and loses the access when the share ends.
+entity SandboxShare {
+    request: graph/CalculationRequest
+    shared_by: data/User
+    shared_with: data/User
+    valid_to: Timestamp
+    ended_at: Timestamp?
+    state: active | ended
+
+    transitions state {
+        active -> ended
+        terminal: ended
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule SubmitSandboxVersion {
+    when: SandboxVersionSubmitted(submitter, repository_ref, commit_hash, function_name, label)
+    requires: data/permitted(submitter, "sandbox.submit", repository_ref)
+    requires: not exists SandboxModelVersion{
+        submitted_by: submitter, repository_ref: repository_ref,
+        commit_hash: commit_hash, function_name: function_name, state: ready
+    }
+    ensures: SandboxModelVersion.created(
+        submitted_by: submitter,
+        repository_ref: repository_ref,
+        commit_hash: commit_hash,
+        code_hash: commit_code_hash(repository_ref, commit_hash),
+        function_name: function_name,
+        label: label,
+        registered_at: now,
+        state: building
+    )
+}
+
+-- The build is a registration like a release's (02): one ModelVersion per code
+-- hash, shared if a release or another quant already has the same code.
+rule BuildSandboxVersion {
+    when: v: SandboxModelVersion.created
+    ensures:
+        if build_succeeds(v):
+            -- Created only when no ModelVersion has this code hash yet (02).
+            v.model = graph/ModelVersion.created(
+                function_name: v.function_name,
+                version: "sandbox-" + v.code_hash,
+                code_hash: v.code_hash,
+                registered_at: now
+            )
+            v.state = ready
+        else:
+            v.state = build_failed
+            v.build_failure = build_failure_text(v)
+}
+
+-- A sandbox request: candidate code, production inputs, the requester's own
+-- entitlement on every subject. Only the requester's own sandbox versions, or
+-- ones shared by a colleague, may be used.
+rule AcceptSandboxRequest {
+    when: SandboxRequested(requester, version, subjects, as_of, known_at?)
+    let pinned = known_at ?? now
+    requires: pinned <= now
+    requires: version.state = ready
+    requires: version.submitted_by = requester
+    requires: data/permitted(requester, "sandbox.request", version.function_name)
+    requires: subjects.all(s => s.data_class in {production, sandbox}
+        and data/permitted(requester, "input.read", s))
+    requires: subjects.all(s => graph/resolvable(s, as_of, pinned))
+    ensures: graph/CalculationRequest.created(
+        requested_by: requester,
+        model: version.model,
+        subjects: subjects,
+        pinned_inputs: {},
+        data_class: sandbox,
+        as_of: as_of,
+        known_at: pinned,
+        origin_ref: "sandbox:" + version.code_hash,
+        requested_at: now,
+        status: open,
+        plan_expanded: false
+    )
+}
+
+-- A result shared with a colleague only if the colleague could read every
+-- production input behind it: sharing never widens who sees production data.
+rule ShareSandboxResult {
+    when: SandboxResultShared(sharer, request, recipient, valid_to)
+    requires: request.data_class = sandbox
+    requires: request.requested_by = sharer
+    requires: valid_to <= now + config.share_max_period
+    requires: request.subjects.all(s => data/permitted(recipient, "input.read", s))
+    ensures: SandboxShare.created(
+        request: request,
+        shared_by: sharer,
+        shared_with: recipient,
+        valid_to: valid_to,
+        state: active
+    )
+}
+
+rule EndSandboxShare {
+    when: share: SandboxShare.valid_to <= now
+    requires: share.state = active
+    ensures:
+        share.state = ended
+        share.ended_at = now
+}
+
+rule RevokeSandboxShare {
+    when: SandboxShareRevoked(user, share)
+    requires: share.state = active
+    requires: user = share.shared_by
+    ensures:
+        share.state = ended
+        share.ended_at = now
+}
+
+-- A recipient who loses the entitlement to a subject loses the share.
+-- ShareChecked is raised by the control plane for every active share whenever
+-- a role grant changes (04) and once a day.
+rule ShareLosesEntitlement {
+    when: ShareChecked(share)
+    requires: share.state = active
+    requires: not share.request.subjects.all(s => data/permitted(share.shared_with, "input.read", s))
+    ensures:
+        share.state = ended
+        share.ended_at = now
+}
+
+rule WithdrawSandboxVersion {
+    when: SandboxVersionWithdrawn(user, version)
+    requires: version.state in {ready, build_failed}
+    requires: user = version.submitted_by or data/permitted(user, "sandbox.admin", version.repository_ref)
+    ensures: version.state = withdrawn
+}
+
+-- A release that registers a model version with the same code hash adopts the
+-- sandbox version: recorded, so the quant sees which release their code reached
+-- and the nodes already computed carry over by calc_id.
+rule AdoptedByRelease {
+    when: m: graph/ModelVersion.created
+    let v = SandboxModelVersion{code_hash: m.code_hash, state: ready}
+    requires: v != null
+    requires: m.first_release != null
+    ensures: v.adopted_in = m.first_release
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor Quant {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface Sandbox {
+    facing quant: Quant
+    context version: SandboxModelVersion
+
+    exposes:
+        version.repository_ref
+        version.commit_hash
+        version.code_hash
+        version.function_name
+        version.label
+        version.state
+        version.build_failure
+        version.adopted_in
+
+    provides:
+        SandboxVersionSubmitted(quant, repository_ref, commit_hash, function_name, label)
+        SandboxRequested(quant, version, subjects, as_of, known_at?) when version.state = ready
+        SandboxResultShared(quant, request, recipient, valid_to)
+        SandboxShareRevoked(quant, share) when share.state = active
+        SandboxVersionWithdrawn(quant, version) when version.state in {ready, build_failed}
+
+    @guarantee EverythingIsAudited
+        -- Every submission, build, request, share and withdrawal is appended to
+        -- the audit chain (04c) with the commit hash, as every allowed, denied
+        -- or failed action is.
+
+    @guarantee LowestPriority
+        -- Sandbox jobs queue below development work (07, D-090) and never delay
+        -- regulatory EOD, interactive requests, recomputation of purged results
+        -- or development.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- Resolved (D-090): code enters by commit; production inputs by entitlement;
+-- results never official, ephemeral with a time to live, sharable read-only to
+-- entitled colleagues; the way out is the normal release; lowest queue priority.
+-- Resolved (D-091): sandbox workers run under the production restrictions with
+-- no credentials; results live seven days; a share lasts at most 14 days.
+open question "Per-quant quotas (concurrent jobs, CPU-hours a day) and cost charging through 15: not chosen. Without a quota one quant can fill the lowest-priority queue."
+open question "Separate sandbox compute hosts (07b): not chosen. Sandbox jobs run on the shared hosts at lowest priority under strict isolation."
+open question "How a commit is fetched: the repository access, the build host, and the largest commit or build allowed."
+open question "A result may reveal production inputs to the requester. Sharing is limited to colleagues entitled to the same inputs; should a sandbox result be marked with the highest data classification of its inputs for export and copy?"

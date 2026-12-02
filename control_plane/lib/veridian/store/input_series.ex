@@ -19,7 +19,8 @@ defmodule Veridian.Store.InputSeries do
 
     check_constraints do
       check_constraint :data_class, "data_class_known",
-        check: "data_class IN ('production', 'golden', 'synthetic', 'test', 'whatif', 'impact')",
+        check:
+          "data_class IN ('production', 'golden', 'synthetic', 'test', 'whatif', 'impact', 'sandbox')",
         message: "unknown data class"
     end
   end
@@ -30,7 +31,9 @@ defmodule Veridian.Store.InputSeries do
     attribute :schema_ref, :string, allow_nil?: false, public?: true
 
     attribute :data_class, :atom,
-      constraints: [one_of: [:production, :golden, :synthetic, :test, :whatif, :impact]],
+      constraints: [
+        one_of: [:production, :golden, :synthetic, :test, :whatif, :impact, :sandbox]
+      ],
       allow_nil?: false,
       public?: true
 

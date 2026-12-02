@@ -1,0 +1,227 @@
+-- allium: 3
+-- 30b-limit-exceptions.allium
+
+-- Scope: Temporary increases of a received limit, recorded as exceptions with
+--   an approver, a period and an expiry (D-089, gap review item 7). Part of 30.
+-- Includes: the exception record, its request and four-eyes approval, its
+--   withdrawal, its automatic expiry, the notice before expiry, and the
+--   effective limit a usage is measured against.
+-- Excludes:
+--   - The limit itself and its permanent changes: received (30). A permanent
+--     increase arrives as a new version of the limit, not as an exception.
+--   - Approving the increase in the institution's own governance: Veridian
+--     records the approval of its own users and the reference to the
+--     institution's decision, it does not replace that decision.
+-- Dependencies: 01, 01b, 13b, 28, 29, 30.
+--
+-- An exception is recorded, never silent (user, 2026-11-25): a reason, an
+-- approver other than the requester, a period with an end, and the ceiling it
+-- allows. Usage over the received limit and under the ceiling is shown as
+-- excess_approved (30); over the ceiling it is a breach. At the end of the
+-- period the received limit applies again without any action, and a usage still
+-- above it is a breach on the next publication.
+
+use "./01-bitemporal-data.allium" as data
+use "./01b-corrections.allium" as corr
+use "./13b-alerts.allium" as alerts
+use "./28-book-boundary.allium" as boundary
+use "./29-independent-price-verification.allium" as ipv
+use "./30-limits.allium" as limits
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum ExceptionState { proposed | active | expired | withdrawn }
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- The longest period an exception may cover. A longer need is a permanent
+    -- change of the limit, received from the institution.
+    max_exception_period: Duration = 90.days
+    -- An alert to the owner this long before an exception ends.
+    expiry_notice: Duration = 3.days
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+-- EffectiveLimit (effective_limit_of, overlaps_active_exception) is declared in
+-- 30, which uses it to measure; this file defines the exceptions it reads.
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+entity LimitException {
+    limit_ref: String
+    node_ref: String
+    ceiling: Decimal
+    currency: String
+    reason: String
+    -- The institution's own decision this records (committee minute, ticket).
+    approval_ref: String
+    valid_from: Timestamp
+    valid_to: Timestamp
+    requested_by: data/User
+    approved_by: data/User? when state = active | expired
+    approved_at: Timestamp? when state = active | expired
+    state: ExceptionState
+    notice_sent: Boolean
+
+    transitions state {
+        proposed -> active
+        proposed -> withdrawn
+        active -> expired
+        active -> withdrawn
+        terminal: expired, withdrawn
+    }
+
+    invariant PeriodIsBounded {
+        valid_to > valid_from and valid_to - valid_from <= config.max_exception_period
+    }
+
+    invariant CeilingExceedsTheLimit {
+        ceiling > limits/limit_value(limit_ref, valid_from, now)
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule RequestException {
+    when: ExceptionRequested(requester, limit_ref, ceiling, reason, approval_ref, valid_from, valid_to)
+    requires: data/permitted(requester, "limit.exception.request", limits/limit_node(limit_ref))
+    requires: boundary/purpose_of(limits/limit_node(limit_ref), valid_from, now) = production
+    ensures: LimitException.created(
+        limit_ref: limit_ref,
+        node_ref: limits/limit_node(limit_ref),
+        ceiling: ceiling,
+        currency: limit_currency(limit_ref),
+        reason: reason,
+        approval_ref: approval_ref,
+        valid_from: valid_from,
+        valid_to: valid_to,
+        requested_by: requester,
+        state: proposed,
+        notice_sent: false
+    )
+}
+
+-- Four-eyes: someone other than the requester, with no trading role on the
+-- node, freshly authenticated. The exception takes effect from valid_from.
+rule ApproveException {
+    when: ExceptionApproved(approver, exception)
+    requires: exception.state = proposed
+    requires: approver != exception.requested_by
+    requires: not ipv/holds_trading_role(approver, exception.node_ref, now)
+    requires: data/permitted(approver, "limit.exception.approve", exception.node_ref)
+    requires: corr/freshly_authenticated(approver)
+    requires: not limits/overlaps_active_exception(exception)
+    requires: exception.valid_to > now
+    ensures:
+        exception.state = active
+        exception.approved_by = approver
+        exception.approved_at = now
+}
+
+-- A proposal is declined, or an active exception is ended early, by the
+-- requester or by someone allowed to approve. Withdrawn at once: the effective
+-- limit falls back to the received limit from the next publication.
+rule WithdrawException {
+    when: ExceptionWithdrawn(user, exception, note)
+    requires: exception.state in {proposed, active}
+    requires: user = exception.requested_by
+        or data/permitted(user, "limit.exception.approve", exception.node_ref)
+    ensures: exception.state = withdrawn
+}
+
+rule ExpireException {
+    when: exception: LimitException.valid_to <= now
+    requires: exception.state = active
+    ensures: exception.state = expired
+}
+
+-- An ended period is never extended in place. A further period is a new request,
+-- with its own approval, so each stretch of excess has its own record.
+rule NoticeBeforeExpiry {
+    when: exception: LimitException.valid_to - config.expiry_notice <= now
+    requires: exception.state = active
+    requires: not exception.notice_sent
+    ensures:
+        exception.notice_sent = true
+        alerts/Alert.created(
+            source: rule_breach,
+            subject_ref: exception.limit_ref,
+            description: "limit exception ends soon: the received limit applies again afterwards",
+            raised_at: now,
+            owner: limits/limit_owner(exception.node_ref),
+            escalated: false,
+            alert_state: raised
+        )
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor ExceptionRequester {
+    identified_by: data/User
+}
+
+actor ExceptionApprover {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface LimitExceptions {
+    facing requester: ExceptionRequester
+    context exception: LimitException
+
+    exposes:
+        exception.limit_ref
+        exception.node_ref
+        exception.ceiling
+        exception.currency
+        exception.reason
+        exception.approval_ref
+        exception.valid_from
+        exception.valid_to
+        exception.state
+
+    provides:
+        ExceptionRequested(requester, limit_ref, ceiling, reason, approval_ref, valid_from, valid_to)
+        ExceptionWithdrawn(requester, exception, note) when exception.state in {proposed, active}
+
+    @guarantee ExceptionsStayOnRecord
+        -- An expired or withdrawn exception is kept, with who approved it and
+        -- when. The figures it covered keep the status excess_approved they
+        -- were recorded with (30), and are shown beside the exception.
+}
+
+surface ExceptionApproval {
+    facing approver: ExceptionApprover
+    context exception: LimitException
+
+    provides:
+        ExceptionApproved(approver, exception) when exception.state = proposed
+
+    @guarantee ApprovalIsIndependent
+        -- An approver is neither the requester nor anyone with a trading role
+        -- on the node.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Is there a limit above which an exception needs a second approver, or the institution's committee reference only? v1 records one approver and the reference."
+open question "An exception records a ceiling for a measure and key. Should it also allow a temporary new limit on a different measure key (for example a new bucket)? v1 only raises an existing limit."

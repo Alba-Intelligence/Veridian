@@ -13,9 +13,10 @@
 -- Principles:
 --   - A worker is an OS process supervised by Elixir; it runs one job at a
 --     time (the jobs of a bundle run one after another, D-044). A crash,
---     kill or hang affects only the jobs it held and had not yet reported,
---     which the graph retries one by one; nothing else in Veridian is
---     touched (ringfencing, D-001).
+--     kill or lost host affects only the jobs of its bundle not yet
+--     committed (D-056), which the graph retries one by one; a timeout
+--     charges only the job that timed out (D-094). Nothing else in Veridian
+--     is touched (ringfencing, D-001).
 --   - Workers are long-lived to avoid Julia start-up and compilation cost,
 --     but hold no state between jobs that could change a result.
 --   - Jobs and results travel as references plus content hashes, never as
@@ -76,7 +77,8 @@ contract WorkerIsolation {
 
     @invariant ResultWrittenBeforeReported
         -- A worker reports success only after the result payload is durably
-        -- written at result_ref; result_hash is computed on the canonical form.
+        -- written at result_ref and atomically: a reader sees the whole payload
+        -- or none; result_hash is computed on the canonical form.
 }
 
 contract TestDoubles {
@@ -108,9 +110,25 @@ contract JobGranularity {
     @invariant BundledDispatch
         -- model: bundled_dispatch.takeBundle
         -- Up to config.bundle_size ready nodes go to one worker in one message
-        -- and run one after another (D-044). Each node keeps its own calc_id,
-        -- memo lookup, inputs, result payload, result hash, attempt count and
-        -- completion; a bundle is never a node and has no result of its own.
+        -- and run one after another (D-044), in the order sent, each announced
+        -- when it starts (D-094). Each node keeps its own calc_id, memo lookup,
+        -- inputs, result payload, result hash, attempt count and completion; a
+        -- bundle is never a node and has no result of its own.
+
+    @invariant OrderedReports
+        -- model: bundled_dispatch.receive bundled_dispatch.receiveStarted
+        -- A worker's messages (started, result, rejection) reach the control
+        -- plane in the order it sent them: one ordered stream per worker
+        -- (D-094). An overtaking message would stop a healthy worker.
+
+    @invariant WorkerLinkNeverBlocks
+        -- The process that carries a worker's messages never waits on the
+        -- dispatcher: all it sends the dispatcher is asynchronous, in the
+        -- order received (OrderedReports). Only the dispatcher waits on a
+        -- worker link, and that wait is bounded: when it runs out, the
+        -- bundle counts as not delivered (BundleNotDelivered, 07d).
+        -- Checked by control_plane/test/veridian/architecture/call_graph_test.exs,
+        -- not by a model.
 
     @invariant BatchedLedgerWrite
         -- model: bundled_dispatch.commitBundle bundled_dispatch.committedOnce
@@ -120,7 +138,8 @@ contract JobGranularity {
         -- held by the ticket; if the worker is lost first, the reported
         -- tickets are crashed like the held ones and the graph retries them,
         -- so no reported node waits for a commit that cannot happen (D-056,
-        -- found by the model).
+        -- found by the model). A worker stopped for a timeout is different:
+        -- the tickets that did not time out return to the queue (D-094).
 
     @invariant SharedObjectsCachedByContent
         -- Objects derived from shared inputs (fitted and shocked curves) may
@@ -190,12 +209,16 @@ entity WorkerProcess {
     lifecycle: starting | idle | busy | draining | stopped
     stopped_at: Timestamp when lifecycle = stopped
     stop_reason: String when lifecycle = stopped
+    -- Since when a busy worker has owed its next "started" message (D-094):
+    -- set when a bundle is sent and at each report, cleared by a start.
+    awaiting_start_since: Timestamp?
 
     transitions lifecycle {
         starting -> idle
         starting -> stopped
         idle -> busy
         idle -> draining
+        idle -> stopped
         busy -> idle
         busy -> draining
         busy -> stopped
@@ -221,6 +244,8 @@ entity JobTicket {
     enqueued_at: Timestamp
     phase: queued | assigned | reported | finished
     worker: WorkerProcess when phase = assigned | reported | finished
+    -- When the worker said it started this ticket (D-094).
+    started_at: Timestamp? when phase = assigned
     -- What the worker reported, kept until the bundle's transaction commits
     -- (D-056).
     outcome: succeeded | rejected when phase = reported
@@ -234,6 +259,7 @@ entity JobTicket {
         assigned -> finished
         assigned -> queued
         reported -> finished
+        reported -> queued
         terminal: finished
     }
 }
@@ -250,6 +276,10 @@ config {
     bundle_size: Integer = 50
     worker_memory_limit_mb: Integer = 16_384
     worker_start_timeout: Duration = 2.minutes
+    -- Longest wait for the next "started" message of a busy worker, from the
+    -- sending of its bundle or its last report. It never scales with the bundle
+    -- size (D-094).
+    start_timeout: Duration = 1.minute
     min_hosts: Integer = 1
     max_hosts: Integer = 8
     scale_out_factor: Integer = 2
@@ -353,8 +383,13 @@ surface BuildPublication {
 -- queued_count(), priority_of(node), next_tickets_for(build, limit): queue
 -- black boxes; next_tickets_for returns up to `limit` queued tickets in
 -- priority order that the build can run, and, when the plan has shared layers,
--- only those the worker's host is warm for (02e HubAwareDispatch). A requeued ticket (assigned -> queued) happens only when a build is
--- withdrawn while a job waits; its retry is still counted by the graph.
+-- only those the worker's host is warm for (02e HubAwareDispatch).
+-- next_to_start(worker): the assigned ticket the worker runs next, in the order
+-- next_tickets_for returned.
+-- A ticket is requeued (assigned or reported -> queued) when a build is withdrawn
+-- while a job waits, or when its worker is stopped for another ticket's timeout
+-- (D-094). The graph's attempt count is unchanged; the attempt log closes the
+-- earlier attempt as "requeued" at the next assignment.
 
 ------------------------------------------------------------
 -- Open Questions
@@ -365,6 +400,9 @@ surface BuildPublication {
 -- network policy + system-call filter, development = network policy only;
 -- elastic BEAM-native hosts, no GPU in v1; multithreading inside a job only
 -- with a fixed reduction order, tested for identical output.
+-- Resolved (D-090): sandbox jobs (31) queue below development; their workers
+-- run with the production restrictions (network policy and system-call
+-- filter) and no credentials.
 -- Resolved (D-037): hosts come from the bank's grid as Slurm allocations
 -- (simulated Slurm on laptops; cheap cloud Slurm later); jobs are coarse.
 -- Resolved (D-039): regulatory EOD capacity is requested with a higher

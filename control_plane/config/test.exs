@@ -20,3 +20,10 @@ config :veridian, Veridian.Repo,
 config :veridian, max_attempts: 2
 
 config :logger, level: :warning
+
+# The worker tests launch the scripted fake worker, so these values are only the
+# defaults the default launch would use.
+config :veridian, :worker,
+  build: "veridian-worker-test",
+  result_dir: Path.join(System.tmp_dir!(), "veridian-results-test"),
+  test_models: true

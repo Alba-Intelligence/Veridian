@@ -1,0 +1,342 @@
+-- allium: 3
+-- 28-book-boundary.allium
+
+-- Scope: Which positions are in the trading book and which in the banking book,
+--   and what that means for the capital calculation (D-086, gap review item 11).
+-- Includes: the designation of a book, test books, which positions a perimeter
+--   takes for which risk classes, the classification rules, the findings raised
+--   against positions whose book does not fit them, approved deviations from the
+--   presumptive list.
+-- Excludes:
+--   - Defining a book (its responsibilities, securities, limits): the institution
+--     does that in its own systems; the hierarchy arrives through 16.
+--   - Moving a book between designations: 28b.
+--   - Trading desk criteria and the desk approval of internal models (MAR12): not
+--     needed for the standardised approach.
+-- Dependencies: 01, 06, 11, 16.
+--
+-- The designation is received, never decided (user, 2026-11-22). A book is
+-- whatever the institution says it is: a set of responsibilities, securities, risk
+-- limits and so on. Veridian needs two facts about it, both versioned with the
+-- hierarchy (16): the regulatory designation (trading or banking) and the
+-- purpose (production or test). Test books can be defined at will, and carry
+-- either designation so the whole calculation can be exercised on them.
+--
+-- Simplification, by choice (user, 2026-11-22): the regulation assigns each
+-- instrument (RBC25.5 to RBC25.9, CRR Article 104), Veridian designates each
+-- book. A bank that, with its supervisor's approval, keeps an instrument that
+-- the presumptive list sends to the trading book in a banking book records that
+-- as a deviation (below). Splitting an instrument across the two books (an
+-- embedded option, RBC25.9) is the institution's booking: the two parts arrive
+-- as two positions in two books.
+--
+-- Checks inform, they never block (user, 2026-11-22). A position whose book does
+-- not fit the classification rules is calculated as its book says, and listed as
+-- a finding on the run.
+
+use "./01-bitemporal-data.allium" as data
+use "./01b-corrections.allium" as corr
+use "./06-batch-scheduling.allium" as batch
+use "./16-trade-and-reference-data.allium" as ref
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum RegulatoryBook { trading | banking }
+
+enum BookPurpose { production | test }
+
+-- must_trading: the regulation puts the instrument in the trading book.
+-- must_banking: the regulation keeps it out of the trading book.
+-- presumed_trading: in the trading book unless the supervisor approved a deviation.
+enum ClassificationKind { must_trading | must_banking | presumed_trading }
+
+enum RiskClass { general_interest_rate | credit_spread | equity | fx | commodity | default_risk }
+
+enum FindingKind { mandatory_conflict | presumption_conflict }
+
+enum FindingState { open | explained }
+
+enum DeviationState { proposed | active | withdrawn }
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract BookDesignation {
+    designation_of: (book_ref: String, as_of: Timestamp, known_at: Timestamp) -> RegulatoryBook
+    purpose_of: (book_ref: String, as_of: Timestamp, known_at: Timestamp) -> BookPurpose
+    designation_series: (book_ref: String) -> data/InputSeries
+
+    @invariant DesignationIsVersioned
+        -- Designation and purpose are attributes of the book in the hierarchy
+        -- (16), versioned bitemporally like the rest. A run uses the designation
+        -- in force at its as_of, as known at its cut-off, so a past run is
+        -- reproduced with the designation it had.
+
+    @invariant OneDesignationPerBook
+        -- A book has one designation and one purpose at any as_of.
+}
+
+contract PositionClassification {
+    classes_of: (position_ref: String, as_of: Timestamp) -> Set<String>
+    active_deviation: (security_ref: String, class_key: String) -> PresumptionDeviation
+
+    @invariant ClassesComeFromStaticData
+        -- Which classification classes a position falls into (listed equity,
+        -- unlisted equity, market-making, correlation trading, retail and
+        -- SME credit, fund equity and so on) is decided by Julia from the
+        -- position, its security and its booking attributes, as payload meaning
+        -- (D-018). The rules below only say what each class implies.
+}
+
+contract BoundaryInPerimeters {
+    in_scope: (position_ref: String, risk_class: RiskClass, perimeter_ref: String, as_of: Timestamp) -> Boolean
+
+    @invariant TradingBookTakesEveryRiskClass
+        -- reg: MAR11.1
+        -- reg: RBC25.1
+        -- A trading book position is in a perimeter for every risk class of the
+        -- approach.
+
+    @invariant BankingBookTakesFxAndCommodityOnly
+        -- reg: MAR11.1
+        -- A banking book position is in a perimeter for foreign exchange and
+        -- commodity risk only, and for no other risk class.
+
+    @invariant TestBooksNeverInAPerimeter
+        -- A position in a test book is in no regulatory perimeter and in no
+        -- report. It is excluded automatically and listed on the run among its
+        -- excluded positions (16, ExcludedPositionsListed) with the reason
+        -- "test book". Desk views and what-if (14) may include it.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- One line of the classification rules, a configuration artefact in a release
+-- (05): four-eyes, versioned, its hash recorded on each finding.
+entity ClassificationRule {
+    class_key: String
+    kind: ClassificationKind
+    -- The regulatory text the line transcribes, e.g. "RBC25.9(4)".
+    source_paragraph: String
+    policy_hash: String
+}
+
+-- A position whose book does not fit the classification rules, found when a run
+-- is planned and listed with the run's excluded positions.
+entity DesignationFinding {
+    run: batch/BatchRun
+    position_ref: String
+    book_ref: String
+    book_designation: RegulatoryBook
+    rule: ClassificationRule
+    kind: FindingKind
+    state: FindingState
+    deviation: PresumptionDeviation? when state = explained
+    found_at: Timestamp
+
+    transitions state {
+        open -> explained
+        terminal: explained
+    }
+
+    invariant OnlyPresumptionsAreExplained {
+        state = explained implies kind = presumption_conflict
+    }
+}
+
+-- A supervisor-approved deviation from the presumptive list: an instrument the
+-- list sends to the trading book that the bank holds in a banking book.
+-- Deviations are documented in detail and on an ongoing basis (RBC25.10).
+entity PresumptionDeviation {
+    security_ref: String
+    class_key: String
+    supervisor_approval_ref: String
+    evidence_ref: String
+    valid_from: Timestamp
+    proposed_by: data/User
+    approved_by: data/User when state = active | withdrawn
+    state: DeviationState
+
+    transitions state {
+        proposed -> active
+        active -> withdrawn
+        terminal: withdrawn
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- The planner reports a position whose book fits none of the rules for its
+-- classes (D-018, as for excluded positions in 16).
+-- A mandatory rule cannot be explained away: it is always an open finding.
+rule RecordMandatoryConflict {
+    when: MandatoryConflictFound(run, position_ref, book_ref, designation, rule)
+    requires: rule.kind in {must_trading, must_banking}
+    ensures:
+        DesignationFinding.created(
+            run: run,
+            position_ref: position_ref,
+            book_ref: book_ref,
+            book_designation: designation,
+            rule: rule,
+            kind: mandatory_conflict,
+            state: open,
+            found_at: now
+        )
+}
+
+-- A banking book position of a presumed-trading class with no approved deviation.
+-- reg: RBC25.9
+-- reg: RBC25.10
+-- reg: CRR.Art104
+rule RecordUnexplainedPresumption {
+    when: PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+    requires: rule.kind = presumed_trading
+    requires: not exists PresumptionDeviation{security_ref: security_ref, class_key: rule.class_key, state: active}
+    ensures:
+        DesignationFinding.created(
+            run: run,
+            position_ref: position_ref,
+            book_ref: book_ref,
+            book_designation: banking,
+            rule: rule,
+            kind: presumption_conflict,
+            state: open,
+            found_at: now
+        )
+}
+
+-- The same, with an active deviation on record: listed, and explained by it.
+rule RecordExplainedPresumption {
+    when: PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+    requires: rule.kind = presumed_trading
+    requires: exists PresumptionDeviation{security_ref: security_ref, class_key: rule.class_key, state: active}
+    ensures:
+        DesignationFinding.created(
+            run: run,
+            position_ref: position_ref,
+            book_ref: book_ref,
+            book_designation: banking,
+            rule: rule,
+            kind: presumption_conflict,
+            state: explained,
+            deviation: active_deviation(security_ref, rule.class_key),
+            found_at: now
+        )
+}
+
+-- Open findings use the review of flagged runs that 06 already has (D-029): the
+-- schedule owner looks within one business day. The figures are not held back.
+rule FlagRunForOpenFindings {
+    when: finding: DesignationFinding.created
+    requires: finding.state = open
+    requires: not finding.run.review_flag
+    ensures:
+        finding.run.review_flag = true
+        finding.run.review_reason = "positions in books that do not fit the classification rules"
+}
+
+rule ProposeDeviation {
+    when: DeviationProposed(compliance, security_ref, class_key, supervisor_approval_ref, evidence_ref, valid_from)
+    requires: data/permitted(compliance, "book.deviation.propose", security_ref)
+    ensures: PresumptionDeviation.created(
+        security_ref: security_ref,
+        class_key: class_key,
+        supervisor_approval_ref: supervisor_approval_ref,
+        evidence_ref: evidence_ref,
+        valid_from: valid_from,
+        proposed_by: compliance,
+        state: proposed
+    )
+}
+
+-- The second person is not the proposer (four-eyes, 04).
+rule ApproveDeviation {
+    when: DeviationApproved(approver, deviation)
+    requires: deviation.state = proposed
+    requires: approver != deviation.proposed_by
+    requires: data/permitted(approver, "book.deviation.approve", deviation.security_ref)
+    requires: corr/freshly_authenticated(approver)
+    ensures:
+        deviation.state = active
+        deviation.approved_by = approver
+}
+
+rule WithdrawDeviation {
+    when: DeviationWithdrawn(compliance, deviation, reason)
+    requires: deviation.state = active
+    requires: data/permitted(compliance, "book.deviation.withdraw", deviation.security_ref)
+    ensures: deviation.state = withdrawn
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor BookCompliance {
+    identified_by: data/User
+}
+
+actor PlanningWorker {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface DeviationRegister {
+    facing compliance: BookCompliance
+    context deviation: PresumptionDeviation
+
+    exposes:
+        deviation.security_ref
+        deviation.class_key
+        deviation.supervisor_approval_ref
+        deviation.evidence_ref
+        deviation.valid_from
+        deviation.state
+
+    provides:
+        DeviationProposed(compliance, security_ref, class_key, supervisor_approval_ref, evidence_ref, valid_from)
+        DeviationApproved(compliance, deviation) when deviation.state = proposed
+        DeviationWithdrawn(compliance, deviation, reason) when deviation.state = active
+
+    @guarantee DeviationsAreDocumented
+        -- reg: RBC25.10
+        -- Every deviation names the supervisor's approval and the evidence, and
+        -- is kept after withdrawal, so a past run shows which deviation
+        -- explained which finding.
+}
+
+surface BoundaryPlanning {
+    facing worker: PlanningWorker
+    context finding: DesignationFinding
+
+    provides:
+        MandatoryConflictFound(run, position_ref, book_ref, designation, rule)
+        PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+
+    @guarantee FindingsTravelWithTheRun
+        -- The findings are part of the planner's result, so they are hashed, kept
+        -- and shown on the run, its sign-off and its exports, like the excluded
+        -- positions of 16.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- Resolved (user, 2026-11-22): designation per book, versioned; checks flag and
+-- never block; test books have a purpose and never reach a regulatory
+-- perimeter.
+open question "The CRR equivalent of MAR11.1 (foreign exchange and commodity risk of non-trading book positions): which Article 325 point applies per approach, to be cited when spec 22 is mapped?"
+open question "A trading book position of a must_banking class: is a hedge fund position a derogation under CRR Article 104(5) a deviation of its own kind, or an exception in the rule table?"
+open question "Net short credit and equity positions in the banking book (RBC25.6(2), CRR Article 104(2)(b)) depend on the sign of the bank's whole position per issuer. Julia derives it from the position set, so which run input carries it?"

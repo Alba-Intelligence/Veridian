@@ -3,24 +3,28 @@
 // Bundled dispatch of spec 07 (D-044, D-045) as a transition system.
 //
 // What is modelled: nodes (one calculation per position), the control plane's
-// tickets and its view of each worker, the worker processes, reports in
-// flight, heartbeat-based loss declaration (including a false timeout: the
-// process is alive but declared lost), process death, and one ledger
-// transaction per bundle.
+// tickets and its view of each worker, the worker processes, "started" messages
+// and reports in flight, heartbeat-based loss declaration (including a false
+// timeout: the process is alive but declared lost), compute and start timeouts
+// (D-094), process death, and one ledger transaction per bundle.
 //
 // What is not modelled: priorities beyond "lowest id first", build
-// compatibility, memo hits, time, backpressure, host presence, recycling.
+// compatibility, memo hits, clocks (a timeout may fire at any moment),
+// backpressure, host presence, recycling.
 // A ticket is the same whatever its purpose (D-071): a recomputation ticket
 // (a purged payload to rebuild, 02c) is held, reported, committed and lost like
 // a computation ticket; only the event the graph receives at the end differs, and
 // that is outside this model.
 //
-// Two instances at the bottom. `dispatch` is the behaviour of spec 07 (D-056):
-// when a worker is declared lost, its held tickets and its reported but
-// uncommitted tickets return to the queue. `dispatch_mutant_no_reap` switches
-// the second part off. It is NOT behaviour of the system: it is a negative
-// control, kept so that the gate can show that `noOrphanedReport` still
-// detects the stranded-report bug the first version of the spec had.
+// Three instances at the bottom. `dispatch` is the behaviour of spec 07: when
+// a worker is declared lost, its held tickets and its reported but uncommitted
+// tickets return to the queue (D-056), and each is charged an attempt; when it
+// is stopped for a timeout, only the ticket that timed out is charged (D-094).
+// The other two are NOT behaviour of the system: they are negative controls.
+// `dispatch_mutant_no_reap` leaves reported tickets behind, so that the gate can
+// show that `noOrphanedReport` still detects the stranded-report bug the first
+// version of the spec had. `dispatch_mutant_charge_all` charges every ticket on
+// a timeout and must break `bystanderUncharged`.
 
 module bundled_dispatch {
   const NODES: Set[int]
@@ -29,6 +33,7 @@ module bundled_dispatch {
   const MAX_ATTEMPTS: int           // crashes a node may take before it fails
   const REAP_UNCOMMITTED: bool      // true in the system; false only in the mutant
   const MAX_FAULTS: int             // process deaths plus loss declarations per run
+  const REFUND_BYSTANDERS: bool     // true in the system; false only in a mutant
 
   type NodeSt = | Queued | Assigned | Reported | Complete | Failed
   type Life = | Idle | Busy | Stopped
@@ -41,11 +46,15 @@ module bundled_dispatch {
   var cpLive: str -> bool           // false once the host is declared lost
   var commits: int -> int           // ledger commits per node
   var everComplete: Set[int]
+  var cpStarted: int -> bool        // the worker reported the ticket started
+  var blamed: int -> int            // ghost: losses the node is charged with
 
   // Worker side and the wire.
   var procAlive: str -> bool
   var wHeld: str -> Set[int]        // bundle the process still has to run
   var inflight: Set[(str, int)]     // results sent, not yet received
+  var wRun: str -> int              // node the process is running, -1 when none
+  var startMsgs: Set[(str, int)]    // "started" sent, not yet received
 
   // ------------------------------------------------------------
   // Helpers
@@ -83,6 +92,10 @@ module bundled_dispatch {
     procAlive' = WORKERS.mapBy(w => true),
     wHeld' = WORKERS.mapBy(w => Set()),
     inflight' = Set(),
+    cpStarted' = NODES.mapBy(n => false),
+    blamed' = NODES.mapBy(n => 0),
+    wRun' = WORKERS.mapBy(w => -1),
+    startMsgs' = Set(),
   }
 
   // AssignJob: an idle worker takes up to BUNDLE queued nodes, lowest id first.
@@ -100,32 +113,75 @@ module bundled_dispatch {
       wHeld' = wHeld.set(w, take),
       attempts' = attempts, cpLive' = cpLive, commits' = commits,
       everComplete' = everComplete, procAlive' = procAlive, inflight' = inflight,
+      cpStarted' = cpStarted, blamed' = blamed, wRun' = wRun, startMsgs' = startMsgs,
     }
   }
 
-  // The worker process finishes one node of its bundle and sends the result.
+  // The worker starts the next node of its bundle and says so (D-094).
+  action workerStarts(w: str, n: int): bool = all {
+    procAlive.get(w),
+    wRun.get(w) == -1,
+    wHeld.get(w).contains(n),
+    wHeld.get(w).forall(m => n <= m),
+    wRun' = wRun.set(w, n),
+    startMsgs' = startMsgs.union(Set((w, n))),
+    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
+    life' = life, cpLive' = cpLive, commits' = commits,
+    everComplete' = everComplete, procAlive' = procAlive, wHeld' = wHeld,
+    inflight' = inflight, cpStarted' = cpStarted, blamed' = blamed,
+  }
+
+  // The control plane receives "started". Ignored from a worker declared lost,
+  // for a ticket it no longer holds, or while another ticket counts as running.
+  // spec: 07d-job-dispatch#JobStarted, 07-julia-workers#OrderedReports
+  action receiveStarted(w: str, n: int): bool = all {
+    startMsgs.contains((w, n)),
+    // One ordered stream per worker; within a bundle, id order is send order.
+    not(inflight.exists(p => p._1 == w and p._2 < n)),
+    startMsgs' = startMsgs.exclude(Set((w, n))),
+    cpStarted' =
+      if (cpLive.get(w) and nodeSt.get(n) == Assigned and nodeWorker.get(n) == w
+          and assignedTo(w).forall(m => not(cpStarted.get(m))))
+        cpStarted.set(n, true)
+      else cpStarted,
+    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
+    life' = life, cpLive' = cpLive, commits' = commits,
+    everComplete' = everComplete, procAlive' = procAlive, wHeld' = wHeld,
+    inflight' = inflight, blamed' = blamed, wRun' = wRun,
+  }
+
+  // The worker process finishes the node it is running and sends the result.
   action workerFinishes(w: str, n: int): bool = all {
     procAlive.get(w),
+    wRun.get(w) == n,
     wHeld.get(w).contains(n),
+    wRun' = wRun.set(w, -1),
     wHeld' = wHeld.set(w, wHeld.get(w).exclude(Set(n))),
     inflight' = inflight.union(Set((w, n))),
     nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
     life' = life, cpLive' = cpLive, commits' = commits,
     everComplete' = everComplete, procAlive' = procAlive,
+    cpStarted' = cpStarted, blamed' = blamed, startMsgs' = startMsgs,
   }
 
   // The control plane receives a result. A result from a worker declared lost,
   // or for a ticket it no longer holds, is ignored (LivenessFromHeartbeat).
   // spec: 07d-job-dispatch#JobSucceeds, 07b-compute-hosts#LivenessFromHeartbeat
-  action receive(w: str, n: int): bool = all {
-    inflight.contains((w, n)),
-    inflight' = inflight.exclude(Set((w, n))),
-    nodeSt' = if (cpLive.get(w) and nodeSt.get(n) == Assigned and nodeWorker.get(n) == w)
-                nodeSt.set(n, Reported)
-              else nodeSt,
-    nodeWorker' = nodeWorker, attempts' = attempts, life' = life,
-    cpLive' = cpLive, commits' = commits, everComplete' = everComplete,
-    procAlive' = procAlive, wHeld' = wHeld,
+  // spec: 07-julia-workers#OrderedReports
+  action receive(w: str, n: int): bool = {
+    val accepted =
+      cpLive.get(w) and nodeSt.get(n) == Assigned and nodeWorker.get(n) == w
+    all {
+      inflight.contains((w, n)),
+      not(startMsgs.exists(p => p._1 == w and p._2 <= n)),
+      inflight' = inflight.exclude(Set((w, n))),
+      nodeSt' = if (accepted) nodeSt.set(n, Reported) else nodeSt,
+      cpStarted' = if (accepted) cpStarted.set(n, false) else cpStarted,
+      nodeWorker' = nodeWorker, attempts' = attempts, life' = life,
+      cpLive' = cpLive, commits' = commits, everComplete' = everComplete,
+      procAlive' = procAlive, wHeld' = wHeld,
+      blamed' = blamed, wRun' = wRun, startMsgs' = startMsgs,
+    }
   }
 
   // BatchedLedgerWrite: once every ticket of the bundle is reported, the
@@ -145,6 +201,7 @@ module bundled_dispatch {
       life' = life.set(w, Idle),
       nodeWorker' = nodeWorker, attempts' = attempts, cpLive' = cpLive,
       procAlive' = procAlive, wHeld' = wHeld, inflight' = inflight,
+      cpStarted' = cpStarted, blamed' = blamed, wRun' = wRun, startMsgs' = startMsgs,
     }
   }
 
@@ -156,13 +213,15 @@ module bundled_dispatch {
     faultCount < MAX_FAULTS,
     procAlive' = procAlive.set(w, false),
     wHeld' = wHeld.set(w, Set()),
+    wRun' = wRun.set(w, -1),
     nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
     life' = life, cpLive' = cpLive, commits' = commits,
     everComplete' = everComplete, inflight' = inflight,
+    cpStarted' = cpStarted, blamed' = blamed, startMsgs' = startMsgs,
   }
 
-  // Heartbeat timeout: the host is declared lost. This is enabled whether or
-  // not the process is really dead (false timeout).
+  // Heartbeat timeout: the worker is declared lost, and every ticket it hits is
+  // charged. Enabled whether or not the process is really dead (false timeout).
   // spec: 07b-compute-hosts#HostSilent, 07b-compute-hosts#HostLost
   // spec: 07d-job-dispatch#WorkerDies
   action declareLost(w: str): bool = all {
@@ -176,8 +235,59 @@ module bundled_dispatch {
       else nodeSt.get(n)),
     attempts' = NODES.mapBy(n => if (hit(w, n)) attempts.get(n) + 1 else attempts.get(n)),
     nodeWorker' = NODES.mapBy(n => if (hit(w, n)) "" else nodeWorker.get(n)),
+    cpStarted' = NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
+    blamed' = NODES.mapBy(n => if (hit(w, n)) blamed.get(n) + 1 else blamed.get(n)),
     commits' = commits, everComplete' = everComplete,
     procAlive' = procAlive, wHeld' = wHeld, inflight' = inflight,
+    wRun' = wRun, startMsgs' = startMsgs,
+  }
+
+  // A timeout stops the worker (D-093). The ticket that timed out, c, is charged;
+  // every other ticket it hits returns to the queue uncharged (D-094).
+  action stopFor(w: str, c: int): bool = {
+    val charged = NODES.filter(n => hit(w, n) and (n == c or not(REFUND_BYSTANDERS)))
+    all {
+      cpLive' = cpLive.set(w, false),
+      life' = life.set(w, Stopped),
+      nodeSt' = NODES.mapBy(n =>
+        if (charged.contains(n))
+          (if (attempts.get(n) + 1 >= MAX_ATTEMPTS) Failed else Queued)
+        else if (hit(w, n)) Queued
+        else nodeSt.get(n)),
+      attempts' = NODES.mapBy(n =>
+        if (charged.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
+      blamed' = blamed.set(c, blamed.get(c) + 1),
+      nodeWorker' = NODES.mapBy(n => if (hit(w, n)) "" else nodeWorker.get(n)),
+      cpStarted' = NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
+      commits' = commits, everComplete' = everComplete, procAlive' = procAlive,
+      wHeld' = wHeld, wRun' = wRun, inflight' = inflight, startMsgs' = startMsgs,
+    }
+  }
+
+  // The running ticket is past compute_timeout.
+  // spec: 07d-job-dispatch#ComputationTimeoutKillsWorker
+  // spec: 07d-job-dispatch#RecomputationTimeoutKillsWorker
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  action computeTimeout(w: str, c: int): bool = all {
+    cpLive.get(w),
+    faultCount < MAX_FAULTS,
+    nodeSt.get(c) == Assigned,
+    nodeWorker.get(c) == w,
+    cpStarted.get(c),
+    stopFor(w, c),
+  }
+
+  // Nothing started within start_timeout: the ticket due next is charged.
+  // spec: 07d-job-dispatch#WorkerStartTimesOut
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  action startTimeout(w: str, c: int): bool = all {
+    cpLive.get(w),
+    faultCount < MAX_FAULTS,
+    life.get(w) == Busy,
+    assignedTo(w).contains(c),
+    assignedTo(w).forall(m => c <= m),
+    assignedTo(w).forall(m => not(cpStarted.get(m))),
+    stopFor(w, c),
   }
 
   action step = {
@@ -185,11 +295,35 @@ module bundled_dispatch {
     nondet n = NODES.oneOf()
     any {
       takeBundle(w),
+      workerStarts(w, n),
+      receiveStarted(w, n),
       workerFinishes(w, n),
       receive(w, n),
       commitBundle(w),
       procDies(w),
       declareLost(w),
+      computeTimeout(w, n),
+      startTimeout(w, n),
+    }
+  }
+
+  // The same actions with rarer faults: runs stay long enough for a loss to
+  // meet a held report. For the spec gate only; replay traces use `step`.
+  action deepStep = {
+    nondet w = WORKERS.oneOf()
+    nondet n = NODES.oneOf()
+    nondet k = 1.to(12).oneOf()
+    any {
+      takeBundle(w),
+      workerStarts(w, n),
+      receiveStarted(w, n),
+      workerFinishes(w, n),
+      receive(w, n),
+      commitBundle(w),
+      all { k == 1, procDies(w) },
+      all { k == 1, declareLost(w) },
+      all { k <= 6, computeTimeout(w, n) },
+      all { k <= 6, startTimeout(w, n) },
     }
   }
 
@@ -211,9 +345,18 @@ module bundled_dispatch {
   val assignedToLive = NODES.forall(n =>
     if (nodeSt.get(n) == Assigned) cpLive.get(nodeWorker.get(n)) else true)
 
+  // The workers run a bundle one node at a time (BundledDispatch).
+  val oneRunning = WORKERS.forall(w =>
+    assignedTo(w).filter(n => cpStarted.get(n)).size() <= 1)
+
   val safety = and {
     bundleWithinLimit, completeStaysComplete, committedOnce, assignedToLive,
+    oneRunning,
   }
+
+  // A node is charged only for its own timeouts and for lost workers (D-094).
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  val bystanderUncharged = NODES.forall(n => attempts.get(n) == blamed.get(n))
 
   // No node is stuck waiting for a ledger commit that cannot happen.
   val noOrphanedReport = NODES.forall(n =>
@@ -223,6 +366,67 @@ module bundled_dispatch {
   // violated; the violation is the example run that shows the protocol works.
   val notAllSettled = not(NODES.forall(n =>
     nodeSt.get(n) == Complete or nodeSt.get(n) == Failed))
+
+  // ------------------------------------------------------------
+  // Scenarios
+  // ------------------------------------------------------------
+
+  // D-056: a worker is lost holding one reported and one assigned node; both
+  // return to the queue and another worker completes them. Random runs rarely
+  // reach this (faults tend to come before any report), so it is stated here.
+  // It must fail in the mutant without the reap.
+  run lossWithReportTest =
+    init
+      .then(takeBundle("w1"))
+      .then(workerStarts("w1", 0))
+      .then(receiveStarted("w1", 0))
+      .then(workerFinishes("w1", 0))
+      .then(receive("w1", 0))
+      .then(declareLost("w1"))
+      .expect(nodeSt.get(0) == Queued and nodeSt.get(1) == Queued)
+      .then(takeBundle("w2"))
+      .then(workerStarts("w2", 0))
+      .then(receiveStarted("w2", 0))
+      .then(workerFinishes("w2", 0))
+      .then(receive("w2", 0))
+      .then(workerStarts("w2", 1))
+      .then(receiveStarted("w2", 1))
+      .then(workerFinishes("w2", 1))
+      .then(receive("w2", 1))
+      .then(commitBundle("w2"))
+      .expect(safety and noOrphanedReport)
+
+  // D-094: the second node hangs after the first is reported. Only the second is
+  // charged; both return to the queue and another worker completes them.
+  run timeoutWithReportTest =
+    init
+      .then(takeBundle("w1"))
+      .then(workerStarts("w1", 0))
+      .then(receiveStarted("w1", 0))
+      .then(workerFinishes("w1", 0))
+      .then(receive("w1", 0))
+      .then(workerStarts("w1", 1))
+      .then(receiveStarted("w1", 1))
+      .then(computeTimeout("w1", 1))
+      .expect(nodeSt.get(0) == Queued and attempts.get(0) == 0 and attempts.get(1) == 1)
+      .then(takeBundle("w2"))
+      .then(workerStarts("w2", 0))
+      .then(receiveStarted("w2", 0))
+      .then(workerFinishes("w2", 0))
+      .then(receive("w2", 0))
+      .then(workerStarts("w2", 1))
+      .then(receiveStarted("w2", 1))
+      .then(workerFinishes("w2", 1))
+      .then(receive("w2", 1))
+      .then(commitBundle("w2"))
+      .expect(safety and noOrphanedReport and bystanderUncharged)
+
+  // D-094: nothing starts, so the first node is charged and the second is not.
+  run startTimeoutTest =
+    init
+      .then(takeBundle("w1"))
+      .then(startTimeout("w1", 0))
+      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued)
 }
 
 module dispatch_mutant_no_reap {
@@ -232,7 +436,8 @@ module dispatch_mutant_no_reap {
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
     REAP_UNCOMMITTED = false,
-    MAX_FAULTS = 2
+    MAX_FAULTS = 2,
+    REFUND_BYSTANDERS = true
   ).*
 }
 
@@ -243,6 +448,19 @@ module dispatch {
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
     REAP_UNCOMMITTED = true,
-    MAX_FAULTS = 2
+    MAX_FAULTS = 2,
+    REFUND_BYSTANDERS = true
+  ).*
+}
+
+module dispatch_mutant_charge_all {
+  import bundled_dispatch(
+    NODES = Set(0, 1, 2, 3, 4),
+    WORKERS = Set("w1", "w2"),
+    BUNDLE = 2,
+    MAX_ATTEMPTS = 2,
+    REAP_UNCOMMITTED = true,
+    MAX_FAULTS = 2,
+    REFUND_BYSTANDERS = false
   ).*
 }

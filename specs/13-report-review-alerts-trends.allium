@@ -121,13 +121,17 @@ rule RecordFigure {
 }
 
 -- A signer is never the person who requested the run (e.g. the operator who
--- asked for a restatement): production and approval stay separate.
+-- asked for a restatement): production and approval stay separate. A run the
+-- schedule requested itself (06, its service identity) is also closed to the
+-- schedule's owner, for either signature (D-091).
 rule SignOffReport {
     when: ReportSignedOff(signer, signoff)
     requires: signoff.signoff in {awaiting_signoff, partly_signed}
     requires: data/permitted(signer, "report.signoff", signoff.publication.run.schedule.name)
     requires: data/freshly_authenticated(signer)
     requires: signer != signoff.publication.run.requested_by
+    requires: signoff.publication.run.requested_by = signoff.publication.run.schedule.run_as
+        implies signer != signoff.publication.run.schedule.owner
     requires: signoff.signoff = awaiting_signoff or signer != signoff.first_signer
     -- Completeness (16, D-042): every material reconciliation break
     -- affecting this publication is at least explained.

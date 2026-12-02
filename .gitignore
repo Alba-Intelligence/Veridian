@@ -1,10 +1,25 @@
+# Devenv
 .devenv*
-# Build output of the Elixir control plane.
-control_plane/_build/
-control_plane/deps/
+devenv.lock
 devenv.local.nix
 devenv.local.yaml
+
+# direnv
 .direnv
+
+# Local environment and secrets
 .env
 .env.*
 !.env.example
+
+.claude
+.stignore
+.stfolder
+
+# pre-commit
+.pre-commit-config.yaml
+
+# Private
+docs/communications/*
+
+

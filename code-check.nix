@@ -80,6 +80,11 @@ in
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
+    # The Julia worker the :julia tests launch (same offline instantiation as
+    # veridian-julia-test). Offline: a package missing from the depot is an
+    # error, never a download (downloads need the user's approval).
+    export JULIA_PKG_OFFLINE=true
+    julia --project="$DEVENV_ROOT/julia/VeridianWorker" -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
     nice -n 10 mix test
   '';
 
@@ -99,7 +104,12 @@ in
   # independent Python generator, property tests, Aqua and JET.
   scripts.veridian-julia-test.exec = ''
     set -eu
+    export JULIA_PKG_OFFLINE=true
     cd "$DEVENV_ROOT/julia/VeridianCanonical"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    julia --project=test test/runtests.jl
+    cd "$DEVENV_ROOT/julia/VeridianWorker"
+    julia --project=. -e 'using Pkg; Pkg.instantiate()'
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     julia --project=test test/runtests.jl
   '';
@@ -128,6 +138,80 @@ in
     # Bytewise file order, as the test sorts them (the shell glob is locale-sorted).
     ls models/calc_graph*.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/calc_graph.models.sha256"
+    # Dispatch (D-044, D-056, D-092): random runs of the bundled model, and one
+    # violating run of the mutant that drops the reaping of reported tickets.
+    # Quint exits non-zero on the violation, by design; that exit is tolerated
+    # only when the trace file was written.
+    dout="$out/bundled_dispatch"
+    mout="$out/bundled_dispatch_mutant"
+    mkdir -p "$dout" "$mout"
+    find "$dout" "$mout" -name '*.itf.json' -delete
+    quint run models/bundled_dispatch.qnt --main=dispatch \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261201 \
+      --out-itf="$dout/trace_{seq}.itf.json" --mbt > /dev/null
+    if log="$(quint run models/bundled_dispatch.qnt --main=dispatch_mutant_no_reap \
+      --step=deepStep --invariant=noOrphanedReport --max-steps=40 --max-samples=20000 --seed=222 \
+      --out-itf="$mout/trace_{seq}.itf.json" --mbt 2>&1)"; then
+      echo "UNEXPECTED: no violation in the dispatch mutant" >&2
+      exit 1
+    fi
+    case "$log" in
+      *"[violation]"*) echo "expected violation: noOrphanedReport in dispatch_mutant_no_reap" ;;
+      *) echo "$log" >&2; echo "FAILED: the dispatch mutant did not run to a violation" >&2; exit 1 ;;
+    esac
+    if [ ! -e "$mout/trace_0.itf.json" ]; then
+      echo "no mutant trace written" >&2
+      exit 1
+    fi
+    sout="$out/bundled_dispatch_scenarios"
+    mkdir -p "$sout"
+    find "$sout" -name '*.itf.json' -delete
+    for name in lossWithReportTest timeoutWithReportTest startTimeoutTest; do
+      tmp="$(mktemp -d)"
+      quint test models/bundled_dispatch.qnt --main=dispatch --match="$name" \
+        --out-itf="$tmp/{test}.itf.json" > /dev/null
+      for f in "$tmp"/*.itf.json; do
+        n="''${f##*::}"
+        cp "$f" "$sout/$n"
+      done
+      rm -r "$tmp"
+    done
+    ls models/bundled_dispatch.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+      > "$out/bundled_dispatch.models.sha256"
+    # Dispatch with the ledger split (spec 07d, 02b; D-095): random runs of the
+    # behaviour with deepStep, so that runs settle, and one violating run per
+    # mutant that removes a control, witnessed by the property that guards it
+    # (as in veridian-quint-check). mutant no_held_back has no violated property
+    # (its witness holds), so its fixture is run 1 of the seed below, which
+    # refuses a node and frees room: the replay must diverge there.
+    lout="$out/dispatch_ledger"
+    lmout="$out/dispatch_ledger_mutants"
+    mkdir -p "$lout" "$lmout"
+    find "$lout" "$lmout" -name '*.itf.json' -delete
+    quint run models/dispatch_ledger.qnt --main=dispatch_ledger --step=deepStep \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
+      --out-itf="$lout/trace_{seq}.itf.json" --mbt > /dev/null
+    lmut() {
+      name="$1" prop="$2" seed="$3"
+      if log="$(quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_$name \
+        --invariant="$prop" --max-samples=5000 --max-steps=60 --seed="$seed" \
+        --out-itf="$lmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
+        echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1
+      fi
+      case "$log" in
+        *"[violation]"*) echo "expected violation: $prop in dispatch_ledger_mutant_$name" ;;
+        *) echo "$log" >&2; echo "FAILED: no verdict on $prop in $name" >&2; exit 1 ;;
+      esac
+    }
+    lmut no_room computingHasTicket 11
+    lmut no_guard noStaleCharge 12
+    lmut send_charges attemptsMatchCharges 13
+    ntmp="$(mktemp -d)"
+    quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
+      --out-itf="$ntmp/trace_{seq}.itf.json" --mbt > /dev/null
+    cp "$ntmp/trace_1.itf.json" "$lmout/no_held_back.itf.json"
+    rm -r "$ntmp"
   '';
 
   # Ledger measurements (D-073, D-078, D-079): not part of any gate. Wall time

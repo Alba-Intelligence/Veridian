@@ -1,0 +1,350 @@
+-- allium: 3
+-- 29-independent-price-verification.allium
+
+-- Scope: Independent price verification (IPV) of trading book and fair-valued
+--   positions, as CRR Article 105(8) requires (D-088, gap review item 6).
+-- Includes: the tolerance rules, the monthly verification cycle per book, each
+--   comparison of the desk's price against an independent source, the break it
+--   may raise, the independence of the verifier, the overdue alert.
+-- Excludes:
+--   - What a break costs: 29b, the valuation adjustments.
+--   - Obtaining the independent price: it arrives as an ordinary versioned input
+--     (01, 10, 27) from the product control function or a vendor; Veridian does
+--     not source it.
+--   - Daily revaluation and marking (Article 105(3) to (7)): the pricing specs.
+-- Dependencies: 01, 01b, 06, 27, 28.
+--
+-- Checks inform, they never block (user, 2026-11-22). A comparison beyond
+-- tolerance becomes a break, which proposes an adjustment for a reviewer (29b).
+-- Nothing is applied before a person has looked.
+--
+-- Independence (user, 2026-11-22): the verifier holds no trading role on the book
+-- being verified (checked against the roles of 04), and a missed monthly cycle
+-- raises an alert and flags the runs covering that book. Figures are not held back.
+
+use "./01-bitemporal-data.allium" as data
+use "./01b-corrections.allium" as corr
+use "./06-batch-scheduling.allium" as batch
+use "./28-book-boundary.allium" as boundary
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum ComparisonOutcome { within_tolerance | break | no_independent_source }
+
+-- open: not yet looked at. adjusted: an adjustment was proposed from it (29b).
+-- accepted: the reviewer found the desk price acceptable, with a reason.
+enum BreakState { open | adjusted | accepted }
+
+enum CycleState { open | completed | overdue }
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- Article 105(8): at least monthly. A cycle is due this long after its
+    -- period ends.
+    cycle_due_after: Duration = 5.days
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract RolesAndBooks {
+    holds_trading_role: (user: data/User, book_ref: String, as_of: Timestamp) -> Boolean
+
+    @invariant IndependentOfTheFrontOffice
+        -- reg: CRR.Art105(8)
+        -- reg: CRR.Art105(2)
+        -- Whether a user holds a trading role on a book, or reports into a
+        -- unit that benefits from it, is answered by the roles of 04 as of the
+        -- date of the action. The verifier and the approver of an adjustment
+        -- must both answer false.
+}
+
+contract ToleranceRules {
+    tolerance_for: (asset_class: String, as_of: Timestamp) -> Decimal
+
+    @invariant ToleranceIsConfiguration
+        -- A tolerance per asset class (a relative difference, as a fraction of
+        -- the independent price) is a configuration artefact in a release (05):
+        -- four-eyes, versioned, its policy hash recorded on each comparison, so
+        -- a past comparison can be reproduced with the rule it used.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- One monthly cycle per production book. Test books have none (28).
+entity VerificationCycle {
+    book_ref: String
+    period_start: Timestamp
+    period_end: Timestamp
+    due_at: Timestamp
+    verifier: data/User?
+    completed_at: Timestamp?
+    state: CycleState
+
+    transitions state {
+        open -> completed
+        open -> overdue
+        overdue -> completed
+        terminal: completed
+    }
+
+    invariant CompletedHasVerifier {
+        state = completed implies verifier != null
+    }
+}
+
+-- The desk's price of one position (or one risk-factor input) set against an
+-- independent source for the same date.
+entity IpvComparison {
+    cycle: VerificationCycle
+    subject_ref: String
+    asset_class: String
+    desk_price: Decimal
+    independent_price: Decimal?
+    independent_source_ref: String?
+    difference: Decimal?
+    tolerance: Decimal
+    policy_hash: String
+    outcome: ComparisonOutcome
+    compared_at: Timestamp
+}
+
+-- A comparison that is beyond tolerance, or that had no independent source
+-- ("where independent pricing sources are not available ... valuation
+-- adjustments may be appropriate", Article 105(8)).
+entity IpvBreak {
+    comparison: IpvComparison
+    state: BreakState
+    reviewer: data/User? when state = accepted | adjusted
+    reason: String? when state = accepted
+
+    transitions state {
+        open -> adjusted
+        open -> accepted
+        terminal: adjusted, accepted
+    }
+}
+
+-- Raised against a book whose cycle is overdue. Not a data quality alert of a
+-- source (10), so its own record.
+entity VerificationAlert {
+    book_ref: String
+    problem: String
+    raised_at: Timestamp
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule OpenCycle {
+    when: CycleStarted(operator, book_ref, period_start, period_end)
+    requires: boundary/purpose_of(book_ref, period_end, now) = production
+    requires: not exists VerificationCycle{book_ref: book_ref, period_start: period_start}
+    requires: data/permitted(operator, "ipv.cycle.open", book_ref)
+    ensures: VerificationCycle.created(
+        book_ref: book_ref,
+        period_start: period_start,
+        period_end: period_end,
+        due_at: period_end + config.cycle_due_after,
+        state: open
+    )
+}
+
+-- The verifier records a comparison. Independence is checked here, not left to
+-- convention.
+rule RecordWithinTolerance {
+    when: PriceCompared(verifier, cycle, subject_ref, asset_class, desk_price, independent_price, independent_source_ref)
+    requires: cycle.state in {open, overdue}
+    requires: not holds_trading_role(verifier, cycle.book_ref, now)
+    requires: data/permitted(verifier, "ipv.compare", cycle.book_ref)
+    requires: abs(desk_price - independent_price) <= tolerance_for(asset_class, now) * abs(independent_price)
+    ensures: IpvComparison.created(
+        cycle: cycle,
+        subject_ref: subject_ref,
+        asset_class: asset_class,
+        desk_price: desk_price,
+        independent_price: independent_price,
+        independent_source_ref: independent_source_ref,
+        difference: desk_price - independent_price,
+        tolerance: tolerance_for(asset_class, now),
+        policy_hash: policy_hash_for(asset_class),
+        outcome: within_tolerance,
+        compared_at: now
+    )
+}
+
+-- reg: CRR.Art105(8)
+rule RecordBreak {
+    when: PriceCompared(verifier, cycle, subject_ref, asset_class, desk_price, independent_price, independent_source_ref)
+    requires: cycle.state in {open, overdue}
+    requires: not holds_trading_role(verifier, cycle.book_ref, now)
+    requires: data/permitted(verifier, "ipv.compare", cycle.book_ref)
+    requires: abs(desk_price - independent_price) > tolerance_for(asset_class, now) * abs(independent_price)
+    ensures:
+        let comparison = IpvComparison.created(
+            cycle: cycle,
+            subject_ref: subject_ref,
+            asset_class: asset_class,
+            desk_price: desk_price,
+            independent_price: independent_price,
+            independent_source_ref: independent_source_ref,
+            difference: desk_price - independent_price,
+            tolerance: tolerance_for(asset_class, now),
+            policy_hash: policy_hash_for(asset_class),
+            outcome: break,
+            compared_at: now
+        )
+        IpvBreak.created(comparison: comparison, state: open)
+}
+
+-- No independent source: a break all the same, so a person decides whether an
+-- adjustment is needed.
+-- reg: CRR.Art105(8)
+rule RecordMissingIndependentSource {
+    when: NoIndependentPrice(verifier, cycle, subject_ref, asset_class, desk_price)
+    requires: cycle.state in {open, overdue}
+    requires: not holds_trading_role(verifier, cycle.book_ref, now)
+    requires: data/permitted(verifier, "ipv.compare", cycle.book_ref)
+    ensures:
+        let comparison = IpvComparison.created(
+            cycle: cycle,
+            subject_ref: subject_ref,
+            asset_class: asset_class,
+            desk_price: desk_price,
+            tolerance: tolerance_for(asset_class, now),
+            policy_hash: policy_hash_for(asset_class),
+            outcome: no_independent_source,
+            compared_at: now
+        )
+        IpvBreak.created(comparison: comparison, state: open)
+}
+
+-- The verifier completes the cycle once every position of the book has been
+-- compared or is listed as a break. A person who traded in the book cannot
+-- complete it.
+rule CompleteCycle {
+    when: CycleCompleted(verifier, cycle)
+    requires: cycle.state in {open, overdue}
+    requires: not holds_trading_role(verifier, cycle.book_ref, now)
+    requires: data/permitted(verifier, "ipv.cycle.complete", cycle.book_ref)
+    ensures:
+        cycle.state = completed
+        cycle.verifier = verifier
+        cycle.completed_at = now
+}
+
+-- reg: CRR.Art105(8)
+rule CycleOverdue {
+    when: cycle: VerificationCycle.due_at <= now
+    requires: cycle.state = open
+    ensures:
+        cycle.state = overdue
+        VerificationAlert.created(book_ref: cycle.book_ref, problem: "price verification overdue", raised_at: now)
+}
+
+-- A run covering a book with an overdue cycle is flagged for the schedule owner
+-- (D-029). The figures are not held back.
+rule FlagRunOverBookWithOverdueCycle {
+    when: RunCoversOverdueBook(run, cycle)
+    requires: cycle.state = overdue
+    requires: not run.review_flag
+    ensures:
+        run.review_flag = true
+        run.review_reason = "price verification overdue for a book in this run"
+}
+
+rule AcceptBreak {
+    when: BreakAccepted(reviewer, break, reason)
+    requires: break.state = open
+    requires: not holds_trading_role(reviewer, break.comparison.cycle.book_ref, now)
+    requires: data/permitted(reviewer, "ipv.break.review", break.comparison.cycle.book_ref)
+    requires: corr/freshly_authenticated(reviewer)
+    ensures:
+        break.state = accepted
+        break.reviewer = reviewer
+        break.reason = reason
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor PriceVerifier {
+    identified_by: data/User
+}
+
+actor VerificationOwner {
+    identified_by: data/User
+}
+
+actor RunPlanner {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PriceVerification {
+    facing verifier: PriceVerifier
+    context cycle: VerificationCycle
+
+    exposes:
+        cycle.book_ref
+        cycle.period_end
+        cycle.due_at
+        cycle.state
+
+    provides:
+        PriceCompared(verifier, cycle, subject_ref, asset_class, desk_price, independent_price, independent_source_ref) when cycle.state in {open, overdue}
+        NoIndependentPrice(verifier, cycle, subject_ref, asset_class, desk_price) when cycle.state in {open, overdue}
+        CycleCompleted(verifier, cycle) when cycle.state in {open, overdue}
+        BreakAccepted(verifier, break, reason)
+
+    @guarantee VerifierIsIndependent
+        -- reg: CRR.Art105(8)
+        -- Every comparison, acceptance and completion names a verifier who
+        -- holds no trading role on the book. The record is kept, so an
+        -- examiner can see who verified what and from which source.
+}
+
+surface VerificationSchedule {
+    facing owner: VerificationOwner
+
+    provides:
+        CycleStarted(owner, book_ref, period_start, period_end)
+
+    @guarantee EveryProductionBookHasACycle
+        -- reg: CRR.Art105(8)
+        -- A cycle exists for every production book and every month, however
+        -- many comparisons it holds. A month with no cycle is overdue by
+        -- absence, which the schedule owner's calendar reports as for any
+        -- missing publication (10).
+}
+
+surface VerificationInPlanning {
+    facing planner: RunPlanner
+
+    provides:
+        RunCoversOverdueBook(run, cycle)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- Resolved (user, 2026-11-22): per-input tolerance with a break proposing an
+-- adjustment for review; role separation and an overdue alert; adjustments
+-- reported apart from the market risk figures.
+open question "The frequency 'more frequently depending on the nature of the market or trading activity' (Article 105(8)): a per-asset-class cycle length, or one monthly cycle for all?"
+open question "Does the comparison happen per position or per risk-factor input? Risk-factor inputs are fewer and match the quality rules of 27, positions are what an adjustment is made against."
+open question "policy_hash_for(asset_class) and tolerance_for are black boxes here; confirm the tolerance artefact belongs with the quality rules of 27 in the same release section."

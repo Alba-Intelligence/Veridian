@@ -9,7 +9,7 @@ defmodule Veridian.LedgerConcurrencyTest do
   use Veridian.DataCase, async: false
 
   alias Veridian.{Id, Ledger}
-  alias Veridian.Store.{Node, Step}
+  alias Veridian.Store.{Node, Request, Step}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
 
@@ -258,5 +258,97 @@ defmodule Veridian.LedgerConcurrencyTest do
       for({b, {:ok, :ok}} <- outcomes, {c, _} <- b, into: MapSet.new(), do: c.digest)
 
     assert MapSet.new(rows, & &1.calc_digest) == covered
+  end
+
+  test "recomputation crashes racing a cancel, answers and step bundles: no deadlock, consistent end" do
+    for round <- 1..3 do
+      base = 3000 + round * 100
+      ns = Enum.map(1..10, &(base + &1))
+      Enum.each(ns, &purged_node/1)
+
+      # 20 steps on 10 purged nodes: each node starts one recomputation.
+      {req, ids} = big_request(20)
+
+      items =
+        ids
+        |> Enum.with_index()
+        |> Enum.map(fn {s, i} -> {s, calc(Enum.at(ns, rem(i, 10))), @as_of} end)
+
+      assert {:ok, _} = Ledger.bind_bundle(items)
+
+      crash_sets = [ns, Enum.reverse(ns), Enum.take(ns, 5), Enum.drop(ns, 3)]
+
+      work =
+        [:cancel] ++
+          Enum.map(crash_sets, &{:crash, &1}) ++
+          Enum.map(Enum.take(ns, 4), &{:answer, &1}) ++
+          [{:done, Enum.take(ids, 6)}, {:abandon, Enum.take(ids, 4)}]
+
+      outcomes =
+        parallel(work, fn
+          :cancel ->
+            {:cancel, Ledger.cancel(req)}
+
+          {:crash, set} ->
+            {:crash, Ledger.crash_bundle(for n <- set, do: {:recomputation, calc(n)})}
+
+          {:answer, n} ->
+            {:answer, Ledger.commit_bundle([{:recomputed, calc(n), result(n)}])}
+
+          {:done, sids} ->
+            {:done, Ledger.step_done_bundle(sids)}
+
+          {:abandon, sids} ->
+            {:abandon, Ledger.step_abandon_bundle(sids)}
+        end)
+
+      # No task crashed (a deadlock would raise in the task), and every bundle
+      # answered with a result or a refusal.
+      assert {:cancel, {:ok, :ok}} in outcomes
+      assert Enum.all?(outcomes, fn {_, r} -> match?({:ok, _}, r) or match?({:error, _}, r) end)
+      assert Ash.get!(Request, req).status == :unfulfilled
+
+      # A step runs on a purged payload only while a recomputation is in flight.
+      by_digest = Map.new(node_rows(), &{&1.calc_digest, &1})
+
+      for s <- steps(), s.status == :running do
+        node = by_digest[s.node_digest]
+
+        refute node.tier == :purged and node.remat_in_flight == 0,
+               "round #{round}: step #{s.id} running on a purged payload with no recomputation"
+      end
+
+      assert Enum.all?(node_rows(), &(&1.remat_in_flight in [0, 1]))
+    end
+  end
+
+  test "requeueing crashes and dispatches of one node race: one settles, one dispatch" do
+    {_req, step} = one_step_request()
+    {:ok, [:created]} = Ledger.bind_bundle([{step, calc(950), @as_of}])
+    {:ok, [:ok]} = Ledger.dispatch_each([calc(950)])
+
+    # Two crashes of the same computing node: the first requeues it (attempts 2),
+    # the second finds it at the last attempt and fails it, in either order.
+    crashes =
+      parallel([1, 2], fn _ ->
+        Ledger.crash_bundle([{:computation, calc(950)}], requeue: true)
+      end)
+
+    assert Enum.all?(crashes, &match?({:ok, [_]}, &1)), inspect(crashes)
+    assert Enum.sort(for {:ok, [answer]} <- crashes, do: answer) == [:requeue, :settled]
+    assert [%Node{status: :failed, attempts: 2}] = node_rows()
+
+    # Two dispatches of one pending node: one dispatches it, the other is skipped.
+    {_req, step2} = one_step_request()
+    {:ok, [:created]} = Ledger.bind_bundle([{step2, calc(951), @as_of}])
+
+    dispatches = parallel([1, 2], fn _ -> Ledger.dispatch_each([calc(951)]) end)
+
+    assert Enum.all?(dispatches, &match?({:ok, [_]}, &1)), inspect(dispatches)
+
+    assert Enum.sort(for {:ok, [answer]} <- dispatches, do: answer) ==
+             [:ok, {:skipped, :node_not_pending}]
+
+    assert [%Node{attempts: 1}] = Enum.filter(node_rows(), &(&1.calc_digest == calc(951).digest))
   end
 end

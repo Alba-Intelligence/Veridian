@@ -182,7 +182,8 @@ rule RequestRoleGrant {
 }
 
 -- Separation of duties: nobody grants a role to themselves; privileged roles
--- need an approver other than the requester.
+-- need an approver other than the requester. The owner of a service identity
+-- may approve a grant to it; this is intended (D-091).
 rule ApproveRoleGrant {
     when: RoleGrantApproved(approver, grant)
     requires: grant.state = requested

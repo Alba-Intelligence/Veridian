@@ -38,7 +38,7 @@ defmodule Veridian.Store.InputVersion do
         message: "unknown input version status"
 
       check_constraint :origin, "origin_known",
-        check: "origin IN ('original', 'correction', 'succession', 'remainder')",
+        check: "origin IN ('original', 'correction', 'succession', 'remainder', 'repair')",
         message: "unknown input version origin"
 
       check_constraint :effective_to, "effective_range_ordered",
@@ -76,7 +76,7 @@ defmodule Veridian.Store.InputVersion do
     attribute :lineage_ref, :string, public?: true
 
     attribute :origin, :atom,
-      constraints: [one_of: [:original, :correction, :succession, :remainder]],
+      constraints: [one_of: [:original, :correction, :succession, :remainder, :repair]],
       allow_nil?: false,
       public?: true
 

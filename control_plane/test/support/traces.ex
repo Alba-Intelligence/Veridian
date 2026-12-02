@@ -29,4 +29,26 @@ defmodule Veridian.Test.Traces do
   def recorded_models_hash do
     @dir |> Path.join("calc_graph.models.sha256") |> File.read!() |> String.trim()
   end
+
+  @dispatch_actions ~w(takeBundle workerStarts receiveStarted workerFinishes receive
+                       commitBundle procDies declareLost computeTimeout startTimeout)
+
+  def dispatch_actions, do: @dispatch_actions
+
+  def dispatch_traces, do: wildcard("bundled_dispatch/*.itf.json")
+  def dispatch_mutant_traces, do: wildcard("bundled_dispatch_mutant/*.itf.json")
+  def dispatch_scenarios, do: wildcard("bundled_dispatch_scenarios/*.itf.json")
+
+  @doc "Hash of the dispatch model file now; the dispatch traces are valid for exactly this."
+  def current_dispatch_models_hash do
+    Path.expand("../../../models", __DIR__)
+    |> Path.join("bundled_dispatch.qnt")
+    |> File.read!()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+  end
+
+  def recorded_dispatch_models_hash do
+    @dir |> Path.join("bundled_dispatch.models.sha256") |> File.read!() |> String.trim()
+  end
 end

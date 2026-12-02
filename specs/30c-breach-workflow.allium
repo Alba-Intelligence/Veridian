@@ -1,0 +1,158 @@
+-- allium: 3
+-- 30c-breach-workflow.allium
+
+-- Scope: What follows a limit breach: acknowledgement, overdue alerts,
+--   acceptance by someone independent of the book (D-089, gap review item 7).
+--   Part of 30.
+-- Includes: the acknowledgement with explanation and remediation date, the
+--   overdue alerts, the alert for a breach found by restating a past day, the
+--   independent acceptance, the two surfaces.
+-- Excludes:
+--   - Opening, extending and curing a breach: 30, from the usage records.
+--   - Temporary increases: 30b.
+-- Dependencies: 01, 13b, 29, 30.
+--
+-- Checks inform, they never block (user, 2026-11-25, as D-085, D-086, D-088).
+-- A breach never stops a run, a report or a sign-off. It is followed until it
+-- is cured by a later publication or accepted by someone independent.
+
+use "./01-bitemporal-data.allium" as data
+use "./13b-alerts.allium" as alerts
+use "./29-independent-price-verification.allium" as ipv
+use "./30-limits.allium" as limits
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- The owner of the book acknowledges, with an explanation and a date by which
+-- the breach is remediated. Acknowledging does not accept the breach.
+rule AcknowledgeBreach {
+    when: BreachAcknowledged(user, breach, explanation, remediation_due?)
+    requires: breach.state = open
+    requires: data/permitted(user, "limit.acknowledge", breach.node_ref)
+    ensures:
+        breach.state = acknowledged
+        breach.explanation = explanation
+        breach.acknowledged_by = user
+        breach.acknowledged_at = now
+        breach.remediation_due = remediation_due ?? now + limits/config.remediate_within
+}
+
+-- Not acknowledged in time: an alert to the owner. 13b then escalates the alert
+-- if it stays unacknowledged (EscalateUnacknowledgedAlert).
+rule AcknowledgeOverdue {
+    when: b: limits/LimitBreach.opened_at + limits/config.acknowledge_within <= now
+    requires: b.state = open
+    requires: not b.acknowledge_alerted
+    ensures:
+        b.acknowledge_alerted = true
+        alerts/Alert.created(
+            source: rule_breach,
+            subject_ref: b.limit_ref,
+            description: "limit breach not acknowledged",
+            raised_at: now,
+            owner: b.owner,
+            escalated: false,
+            alert_state: raised
+        )
+}
+
+rule RemediationOverdue {
+    when: b: limits/LimitBreach.remediation_due <= now
+    requires: b.state = acknowledged
+    requires: not b.remediation_alerted
+    ensures:
+        b.remediation_alerted = true
+        alerts/Alert.created(
+            source: rule_breach,
+            subject_ref: b.limit_ref,
+            description: "limit breach not remediated by the stated date",
+            raised_at: now,
+            owner: b.owner,
+            escalated: false,
+            alert_state: raised
+        )
+}
+
+-- Someone independent of the book accepts a breach that will not be cured, for
+-- example a position held for a reason the institution has approved elsewhere.
+-- The acceptance is recorded with its note and stays on the limit's history.
+rule AcceptBreach {
+    when: BreachAccepted(user, breach, note)
+    requires: breach.state = acknowledged
+    requires: user != breach.acknowledged_by
+    requires: not ipv/holds_trading_role(user, breach.node_ref, now)
+    requires: data/permitted(user, "limit.accept", breach.node_ref)
+    ensures:
+        breach.state = closed
+        breach.closure = accepted
+        breach.ongoing = false
+        breach.closed_at = now
+        breach.accepted_by = user
+        breach.acceptance_note = note
+}
+
+
+-- A breach found only by restating a past day, with a later day already
+-- recorded, does not reopen or extend anything: the later day decides whether a
+-- breach is ongoing. It is alerted, so that a past breach is not missed.
+rule AlertRestatedBreach {
+    when: u: limits/LimitUsage.created
+    requires: u.status = breach
+    requires: not limits/is_latest_usage(u)
+    ensures: alerts/Alert.created(
+        source: rule_breach,
+        subject_ref: u.limit_ref,
+        description: "restated figure shows a limit breach on an earlier day",
+        raised_at: now,
+        owner: limits/limit_owner(u.node_ref),
+        escalated: false,
+        alert_state: raised
+    )
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor BreachOwner {
+    identified_by: data/User
+}
+
+actor RiskControl {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface BreachWorkflow {
+    facing owner: BreachOwner
+    context breach: limits/LimitBreach
+
+    exposes:
+        breach.limit_ref
+        breach.node_ref
+        breach.publications_in_breach
+        breach.state
+        breach.explanation
+        breach.remediation_due
+        breach.closure
+
+    provides:
+        BreachAcknowledged(owner, breach, explanation, remediation_due?) when breach.state = open
+}
+
+surface BreachAcceptance {
+    facing control: RiskControl
+    context breach: limits/LimitBreach
+
+    provides:
+        BreachAccepted(control, breach, note) when breach.state = acknowledged
+
+    @guarantee AcceptanceIsIndependent
+        -- Whoever accepts a breach is neither the person who acknowledged it
+        -- nor anyone with a trading role on the node.
+}

@@ -19,6 +19,31 @@ property that guards it (`no_layers`, `every_host_computes`, `cold_hosts`,
 bundle of 2. Not modelled: which nodes are hubs, the fan-in fallback, payload
 size, cache eviction, host loss (open questions in spec 02e).
 
+`dispatch_ledger.qnt` splits the dispatch of spec 07d from the calculation ledger
+of spec 02b: the ledger (node state, dispatch count, nodes held back for
+capacity) and the dispatcher (bounded queue, workers, bundles, timeouts).
+Instance `dispatch_ledger` is the behaviour; `dispatch_ledger_mutant_no_room`,
+`_no_guard`, `_send_charges` and `_no_held_back` are negative controls. Size: 3
+nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per node. Not
+modelled: time, priorities, builds, memo hits, recycling, purged payloads. The
+witnesses use `--step=deepStep` (rarer faults): with `step`, random runs lose
+both workers before the graph settles. Each action is one event of the code: taking a bundle
+also releases the held-back nodes that now fit (HeldBackNodeDispatched); the
+last report of a bundle also commits it; a charge requeues the ticket in the
+same step; a timeout retry is cleared by progress (code: forget_timeouts).
+Not modelled: a failed release write (the code retries it; a unit test covers
+it). The model cannot show a crash committed in the ledger whose requeue was
+lost (bug g); that waits for cpRestart. Fresh nodes wait while older nodes are
+held back. `notRefusedSettled` (a node was held back
+and all settle) is the witness that shows the held-back gap; `notAllSettled`
+alone is also violated by runs that never hold a node back.
+
+Replay: `control_plane/test/veridian/dispatch_ledger_replay_test.exs` drives the
+traces through the real Dispatcher with `Veridian.Test.DispatchLedgerAdapter`
+(20 random and 4 mutant fixtures). The finding that changed the model (the
+first version was coarser than the code) and its decision are in D-097; the rule
+behind it is in `docs/design/spec-and-model-policy.md`, section 9.
+
 Run with `devenv shell -- veridian-quint-check` (random simulation, offline;
 `VERIDIAN_QUINT_RUNS` sets the runs per check, default 20000). The simulator
 samples runs; it does not prove anything. Exhaustive checking (`quint verify`)
@@ -57,8 +82,11 @@ a negative control: the gate requires it to violate `noOrphanedReport`.
 
 User, 2026-11-21: when the time comes, Apalache is available as a flake at
 https://github.com/apalache-mc/apalache/. The investigation below found the
-flake exposed only a build shell; recheck what it exposes today, and pin it in
-the lock, before relying on it.
+flake exposed only a build shell. Rechecked 2026-11-22 with `nix flake show`:
+unchanged, the only output is `packages.<system>.dev-shell`, with no `apalache`
+package or app. So the flake does not yet give a ready binary; pin it in the
+lock, and check again, before relying on it. `devenv.lock` is gitignored
+(D-059), so a pin would need that decision revisited.
 
 - **Packaging.** nixpkgs has no Apalache package. The repository's `flake.nix`
   (github:apalache-mc/apalache) exposes only a development shell for building
