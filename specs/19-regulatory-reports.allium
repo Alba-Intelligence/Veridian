@@ -63,6 +63,11 @@ contract ReportGeneration {
         -- states. A cell the figures cannot supply is a deterministic
         -- rejection naming the cell; it is never left blank or filled by hand.
 
+    @invariant ValuationDeductionIsItsOwnItem
+        -- The valuation adjustment deduction of 29b is reported as its own
+        -- item beside the market risk cells, never inside them, and comes from
+        -- the publication's adjustment statement (D-088).
+
     @invariant PrescribedRoundingAtTheEdge
         -- Figures are kept at full precision (13). Rounding to the template's
         -- reporting unit (for example thousands) and its sign convention

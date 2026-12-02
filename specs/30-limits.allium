@@ -1,0 +1,390 @@
+-- allium: 3
+-- 30-limits.allium
+
+-- Scope: Risk limits received from the institution, the measurement of each
+--   limit's usage on every publication, and the workflow that follows a breach
+--   (D-089, gap review item 7).
+-- Includes: the received limit and its versioning, the four measures a limit
+--   can apply to, a usage record for every limit and publication, the effective
+--   limit, the breach record and its opening, extension and cure.
+-- Excludes:
+--   - Defining, approving or changing a limit: the institution does that in its
+--     own systems, as it does for books (28). Limits arrive with the hierarchy
+--     (16).
+--   - Temporary increases (excesses and limit increases): 30b.
+--   - Acknowledgement, overdue alerts and acceptance of a breach: 30c.
+--   - Stopping a trade: Veridian is not in the trade path and cannot block one.
+--     A breach is flagged and followed up, never blocking (D-085, D-086, D-088).
+--   - Intraday limits: v1 evaluates the published end-of-day runs only, as there
+--     are no real-time feeds (D-034).
+--   - Early-warning levels of Veridian's own (user, 2026-11-25): only received
+--     limits are measured.
+-- Dependencies: 01, 06, 13b, 16, 28, 29.
+--
+-- Limits are received (user, 2026-11-25). A limit has a book or desk in the
+-- hierarchy, a measure, a key naming what the measure covers, a value and a
+-- validity period, all versioned with the hierarchy like the book designation
+-- (28). A run uses the limits in force at its as_of, as known at its cut-off,
+-- so a past run is reproduced against the limits it had.
+--
+-- Four measures (user, 2026-11-25), each measured from calculations that
+-- already exist and reported figures that are already kept (13):
+--   sensitivity: absolute delta or vega for a risk factor or bucket (11).
+--   capital: the standardised approach charge for a desk or book (11).
+--   pnl_loss: a loss, daily or cumulative over a stated number of days (26).
+--   notional: gross or net notional by book, instrument class or issuer.
+-- What a measure means in detail is payload meaning decided by Julia (D-018):
+-- Elixir compares one number, the usage, with one number, the limit.
+
+use "./01-bitemporal-data.allium" as data
+use "./06-batch-scheduling.allium" as batch
+use "./13b-alerts.allium" as alerts
+use "./16-trade-and-reference-data.allium" as ref
+use "./28-book-boundary.allium" as boundary
+use "./29-independent-price-verification.allium" as ipv
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum LimitMeasure { sensitivity | capital | pnl_loss | notional }
+
+-- within: usage at or under the limit in force.
+-- excess_approved: over the received limit and under an approved temporary
+--   increase (30b).
+-- breach: over the limit in force, increase included.
+-- unavailable: the usage could not be computed. Never silently within.
+enum UsageStatus { within | excess_approved | breach | unavailable }
+
+enum BreachState { open | acknowledged | closed }
+
+enum BreachClosure { cured | accepted }
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- Time for the owner of the book to acknowledge a breach before it is
+    -- escalated as unacknowledged by 13b.
+    acknowledge_within: Duration = 4.hours
+    -- Time given to remediate once acknowledged, unless the owner states a
+    -- different date.
+    remediate_within: Duration = 5.days
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract ReceivedLimits {
+    limits_for: (node_ref: String, as_of: Timestamp, known_at: Timestamp) -> Set<String>
+    limit_value: (limit_ref: String, as_of: Timestamp, known_at: Timestamp) -> Decimal
+    limit_measure: (limit_ref: String) -> LimitMeasure
+    limit_node: (limit_ref: String) -> String
+    limit_series: (limit_ref: String) -> data/InputSeries
+
+    @invariant LimitsAreVersioned
+        -- A limit is an attribute of a node of the hierarchy (16), versioned
+        -- bitemporally like the rest. A change of value, of measure key or of
+        -- validity arrives as a new version and never edits the old one.
+
+    @invariant OneValuePerLimit
+        -- A limit has one value in one currency at any as_of.
+
+    @invariant LimitsComeFromTheInstitution
+        -- Veridian never creates, changes or deletes a limit. A request to do
+        -- so is refused with a pointer to the institution's own system.
+}
+
+contract LimitUsageMeasure {
+    usage_of: (limit_ref: String, run: batch/BatchRun) -> Decimal?
+    usage_ref: (limit_ref: String, run: batch/BatchRun) -> String?
+    is_latest_usage: (usage: LimitUsage) -> Boolean
+
+    @invariant UsagesOfALimitAreHandledOneAtATime
+        -- The rules that open, extend and cure a breach run for one limit in
+        -- the order usage records are committed, one at a time (a single
+        -- ledger transaction per usage record). Two publications close
+        -- together therefore cannot both open a breach: the second sees the
+        -- first.
+
+    @invariant LatestMeansLatestAsOf
+        -- is_latest_usage(u) holds when no recorded usage of the same limit has
+        -- an as_of later than u.as_of. On equal as_of the last recorded wins.
+
+    @invariant UsageIsComparable
+        -- The usage is in the limit's currency and sign convention, so that
+        -- usage > limit means the limit is exceeded: absolute value for a
+        -- sensitivity, the charge for capital, the loss as a positive number
+        -- for pnl_loss, the notional for notional. null when the calculation
+        -- behind it did not complete (status unavailable).
+
+    @invariant UsageCitesItsSource
+        -- usage_ref is the calc_id of the figure the usage was read from, so a
+        -- breach drills down to positions like any reported figure (13).
+}
+
+contract EffectiveLimit {
+    effective_limit_of: (limit_ref: String, as_of: Timestamp, known_at: Timestamp) -> Decimal
+    overlaps_active_exception: (exception_ref: String) -> Boolean
+
+    @invariant EffectiveIsReceivedOrCeiling
+        -- The effective limit is the received limit, or the ceiling of the one
+        -- active exception whose period covers as_of if that is higher.
+        -- Never lower than the received limit.
+
+    @invariant ApprovalMustPrecedeTheCutOff
+        -- An exception applies to a run only if it was approved by the run's
+        -- cut-off (known_at). One approved afterwards does not change a past
+        -- run; a restatement (06b) that takes a later cut-off sees it.
+
+    @invariant OneExceptionAtAnInstant
+        -- At any as_of a limit has at most one active exception. An exception
+        -- overlapping another is refused at approval.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- One line per limit and publication, recorded whatever the outcome, so the
+-- utilisation can be trended (13) and a within is as visible as a breach.
+entity LimitUsage {
+    publication: batch/RunPublication
+    limit_ref: String
+    node_ref: String
+    measure: LimitMeasure
+    as_of: Timestamp
+    usage: Decimal? when status != unavailable
+    received_limit: Decimal
+    effective_limit: Decimal
+    utilisation: Decimal? when status != unavailable
+    source_calc_id: String? when status != unavailable
+    status: UsageStatus
+    unavailable_reason: String? when status = unavailable
+    evaluated_at: Timestamp
+
+    invariant UtilisationIsUsageOverLimit {
+        status != unavailable implies utilisation = usage / effective_limit
+    }
+
+    invariant StatusFollowsTheNumbers {
+        (status = within implies usage <= received_limit)
+        and (status = excess_approved implies usage > received_limit and usage <= effective_limit)
+        and (status = breach implies usage > effective_limit)
+    }
+}
+
+-- A limit exceeded, followed from first sight until it is cured or accepted.
+-- One open breach per limit: a still-exceeded limit on the next publication
+-- extends it, it does not open a second.
+entity LimitBreach {
+    limit_ref: String
+    node_ref: String
+    first_usage: LimitUsage
+    latest_usage: LimitUsage
+    publications_in_breach: Integer
+    owner: data/User
+    state: BreachState
+    -- true until closed. Lets a rule find the one live breach of a limit.
+    ongoing: Boolean
+    opened_at: Timestamp
+    explanation: String? when state = acknowledged | closed
+    remediation_due: Timestamp? when state = acknowledged | closed
+    acknowledged_by: data/User? when state = acknowledged | closed
+    acknowledged_at: Timestamp? when state = acknowledged | closed
+    closure: BreachClosure? when state = closed
+    closed_at: Timestamp? when state = closed
+    accepted_by: data/User? when closure = accepted
+    acceptance_note: String? when closure = accepted
+    acknowledge_alerted: Boolean
+    remediation_alerted: Boolean
+
+    transitions state {
+        open -> acknowledged
+        open -> closed
+        acknowledged -> closed
+        terminal: closed
+    }
+
+    invariant OngoingMeansNotClosed {
+        -- With OpenBreach (a breach is opened only when none is ongoing), this
+        -- keeps one live breach per limit.
+        ongoing = (state != closed)
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- Each publication measures every limit of the nodes of its perimeters. Only
+-- production books are measured: a test book has no limits worth reporting
+-- (28, TestBooksNeverInAPerimeter). A reproduce rerun does not measure again.
+rule MeasureLimits {
+    when: pub: batch/RunPublication.created
+    requires: pub.run.rerun_mode != reproduce
+    ensures:
+        for n in limit_nodes(pub.run.schedule):
+            if boundary/purpose_of(n, pub.run.as_of, pub.run.cutoff) = production:
+                for l in limits_for(n, pub.run.as_of, pub.run.cutoff):
+                    LimitMeasured(publication: pub, limit_ref: l)
+}
+
+rule RecordUsage {
+    when: LimitMeasured(publication, limit_ref)
+    let usage = usage_of(limit_ref, publication.run)
+    let received = limit_value(limit_ref, publication.run.as_of, publication.run.cutoff)
+    let effective = effective_limit_of(limit_ref, publication.run.as_of, publication.run.cutoff)
+    ensures: LimitUsage.created(
+        publication: publication,
+        limit_ref: limit_ref,
+        node_ref: limit_node(limit_ref),
+        measure: limit_measure(limit_ref),
+        as_of: publication.run.as_of,
+        usage: usage,
+        received_limit: received,
+        effective_limit: effective,
+        utilisation: if usage = null: null else: usage / effective,
+        source_calc_id: usage_ref(limit_ref, publication.run),
+        status: if usage = null: unavailable
+                else if usage > effective: breach
+                else if usage > received: excess_approved
+                else: within,
+        unavailable_reason: if usage = null: "the calculation behind the usage did not complete",
+        evaluated_at: now
+    )
+}
+
+-- An unavailable usage is shown and alerted like a breach would be: an
+-- unmeasured limit must not look like a respected one.
+rule AlertUnavailableUsage {
+    when: u: LimitUsage.created
+    requires: u.status = unavailable
+    ensures: alerts/Alert.created(
+        source: rule_breach,
+        subject_ref: u.limit_ref,
+        description: "limit could not be measured: " + u.unavailable_reason,
+        raised_at: now,
+        owner: limit_owner(u.node_ref),
+        escalated: false,
+        alert_state: raised
+    )
+}
+
+-- Breaches follow the as_of of the figures, not the order runs are published
+-- (user, 2026-11-25). A usage moves a breach only if no usage of the limit with
+-- a later as_of has been recorded (is_latest_usage). A restatement of an older
+-- day is recorded on its own usage line and leaves the breach as it is; if it
+-- shows a breach, see AlertRestatedBreach. On the same as_of the usage recorded
+-- last wins, so a restated or second-schedule figure for the day counts.
+rule OpenBreach {
+    when: u: LimitUsage.created
+    requires: u.status = breach
+    requires: is_latest_usage(u)
+    requires: not exists LimitBreach{limit_ref: u.limit_ref, ongoing: true}
+    ensures:
+        LimitBreach.created(
+            limit_ref: u.limit_ref,
+            node_ref: u.node_ref,
+            first_usage: u,
+            latest_usage: u,
+            publications_in_breach: 1,
+            owner: limit_owner(u.node_ref),
+            state: open,
+            ongoing: true,
+            opened_at: now,
+            acknowledge_alerted: false,
+            remediation_alerted: false
+        )
+        alerts/Alert.created(
+            source: rule_breach,
+            subject_ref: u.limit_ref,
+            description: "limit exceeded: " + breach_description(u),
+            raised_at: now,
+            owner: limit_owner(u.node_ref),
+            escalated: false,
+            alert_state: raised
+        )
+}
+
+rule ExtendBreach {
+    when: u: LimitUsage.created
+    requires: u.status = breach
+    requires: is_latest_usage(u)
+    let b = LimitBreach{limit_ref: u.limit_ref, ongoing: true}
+    requires: b != null
+    ensures:
+        b.latest_usage = u
+        -- counts days, not publications: a second figure for the same as_of
+        -- replaces the latest usage without adding a day.
+        b.publications_in_breach =
+            if u.as_of > b.latest_usage.as_of: b.publications_in_breach + 1
+            else: b.publications_in_breach
+}
+
+-- A later publication measured within the limit in force ends the breach on
+-- its own, whether or not it was acknowledged. An excess_approved usage ends it
+-- too, since the increase is approved (30b). An unavailable usage leaves it as
+-- it is: absence of a measure is not a cure.
+rule CureBreach {
+    when: u: LimitUsage.created
+    requires: u.status in {within, excess_approved}
+    requires: is_latest_usage(u)
+    let b = LimitBreach{limit_ref: u.limit_ref, ongoing: true}
+    requires: b != null
+    ensures:
+        b.state = closed
+        b.ongoing = false
+        b.closure = cured
+        b.closed_at = now
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor LimitOwner {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface LimitMonitor {
+    facing owner: LimitOwner
+    context usage: LimitUsage
+
+    exposes:
+        usage.limit_ref
+        usage.node_ref
+        usage.measure
+        usage.as_of
+        usage.usage
+        usage.received_limit
+        usage.effective_limit
+        usage.utilisation
+        usage.status
+        usage.source_calc_id
+
+    @guarantee EveryLimitEveryPublication
+        -- A limit in force for a production node has a usage record on every
+        -- published run that covers the node, within, excess, breach or
+        -- unavailable. A limit never goes unreported because nothing was
+        -- wrong.
+
+    @guarantee ReproducibleAgainstItsLimit
+        -- A past run is shown against the limit versions it was measured with,
+        -- not against today's.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "A limit may sit on a desk that contains several books, or on a book alone. Is the usage of a desk limit the sum of the books' usage, or a figure computed for the desk (netting differs for sensitivities and capital)? v1 reads the figure the perimeter node provides."
+open question "Where does a notional usage come from: a calculation of its own in the graph (like a sensitivity), or the position feed's control totals (16)? The first gives a calc_id to drill into."
+open question "A cumulative pnl_loss limit needs the sum of daily P&L over a window (26). Whose calendar defines the window, and does a restatement of a past day (26b) change an earlier breach?"
+open question "limit_owner is the owner of the node in the hierarchy (16). Is there a separate limit owner or risk manager role for the institution, to be received with the limit?"

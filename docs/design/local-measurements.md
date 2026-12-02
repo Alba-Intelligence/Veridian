@@ -218,3 +218,12 @@ nodes, bundles of 100, 4 workers, one run each):
 Where commits are the limit (durable commits) the two are the same. Where CPU is
 the limit, Ash costs about 330 µs more per node, still more than 1,000 nodes/s on
 one core. The counts are exact; the CPU times are indicative.
+
+## Spec check with the dispatch_ledger checks (2026-12-03, D-097)
+
+`devenv shell -- veridian-spec-check` now includes the `dispatch_ledger` commands.
+The implementer's timings put the new checks at about 70 s. The total time of
+`veridian-spec-check` was reported above 10 minutes; it was not re-measured here,
+and no figure is given for it. The 70 s figure is the implementer's report, not a
+run by the author of this entry (documentation task, no commands were run).
+Commit mode and cache state: not recorded.

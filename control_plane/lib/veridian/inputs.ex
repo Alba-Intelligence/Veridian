@@ -31,7 +31,7 @@ defmodule Veridian.Inputs do
   alias Veridian.Store.{InputSeries, InputVersion}
   require Ash.Query
 
-  @type data_class :: :production | :golden | :synthetic | :test | :whatif | :impact
+  @type data_class :: :production | :golden | :synthetic | :test | :whatif | :impact | :sandbox
 
   @typedoc "A resolved version: what a calculation's calc_id needs, and where it came from."
   @type resolved :: %{
@@ -41,7 +41,7 @@ defmodule Veridian.Inputs do
           effective_to: DateTime.t() | nil
         }
 
-  @data_classes [:production, :golden, :synthetic, :test, :whatif, :impact]
+  @data_classes [:production, :golden, :synthetic, :test, :whatif, :impact, :sandbox]
 
   @doc "RegisterInputSeries: a new series with a unique key."
   @spec register_series(String.t(), String.t(), data_class()) ::

@@ -91,7 +91,9 @@ contract FrtbStandardisedApproach {
     @invariant PerimeterMembership
         -- A legal-entity perimeter contains the positions of that entity's
         -- books; the consolidated perimeter contains every book, with
-        -- intra-group trades eliminated (D-039).
+        -- intra-group trades eliminated (D-039). Test books are in no
+        -- perimeter, and banking book positions only for foreign exchange
+        -- and commodity risk (28, D-086).
 
     @invariant NoResidualRiskAddOn
         -- v1 instruments carry no residual risk; RRAO (MAR23) is not

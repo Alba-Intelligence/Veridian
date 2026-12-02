@@ -15,6 +15,7 @@ Allium only.
 |---|---|---|
 | 07 julia-workers | bundled dispatch, heartbeat loss, ledger commit per bundle | `bundled_dispatch.qnt` (D-055, D-056) |
 | 02 calculation-graph | node completion and invalidation against the ledger | `calc_graph.qnt` (D-061) |
+| 07d job-dispatch, 02b calculation ledger | dispatcher and ledger interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure. Not covered: bug g (double charge after a lost commit reply; lost requeue after a dispatcher crash), which waits for cpRestart, recover and increment 3b; also time, priorities, recycling | `dispatch_ledger.qnt` (D-097) |
 | 02e shared-layers | declared hub layers, one computation per hub, payloads fetched once per host, dependents on warm hosts | `hub_layers.qnt` (D-077) |
 | 06 batch-scheduling | run cut-off, capacity request, resumption from the ledger | next (D-059) |
 | 20 production-operations | recovery, release freeze window, interrupted-run resume | next with 06 (D-059) |
@@ -117,6 +118,73 @@ it. Method: **trace replay in ExUnit**.
    Until the first control-plane code exists the adapters do not, and the gate
    of section 4 covers the models alone.
 
+The `dispatch_ledger` model (D-097) is replayed by `Veridian.Test.DispatchLedgerAdapter`
+(`control_plane/test/support/dispatch_ledger_adapter.ex`), driven by
+`control_plane/test/veridian/dispatch_ledger_replay_test.exs`. Its fixtures are
+`control_plane/fixtures/traces/dispatch_ledger/` (20 random traces) and
+`control_plane/fixtures/traces/dispatch_ledger_mutants/` (4 negative controls,
+each of which must diverge from the real dispatcher).
+
 Limits: replay shows that the code can follow the traces simulated, not that it
 follows every behaviour of the model; the implementation's own concurrency
 (real scheduling, timeouts) is outside a replay and still needs its own tests.
+
+## 8. Alternatives considered (D-087)
+
+Reviewed 2026-11-22, after the first months of use. Result: keep Allium and
+Quint. The comparison below is an assessment from reading and from our own
+use, not a benchmark; the only measured evidence is the bug that simulation
+found in spec 07 (D-056).
+
+| Candidate | Role | Why not |
+|---|---|---|
+| TLA+ with TLC or Apalache | protocol models | Quint compiles to the same engine (Apalache); TLA+ would add no semantics and a syntax harder for an Elixir and Julia team |
+| P | failure-heavy distributed protocols | strongest rival, but a second toolchain, and its model-authoritative role would duplicate D-055 |
+| Alloy 6 | structural and relational invariants | does not cover the concurrency and failure protocols the models are for |
+| FizzBee | protocol models | younger, smaller community; no advantage over Quint for us |
+| none found | behavioural specs in domain terms | no alternative to Allium of the same kind; also mandated by project CLAUDE.md |
+
+Known gaps, tracked and not reasons to switch:
+
+1. `quint verify` is not usable (section 5), so the models give evidence from
+   simulation, not proof.
+2. File size caps (specs about 400 lines, models about 500) leave splits
+   pending (`open-tasks.md`).
+3. The claimed payoffs of Allium that we have not exercised: tests generated
+   from specs (propagate) and drift detection against code (weed). Try both on
+   one real spec before relying on them. For regulatory figures the golden
+   vectors and EBA/BCBS extracts remain the stronger check than any spec
+   language.
+
+Revisit when: Apalache becomes packaged and fast enough to verify the system
+instance, or a protocol appears that the models cannot express, or propagate
+and weed fail on the first real spec.
+
+## 9. Architecture rules checked in code
+
+Some rules concern the static shape of the code: who may block on whom. The
+example is `WorkerLinkNeverBlocks` (spec 07): the worker link never blocks on
+the dispatcher. A model or an Alloy graph of such a rule can only restate the
+call graph we declared, so it cannot find a call we did not declare. These rules
+are checked against the compiled code by
+`control_plane/test/veridian/architecture/call_graph_test.exs`:
+
+- BEAM imports: the remote calls between the process modules are read from the
+  compiled module chunks;
+- run-time classification: each Dispatcher function that is reached is
+  classified as a cast (it returns `:ok` against a server name that does not
+  exist) or a call (it exits with `:noproc`); no real server is contacted;
+- a cycle search over the synchronous edges, with a negative control that must
+  produce a cycle, so that the search itself is tested.
+
+Architecture rules have no model tag (section 3). They are ordinary ExUnit
+tests, and they do not replace the models: a model covers behaviour over time,
+and this check covers the shape of the code.
+
+**Lesson (D-097).** A difference between a replay and its model is a finding,
+not a failure to silence. In the first `dispatch_ledger` model, release, requeue
+and commit were separate steps, while the code does each as one atomic event,
+and a failed timeout write disarms the timer, which the model did not have. Where
+the code's atomicity is the design, the model is changed to match the code, and
+the decision entry says so. Where the code and the model disagree on something
+that is not design, section 2 applies: the user decides which side loses.

@@ -1,0 +1,174 @@
+defmodule Veridian.Test.TimerContract do
+  @moduledoc """
+  The timer, retry, ticket and ledger contract of `Veridian.Dispatcher`, as pure
+  checks on the projections the tests read: `Dispatcher.snapshot/1`, the clock
+  messages pending, and the ledger's nodes.
+
+  The rules are those of `models/dispatch_ledger.qnt`:
+
+    * `timerMatchesState`: a worker's timer is armed, or a timeout retry of it is
+      pending, exactly while it is busy with tickets it has not finished.
+    * `computingHasTicket`: a node is computing in the ledger exactly when it has
+      a ticket.
+
+  The checks return the reasons they fail as strings; `[]` means the contract
+  holds. Nothing here touches the database or a process.
+  """
+
+  @timeout_keys [:start_timeout, :compute_timeout]
+
+  @doc """
+  Whether the clock message `msg` is the dispatch timer that `armed` (the
+  `%{kind, token}` the snapshot gives for `worker`) describes.
+  """
+  def matches?({:dispatch_timer, :start, w, tok}, w, %{kind: :start, token: tok}), do: true
+
+  def matches?({:dispatch_timer, :compute, w, tok, _ticket_id}, w, %{kind: :compute, token: tok}),
+    do: true
+
+  def matches?(_msg, _worker, _armed), do: false
+
+  @doc "The timer armed for `worker` as the model names it: `:t_none`, `:t_start` or `:t_compute`."
+  def timer_of(snap, worker) do
+    case snap.armed[worker] do
+      nil -> :t_none
+      %{kind: :start} -> :t_start
+      %{kind: :compute} -> :t_compute
+    end
+  end
+
+  @doc """
+  Whether a failed timeout write of `worker` is pending, as the replay projects it:
+  the failure record of its start or compute timeout is present.
+  """
+  def retry_pending?(snap, worker) do
+    Map.has_key?(snap.failures, {:start_timeout, worker}) or
+      Map.has_key?(snap.failures, {:compute_timeout, worker})
+  end
+
+  @doc """
+  `timerMatchesState` on a dispatcher snapshot: for every worker, an armed timer
+  or a pending timeout retry (`snap.retries`) exists exactly when the worker is
+  busy and holds assigned tickets. An armed timer for a worker without tickets is
+  named as such.
+  """
+  def presence_reasons(snap) do
+    workers =
+      Enum.uniq(Map.keys(snap.core.workers) ++ Map.keys(snap.armed) ++ retry_workers(snap))
+
+    Enum.flat_map(workers, fn w ->
+      armed = Map.get(snap.armed, w)
+
+      busy_with_tickets? =
+        get_in(snap.core.workers, [w, :lifecycle]) == :busy and holds?(snap.core, w)
+
+      retry? = timeout_retry?(snap.retries, w)
+
+      cond do
+        armed != nil and not busy_with_tickets? ->
+          ["#{w}: a #{armed.kind} timer is armed but the worker holds no unfinished tickets"]
+
+        (armed != nil or retry?) != busy_with_tickets? ->
+          [
+            "#{w}: timer armed #{armed != nil}, timeout retry pending #{retry?}, " <>
+              "busy with unfinished tickets #{busy_with_tickets?}"
+          ]
+
+        true ->
+          []
+      end
+    end)
+  end
+
+  @doc """
+  The clock side of the timers: every armed timer is pending, and every pending
+  dispatch timer is the armed one (no stray timer). `pending` is the list of
+  clock messages, retries included; they are not dispatch timers.
+  """
+  def pending_reasons(snap, pending) do
+    missing =
+      for {w, a} <- snap.armed,
+          not Enum.any?(pending, &matches?(&1, w, a)),
+          do: "#{w}: armed #{a.kind} timer #{a.token} is not pending"
+
+    stray =
+      for msg <- pending,
+          dispatch_timer?(msg),
+          not Enum.any?(snap.armed, fn {w, a} -> matches?(msg, w, a) end),
+          do: "stray dispatch timer #{inspect(msg)}"
+
+    missing ++ stray
+  end
+
+  @doc """
+  `computingHasTicket`: a node is computing in the ledger exactly when it has a
+  ticket. A ticket whose node is not computing is named, and so is a computing
+  node without a ticket: no held-back or retry reason explains it, since a
+  held-back node is pending and a retry keeps its ticket. `nodes` is the ledger's
+  map from node to `%{status: ...}`.
+  """
+  def ledger_reasons(core, nodes) do
+    tickets = Enum.map(core.tickets, fn {_id, t} -> t.node end)
+
+    without_ticket =
+      for {calc, %{status: :computing}} <- nodes,
+          calc not in tickets,
+          do: "node #{inspect(calc)} is computing in the ledger with no ticket"
+
+    without_computing =
+      Enum.flat_map(core.tickets, fn {id, t} ->
+        case Map.get(nodes, t.node) do
+          %{status: :computing} ->
+            []
+
+          other ->
+            [
+              "ticket #{inspect(id)} for node #{inspect(t.node)} is #{inspect(other)} in the ledger"
+            ]
+        end
+      end)
+
+    without_ticket ++ without_computing
+  end
+
+  @doc """
+  Ticket ids are never reused. The counter only grows, so a ticket id that
+  appears in this snapshot and was not in the previous one must be above every id
+  seen before. Returns the reasons and the state for the next step, given as
+  `{previous_ids, max_id}` (start with `{MapSet.new(), 0}`).
+  """
+  def id_reasons(core, {previous, max}) do
+    ids = MapSet.new(Map.keys(core.tickets))
+    appeared = MapSet.difference(ids, previous)
+
+    reasons =
+      for id <- appeared,
+          not (is_integer(id) and id > max),
+          do: "ticket id #{inspect(id)} appeared at or below the highest id #{max} (reused?)"
+
+    ints = Enum.filter(MapSet.to_list(ids), &is_integer/1)
+    {reasons, {ids, Enum.max([max | ints])}}
+  end
+
+  @doc "The id of the ticket that runs on `worker` (started and still assigned), or nil."
+  def running_ticket(core, worker) do
+    Enum.find_value(core.tickets, fn {id, t} ->
+      if t.worker == worker and t.phase == :assigned and t.started, do: id
+    end)
+  end
+
+  defp dispatch_timer?({:dispatch_timer, _, _, _}), do: true
+  defp dispatch_timer?({:dispatch_timer, _, _, _, _}), do: true
+  defp dispatch_timer?(_msg), do: false
+
+  defp holds?(core, worker),
+    do: Enum.any?(core.tickets, fn {_id, t} -> t.worker == worker and t.phase == :assigned end)
+
+  defp timeout_retry?(retries, worker) do
+    Enum.any?(retries, fn {{key, w}, _} -> w == worker and key in @timeout_keys end)
+  end
+
+  defp retry_workers(snap) do
+    for {{key, w}, _} <- snap.retries, key in @timeout_keys, do: w
+  end
+end

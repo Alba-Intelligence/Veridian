@@ -19,11 +19,13 @@ use "./02b-node-execution.allium" as exec
 -- Rules
 ------------------------------------------------------------
 
--- Bounded queue: when full, dispatch is held back and nodes stay pending in
--- the queue's place (backpressure), never dropped.
+-- Bounded queue: when full, a first dispatch is held back and its node stays
+-- pending in the queue's place (backpressure), never dropped. Capacity is
+-- checked only in DispatchNode (02b), so a dispatched node always gets its
+-- ticket.
 rule EnqueueJob {
+    -- model: dispatch_ledger.enqueue dispatch_ledger.refuseFresh dispatch_ledger.computingHasTicket
     when: exec/ComputationDispatched(node)
-    requires: queued_count() < core/config.queue_capacity
     ensures: core/JobTicket.created(
         node: node,
         purpose: computation,
@@ -35,8 +37,8 @@ rule EnqueueJob {
 
 -- A purged payload to rebuild takes the same queue, at the lowest priority
 -- above development (D-030). Not held back when the queue is full: nothing
--- raises the event again and the payload's timeout starts only at assignment
--- (D-063), so a dropped one would hang. At most one recomputation exists per
+-- raises the event again and the payload's timeout starts only when a worker
+-- starts it (D-063, D-094), so a dropped one would hang. At most one recomputation exists per
 -- purged payload (D-062), which bounds the extra load.
 rule EnqueueRecomputation {
     when: ret/RecomputationDispatched(payload)
@@ -50,27 +52,80 @@ rule EnqueueRecomputation {
     )
 }
 
+-- queue_has_room(): queued_count() < core/config.queue_capacity, the room test
+-- that DispatchNode (02b) applies to a first dispatch. A black box, like
+-- queued_count().
+-- next_held_back_node(): the pending node with attempts = 0 that a full queue
+-- held back, highest priority first, then oldest; null when none. A black box.
+
 -- Highest priority first, then oldest; only to a worker whose build can run
 -- the nodes' models. An idle worker takes a bundle: up to config.bundle_size
 -- tickets, fewer when the queue holds fewer (D-044).
 rule AssignJob {
-    -- model: bundled_dispatch.takeBundle
-    when: worker: core/WorkerProcess.lifecycle becomes idle
+    -- model: bundled_dispatch.takeBundle dispatch_ledger.takeBundle
+    when: AssignmentDue(worker)
+    requires: worker.lifecycle = idle
     let tickets = next_tickets_for(worker.build, core/config.bundle_size)
     requires: tickets.count > 0
     ensures:
         worker.lifecycle = busy
+        worker.awaiting_start_since = now
         for ticket in tickets:
             ticket.phase = assigned
             ticket.worker = worker
+            -- A requeued ticket forgets its earlier start (D-094).
+            ticket.started_at = null
             if ticket.purpose = computation:
                 exec/ComputationAssigned(node: ticket.node, worker: worker.identity, environment: environment_of(worker))
             else:
                 ret/RecomputationAssigned(payload: ticket.payload, worker: worker.identity, environment: environment_of(worker))
 }
 
+-- Room freed in the queue wakes one node held back by backpressure (D-095).
+rule QueueRoomFreed {
+    -- model: dispatch_ledger.takeBundle
+    when: ticket: core/JobTicket.phase becomes assigned
+    ensures: QueueRoomAvailable()
+}
+
+-- A worker that becomes idle looks for work.
+rule IdleWorkerLooksForWork {
+    when: worker: core/WorkerProcess.lifecycle becomes idle
+    ensures: AssignmentDue(worker: worker)
+}
+
+-- A ticket entering the queue (new, or requeued after a timeout stop) is
+-- offered to every idle worker; the first to take it wins, the others find
+-- nothing their build can run and stay idle (D-094).
+rule QueuedTicketOffered {
+    when: ticket: core/JobTicket.phase becomes queued
+    ensures:
+        for w in core/WorkerProcesses:
+            if w.lifecycle = idle:
+                AssignmentDue(worker: w)
+}
+
+-- The worker runs its bundle one ticket at a time and says when each starts;
+-- the ticket's compute timeout runs from here (D-094).
+rule JobStarted {
+    -- model: bundled_dispatch.receiveStarted dispatch_ledger.started dispatch_ledger.timerMatchesState
+    when: WorkerReportsStarted(reporter, ticket)
+    requires: ticket.phase = assigned
+    let worker = ticket.worker
+    requires: worker.identity = reporter
+    requires: worker.lifecycle = busy
+    requires: worker.held.none(t => t.started_at != null)
+    ensures:
+        ticket.started_at = now
+        worker.awaiting_start_since = null
+        if ticket.purpose = computation:
+            exec/ComputationStarted(node: ticket.node)
+        else:
+            ret/RecomputationStarted(payload: ticket.payload)
+}
+
 rule JobSucceeds {
-    -- model: bundled_dispatch.receive
+    -- model: bundled_dispatch.receive dispatch_ledger.reportSuccess
     when: WorkerReportsSuccess(reporter, ticket, result_ref, result_hash)
     requires: ticket.phase = assigned
     let worker = ticket.worker
@@ -82,6 +137,11 @@ rule JobSucceeds {
         ticket.result_ref = result_ref
         ticket.result_hash = result_hash
         worker.jobs_done = worker.jobs_done + 1
+        worker.awaiting_start_since = now
+        if ticket.purpose = computation:
+            exec/ComputationReported(node: ticket.node)
+        else:
+            ret/RecomputationReported(payload: ticket.payload)
 }
 
 -- A rejection is reported like a result and recorded with the bundle.
@@ -96,13 +156,18 @@ rule JobRejected {
         ticket.outcome = rejected
         ticket.rejection_reason = reason
         worker.jobs_done = worker.jobs_done + 1
+        worker.awaiting_start_since = now
+        if ticket.purpose = computation:
+            exec/ComputationReported(node: ticket.node)
+        else:
+            ret/RecomputationReported(payload: ticket.payload)
 }
 
 -- Once every ticket of the bundle is reported, one ledger transaction records
 -- them all; a node counts as complete (or rejected) in the graph only when
 -- that transaction commits (D-044, D-056).
 rule BundleCommitted {
-    -- model: bundled_dispatch.commitBundle
+    -- model: bundled_dispatch.commitBundle dispatch_ledger.reportSuccess
     when: ticket: core/JobTicket.phase becomes reported
     let worker = ticket.worker
     requires: worker.lifecycle = busy
@@ -124,7 +189,7 @@ rule BundleCommitted {
 
 -- The worker is free once nothing of its bundle is held or waiting.
 rule BundleFinished {
-    -- model: bundled_dispatch.commitBundle
+    -- model: bundled_dispatch.commitBundle dispatch_ledger.reportSuccess
     when: ticket: core/JobTicket.phase becomes finished
     let worker = ticket.worker
     requires: worker.lifecycle = busy
@@ -152,22 +217,23 @@ rule DrainedWorkerStops {
         worker.stop_reason = "recycled"
 }
 
--- Process exit, out-of-memory kill or kill after timeout: the tickets the
--- worker still held and those it reported but whose bundle did not commit are
--- crashed, each on its own; the graph decides per node whether to retry (02,
--- ComputationCrashes). Nodes recorded by an earlier committed bundle stay
--- complete (D-044, D-056).
+-- Process exit or out-of-memory kill: the tickets the worker still held and
+-- those it reported but whose bundle did not commit are crashed, each on its
+-- own; the graph decides per node whether to retry (02, ComputationCrashes).
+-- Nodes recorded by an earlier committed bundle stay complete (D-044, D-056).
+-- After a timeout the worker is already stopped and its exit report changes
+-- nothing (D-093).
 rule WorkerExitReported {
-    -- model: bundled_dispatch.procDies
+    -- model: bundled_dispatch.procDies dispatch_ledger.loseWorker
     when: WorkerExited(supervisor, worker, reason)
     ensures: WorkerGone(worker: worker, reason: reason)
 }
 
 rule WorkerDies {
-    -- model: bundled_dispatch.declareLost
+    -- model: bundled_dispatch.declareLost dispatch_ledger.loseWorker
     when: WorkerGone(worker, reason)
-    requires: worker.lifecycle = busy
-    requires: worker.held.count > 0 or worker.reported_pending.count > 0
+    -- A worker lost while it holds nothing stops too (D-092).
+    requires: worker.lifecycle != stopped
     ensures:
         worker.lifecycle = stopped
         worker.stopped_at = now
@@ -178,6 +244,87 @@ rule WorkerDies {
                 exec/ComputationCrashed(worker: worker.identity, node: ticket.node, reason: reason, log_excerpt: log_tail(worker))
             else:
                 ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, reason: reason, log_excerpt: log_tail(worker))
+}
+
+-- A timeout stops the worker running the ticket (D-093): its later reports are
+-- ignored and the supervisor kills the process (07b StoppedWorkerKilled). A node
+-- that was running when its ticket was lost (control-plane restart) is crashed
+-- here; one whose ticket is queued again, or waits in a bundle, has no running
+-- clock (D-094).
+rule ComputationTimeoutKillsWorker {
+    -- model: bundled_dispatch.computeTimeout dispatch_ledger.timeout
+    when: exec/ComputationTimedOut(node)
+    requires: node.status = computing
+    ensures:
+        for t in core/JobTickets:
+            if t.purpose = computation and t.node = node and t.phase = assigned and t.started_at != null:
+                WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
+        if core/JobTickets.none(t => t.purpose = computation and t.node = node and t.phase != finished):
+            exec/ComputationCrashed(worker: null, node: node, reason: "timeout", log_excerpt: null)
+}
+
+rule RecomputationTimeoutKillsWorker {
+    -- model: bundled_dispatch.computeTimeout
+    when: ret/RecomputationTimedOut(payload)
+    requires: payload.recomputing
+    ensures:
+        for t in core/JobTickets:
+            if t.purpose = recomputation and t.payload = payload and t.phase = assigned and t.started_at != null:
+                WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
+        if core/JobTickets.none(t => t.purpose = recomputation and t.payload = payload and t.phase != finished):
+            ret/RecomputationCrashed(worker: null, payload: payload, reason: "timeout", log_excerpt: null)
+}
+
+-- A busy worker that starts nothing within start_timeout is stopped; the ticket
+-- it should have started is charged, so that one that hangs the worker before it
+-- can say "started" cannot be retried for ever (D-094).
+rule WorkerStartTimesOut {
+    -- model: bundled_dispatch.startTimeout dispatch_ledger.timeout dispatch_ledger.timerMatchesState
+    when: worker: core/WorkerProcess.awaiting_start_since + core/config.start_timeout <= now
+    requires: worker.lifecycle = busy
+    requires: worker.held.count > 0
+    requires: worker.held.none(t => t.started_at != null)
+    ensures: WorkerTimedOut(worker: worker, culprit: next_to_start(worker), reason: "start timeout")
+}
+
+-- Only the culprit is crashed and charged; the rest of the bundle, held or
+-- reported, returns to the queue with no attempt lost (D-094).
+rule WorkerStoppedForTimeout {
+    -- model: bundled_dispatch.computeTimeout bundled_dispatch.startTimeout bundled_dispatch.bystanderUncharged dispatch_ledger.timeout dispatch_ledger.noStaleCharge dispatch_ledger.timeoutWriteFails dispatch_ledger.retryFires
+    when: WorkerTimedOut(worker, culprit, reason)
+    requires: worker.lifecycle != stopped
+    -- A ledger write that fails changes nothing; the event is evaluated again
+    -- later, against the state then current, and is dropped if the worker has
+    -- made progress since.
+    ensures:
+        worker.lifecycle = stopped
+        worker.stopped_at = now
+        worker.stop_reason = reason
+        for ticket in worker.held + worker.reported_pending:
+            if ticket = culprit:
+                ticket.phase = finished
+                if ticket.purpose = computation:
+                    exec/ComputationCrashed(worker: worker.identity, node: ticket.node, reason: reason, log_excerpt: log_tail(worker))
+                else:
+                    ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, reason: reason, log_excerpt: log_tail(worker))
+            else:
+                ticket.phase = queued
+}
+
+-- A bundle the transport could not send never ran: nothing is charged, and its
+-- tickets return to the queue. AssignJob and its send are one step in the
+-- dispatcher: a failed send leaves the tickets queued, charges nothing, and
+-- stops the worker.
+rule BundleNotDelivered {
+    -- model: dispatch_ledger.takeBundleSendFails dispatch_ledger.attemptsMatchCharges
+    when: BundleSendFailed(worker)
+    requires: worker.lifecycle = busy
+    ensures:
+        worker.lifecycle = stopped
+        worker.stopped_at = now
+        worker.stop_reason = "send failed"
+        for ticket in worker.held:
+            ticket.phase = queued
 }
 
 rule MemoryLimitExceeded {
@@ -213,6 +360,9 @@ surface JobChannel {
 
     provides:
         WorkerReady(julia, worker)
+        -- Raised by the dispatcher's transport, not by the worker: the send failed.
+        BundleSendFailed(worker)
+        WorkerReportsStarted(julia, ticket)
         WorkerReportsSuccess(julia, ticket, result_ref, result_hash)
         WorkerReportsRejection(julia, ticket, reason)
 

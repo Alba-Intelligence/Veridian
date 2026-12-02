@@ -102,4 +102,69 @@ defmodule Veridian.GraphTest do
     assert {:error, :node_not_failed} = Graph.step_abandon(g, :a)
     assert {:error, :step_not_running} = Graph.step_done(g, :b)
   end
+
+  # A node computed, its step done, then purged: no step runs on it.
+  defp purged_node(g) do
+    g
+    |> running_node(:a, :na)
+    |> complete(:na)
+    |> then(fn g ->
+      g |> Graph.step_done(:a) |> ok!() |> Graph.cool(:na) |> ok!() |> Graph.purge(:na) |> ok!()
+    end)
+  end
+
+  # A second request whose step c binds to the purged node: one recomputation starts.
+  defp recomputing(g) do
+    g |> Graph.submit(:r2, %{c: []}) |> ok!() |> running_node(:c, :na)
+  end
+
+  describe "retry_crash" do
+    test "a crash below the attempt budget requeues the node in one step" do
+      g = graph(2) |> running_node(:a, :na) |> Graph.dispatch(:na) |> ok!()
+      assert {:ok, g, :requeue} = Graph.retry_crash(g, :na)
+      assert g.nodes[:na].status == :computing
+      assert g.nodes[:na].attempts == 2
+    end
+
+    test "a crash at the last attempt settles the node as failed" do
+      g = graph(2) |> running_node(:a, :na) |> Graph.dispatch(:na) |> ok!()
+      assert {:ok, g, :requeue} = Graph.retry_crash(g, :na)
+      assert {:ok, g, :settled} = Graph.retry_crash(g, :na)
+      assert g.nodes[:na].status == :failed
+      assert g.nodes[:na].attempts == 2
+    end
+
+    test "errors are those of crash/2" do
+      g = graph() |> running_node(:a, :na)
+      assert {:error, :node_not_computing} = Graph.retry_crash(g, :na)
+      assert Graph.retry_crash(g, :na) == Graph.crash(g, :na)
+      assert Graph.retry_crash(g, :nope) == Graph.crash(g, :nope)
+    end
+  end
+
+  describe "retry_remat_crash" do
+    test "a recomputation crash below the budget is retried, still in flight" do
+      g = graph(2) |> purged_node() |> recomputing()
+      assert {:ok, g, :requeue} = Graph.retry_remat_crash(g, :na)
+      assert g.nodes[:na].remat_in_flight == 1
+      assert g.nodes[:na].remat_attempts == 2
+      assert g.steps[:c].status == :running
+    end
+
+    test "when the budget runs out the cycle ends: waiting steps abandoned, node reproducible" do
+      g = graph(2) |> purged_node() |> recomputing()
+      assert {:ok, g, :requeue} = Graph.retry_remat_crash(g, :na)
+      assert {:ok, g, :settled} = Graph.retry_remat_crash(g, :na)
+      assert g.nodes[:na].remat_in_flight == 0
+      assert g.steps[:c].status == :abandoned
+      assert g.nodes[:na].reproducible
+      assert g.nodes[:na].tier == :purged
+    end
+
+    test "errors are those of remat_crash/2" do
+      g = graph(2) |> purged_node()
+      assert {:error, :no_recomputation_to_lose} = Graph.retry_remat_crash(g, :na)
+      assert Graph.retry_remat_crash(g, :na) == Graph.remat_crash(g, :na)
+    end
+  end
 end

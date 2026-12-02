@@ -14,7 +14,7 @@
 --   - Payload content and validation (instrument schemas): Julia (D-018).
 --   - General-ledger reconciliation: later; v1 reconciles with the source
 --     systems and the front-office valuations.
--- Dependencies: 01, 02, 06, 10, 13.
+-- Dependencies: 01, 02, 06, 10, 13. Book designation and purpose: 28.
 --
 -- Principles (D-042):
 --   - Veridian is never the system of record for trades or reference data;
@@ -54,6 +54,12 @@ contract ReferenceHierarchy {
         -- Every book belongs to exactly one desk and one legal entity at any
         -- as_of (D-039); a move between desks or entities is a succession
         -- effective from a date, so results follow the hierarchy as of as_of.
+
+    @invariant BookCarriesDesignation
+        -- Every book carries a regulatory designation (trading or banking) and
+        -- a purpose (production or test), versioned with the hierarchy and
+        -- received, never decided here. A hierarchy version without them is
+        -- rejected at validation. See 28.
 
     @invariant Acyclic
         -- The hierarchy (legal entity, desk, book) has no cycles; a version

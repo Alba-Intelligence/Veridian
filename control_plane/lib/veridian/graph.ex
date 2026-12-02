@@ -381,6 +381,42 @@ defmodule Veridian.Graph do
     end
   end
 
+  @doc """
+  `crash/2` and, when the node is pending again, its dispatch at once: one step
+  for the caller's retry. `{:ok, g, :requeue}` when the node is computing again
+  (attempts + 1); `{:ok, g, :settled}` when it failed. Errors as `crash/2`.
+  """
+  @spec retry_crash(t(), key()) :: {:ok, t(), :requeue | :settled} | {:error, atom()}
+  def retry_crash(g, n) do
+    with {:ok, g} <- crash(g, n) do
+      case g.nodes[n].status do
+        :pending ->
+          with {:ok, g} <- dispatch(g, n), do: {:ok, g, :requeue}
+
+        :failed ->
+          {:ok, g, :settled}
+      end
+    end
+  end
+
+  @doc """
+  `remat_crash/2` for the caller's retry. `{:ok, g, :requeue}` when the same
+  recomputation is still in flight (`remat_in_flight` unchanged);
+  `{:ok, g, :settled}` when the cycle ended. Errors as `remat_crash/2`.
+  """
+  @spec retry_remat_crash(t(), key()) :: {:ok, t(), :requeue | :settled} | {:error, atom()}
+  def retry_remat_crash(g, n) do
+    flight = g.nodes |> Map.get(n, %{}) |> Map.get(:remat_in_flight)
+
+    case remat_crash(g, n) do
+      {:ok, g} ->
+        {:ok, g, if(g.nodes[n].remat_in_flight == flight, do: :requeue, else: :settled)}
+
+      {:error, _} = e ->
+        e
+    end
+  end
+
   @doc "RerunRequested (D-064): an inspector reruns a purged payload; a cycle with no step."
   @spec rerun(t(), key()) :: result()
   def rerun(g, n) do

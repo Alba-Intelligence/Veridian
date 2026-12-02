@@ -33,6 +33,18 @@ defmodule Veridian.Ledger do
   `FOR UPDATE` first, and only a miss inserts (in a savepoint, so a lost race
   does not abort the transaction).
 
+  Commit and crash bundles (`commit_bundle/1`, `crash_bundle/1`) follow the same
+  order and take no request row. After the node locks they take one more query,
+  `FOR UPDATE` ordered by id, of the steps with status `running` on the nodes of
+  their recomputation items (`{:recomputation_rejected, _}` and
+  `{:recomputation, _}`): `Veridian.Graph.remat_crash/2` abandons those steps at
+  the attempt cap, so they are in the graph slice and written back, each row once.
+
+  Items carry no attempt number, so a caller must not apply the outcome of an
+  attempt that was already ended and redispatched: the late outcome would then
+  end the newer attempt. The dispatcher guarantees this: a timeout stops the
+  worker holding the ticket, whose later reports are ignored (D-093).
+
   ## Keys
 
   Requests and steps are UUIDs. A node is a `Veridian.Id` of kind `:calc`; a
@@ -202,6 +214,20 @@ defmodule Veridian.Ledger do
     |> unit()
   end
 
+  @doc """
+  Dispatches each node in one transaction, skipping the ones the graph refuses
+  (`{:skipped, reason}`). Returns one answer per node, in order. Errors as
+  `commit_bundle/1`.
+  """
+  @spec dispatch_each([Id.t()]) :: result([:ok | {:skipped, atom()}])
+  def dispatch_each(calc_ids) do
+    items_bundle(Enum.map(calc_ids, &{:dispatch, &1}), &dispatch_item?/1, [], &dispatch_one/2)
+  end
+
+  defp dispatch_one(g, {:dispatch, c}), do: Graph.dispatch(g, c)
+  defp dispatch_item?({:dispatch, c}), do: calc?(c)
+  defp dispatch_item?(_), do: false
+
   @doc "ComputationSucceeds for one node. Prefer `complete_bundle/1`, the real path (D-056)."
   @spec succeed(Id.t(), Id.t()) :: result(:ok)
   def succeed(%Id{kind: :calc} = calc_id, %Id{kind: :result} = result) do
@@ -253,6 +279,149 @@ defmodule Veridian.Ledger do
     |> unit()
   end
 
+  # Commit and crash bundles -------------------------------------------------------
+
+  @type commit_item ::
+          {:succeeded, Id.t(), Id.t()}
+          | {:rejected, Id.t()}
+          | {:recomputed, Id.t(), Id.t()}
+          | {:recomputation_rejected, Id.t()}
+
+  @type crash_item :: {:computation, Id.t()} | {:recomputation, Id.t()}
+
+  @type answer :: :ok | :requeue | :settled | {:skipped, atom()}
+
+  @doc """
+  The outcomes of computations and recomputations, in one transaction (D-078).
+
+  Each item is applied in order with the graph step it names. An item the graph
+  refuses changes nothing and is reported as `{:skipped, reason}`; the others
+  still commit. `{:recomputed, calc_id, result_id}` is a recomputation's answer:
+  it is the same answer when `result_id` is the node's result hash. A
+  `{:recomputation_rejected, calc_id}` is a lost recomputation (`remat_crash`).
+
+  Returns `{:ok, results}`, one result per item, or `{:error, reason}` with
+  nothing changed: `:unknown_node`, `:duplicate_node` (a node twice in the
+  bundle) or `:malformed_item`.
+
+  With `requeue: true` an applied item answers `:requeue` or `:settled` instead
+  of `:ok`: a crash answers `:requeue` when its node computes again, a lost
+  recomputation when its cycle is still in flight (`Veridian.Graph.retry_crash/2`,
+  `retry_remat_crash/2`). The answer is decided in the transaction. On `:requeue`
+  the caller must enqueue a new ticket with `retry: true`; a `:settled` or
+  `{:skipped, _}` item is never requeued.
+  """
+  @spec commit_bundle([commit_item()], keyword()) :: result([answer()])
+  def commit_bundle(items, opts \\ []) do
+    one = if requeue_option!(opts), do: &commit_requeue/2, else: &commit_one/2
+    items_bundle(items, &commit_item?/1, [:recomputation_rejected], one)
+  end
+
+  @doc """
+  The outcomes of computations that crashed and recomputations that were lost,
+  in one transaction (D-078). Results and errors as for `commit_bundle/1`, and
+  `requeue: true` as there. On `:requeue` the caller must enqueue a new ticket with
+  `retry: true`; a `:settled` or `{:skipped, _}` item is never requeued.
+  """
+  @spec crash_bundle([crash_item()], keyword()) :: result([answer()])
+  def crash_bundle(items, opts \\ []) do
+    one = if requeue_option!(opts), do: &crash_requeue/2, else: &crash_one/2
+    items_bundle(items, &crash_item?/1, [:recomputation], one)
+  end
+
+  defp commit_one(g, {:succeeded, c, r}), do: Graph.succeed(g, c, r)
+  defp commit_one(g, {:rejected, c}), do: Graph.reject(g, c)
+
+  defp commit_one(g, {:recomputed, c, r}) do
+    # Read inside the transaction: the node row is locked by this bundle.
+    same? = r == g.nodes[c].result_hash
+    Graph.remat_answer(g, c, same?)
+  end
+
+  defp commit_one(g, {:recomputation_rejected, c}), do: Graph.remat_crash(g, c)
+
+  defp crash_one(g, {:computation, c}), do: Graph.crash(g, c)
+  defp crash_one(g, {:recomputation, c}), do: Graph.remat_crash(g, c)
+
+  # With `requeue: true`: the retry functions decide the answer inside the
+  # transaction, from the graph they just changed.
+  defp commit_requeue(g, {:recomputation_rejected, c}), do: Graph.retry_remat_crash(g, c)
+  defp commit_requeue(g, item), do: settled(commit_one(g, item))
+
+  defp crash_requeue(g, {:computation, c}), do: Graph.retry_crash(g, c)
+  defp crash_requeue(g, {:recomputation, c}), do: Graph.retry_remat_crash(g, c)
+
+  defp settled({:ok, g}), do: {:ok, g, :settled}
+  defp settled({:error, _} = e), do: e
+
+  defp requeue_option!(opts) do
+    opts = Keyword.validate!(opts, requeue: false)
+
+    case Keyword.fetch!(opts, :requeue) do
+      b when is_boolean(b) -> b
+      other -> raise ArgumentError, "requeue: #{inspect(other)}"
+    end
+  end
+
+  # The shared shape of commit and crash bundles, and of dispatch_each.
+  defp items_bundle([], _shape, _remat_kinds, _one), do: {:ok, []}
+
+  defp items_bundle(items, shape, remat_kinds, one) do
+    with :ok <- check_items(items, shape) do
+      bundle(
+        %{
+          steps: [],
+          nodes: calc_ids(items),
+          creates: [],
+          recomputing: remat_ids(items, remat_kinds)
+        },
+        fn g -> fold_skipping(g, items, one) end
+      )
+    end
+  end
+
+  # Applies each item in order. A refused item changes nothing and is reported.
+  defp fold_skipping(graph, items, fun) do
+    {g, answers} =
+      Enum.reduce(items, {graph, []}, fn item, {g, answers} ->
+        case fun.(g, item) do
+          {:ok, g2} -> {g2, [:ok | answers]}
+          {:ok, g2, answer} -> {g2, [answer | answers]}
+          {:error, reason} -> {g, [{:skipped, reason} | answers]}
+        end
+      end)
+
+    {:ok, g, Enum.reverse(answers)}
+  end
+
+  defp check_items(items, shape) do
+    cond do
+      not Enum.all?(items, shape) -> {:error, :malformed_item}
+      length(Enum.uniq(calc_ids(items))) != length(items) -> {:error, :duplicate_node}
+      true -> :ok
+    end
+  end
+
+  defp calc_ids(items), do: Enum.map(items, &elem(&1, 1))
+
+  defp remat_ids(items, kinds),
+    do: for(item <- items, elem(item, 0) in kinds, do: elem(item, 1))
+
+  defp calc?(%Id{kind: :calc}), do: true
+  defp calc?(_), do: false
+
+  defp result?(%Id{kind: :result}), do: true
+  defp result?(_), do: false
+
+  defp commit_item?({kind, c, r}) when kind in [:succeeded, :recomputed],
+    do: calc?(c) and result?(r)
+
+  defp commit_item?({kind, c}) when kind in [:rejected, :recomputation_rejected], do: calc?(c)
+  defp commit_item?(_), do: false
+
+  defp crash_item?({kind, c}) when kind in [:computation, :recomputation], do: calc?(c)
+  defp crash_item?(_), do: false
+
   # Bundle engine (D-078) -----------------------------------------------------------
   #
   # One transaction and a constant number of statements per bundle, whatever its
@@ -301,6 +470,10 @@ defmodule Veridian.Ledger do
 
     locked = lock_steps!(spec.steps)
 
+    # Running steps on the nodes of recomputation items: remat_crash may abandon
+    # them, so they join the slice. Locked after the nodes, in one query.
+    recomputing = lock_running_on_nodes!(Map.get(spec, :recomputing, []))
+
     # The nodes were chosen from the unlocked read of the steps. A bind that
     # committed in between changed a step's node: start again.
     before = Map.new(steps0, &{&1.id, &1.node_digest})
@@ -325,7 +498,9 @@ defmodule Veridian.Ledger do
     # A node created here is not in the graph, so the graph creates it (the row
     # already holds the same defaults).
     {fresh, existing} = Enum.split_with(node_rows, &is_map_key(created, &1.calc_digest))
-    slice = %{requests: requests, steps: locked ++ prereqs, nodes: existing, written: fresh}
+    # A step is in the slice once, whichever list found it first.
+    steps = Enum.uniq_by(locked ++ recomputing ++ prereqs, & &1.id)
+    slice = %{requests: requests, steps: steps, nodes: existing, written: fresh}
 
     case run_graph(slice, fold) do
       {:ok, g2, value} ->
@@ -394,6 +569,18 @@ defmodule Veridian.Ledger do
 
     Step
     |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.Query.lock(:for_update)
+    |> Ash.read!()
+  end
+
+  defp lock_running_on_nodes!([]), do: []
+
+  defp lock_running_on_nodes!(calc_ids) do
+    digests = calc_ids |> Enum.map(& &1.digest) |> Enum.uniq()
+
+    Step
+    |> Ash.Query.filter(node_digest in ^digests and status == :running)
     |> Ash.Query.sort(id: :asc)
     |> Ash.Query.lock(:for_update)
     |> Ash.read!()

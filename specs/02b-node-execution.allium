@@ -10,6 +10,7 @@ use "./01-bitemporal-data.allium" as data
 use "./02-calculation-graph.allium" as graph
 use "./02c-payload-retention.allium" as ret
 use "./02d-attempts-and-inspection.allium" as insp
+use "./07d-job-dispatch.allium" as disp
 
 ------------------------------------------------------------
 -- Rules
@@ -74,24 +75,37 @@ rule StepBindsToNode {
             step.memo_hit = false
 }
 
--- Dispatch to a worker (on creation and on each retry).
+-- Dispatch to a worker (on creation and on each retry). A new node waits while
+-- the queue is full; a retry is never held back for capacity (D-095).
 rule DispatchNode {
-    -- model: calc_graph.dispatch
+    -- model: calc_graph.dispatch dispatch_ledger.enqueue dispatch_ledger.refuseFresh dispatch_ledger.computingHasTicket
     when: node: graph/CalculationNode.status becomes pending
     requires: node.attempts < graph/config.max_attempts
+    requires: node.attempts > 0 or disp/queue_has_room()
     ensures:
         node.status = computing
         node.attempts = node.attempts + 1
         ComputationDispatched(node: node)
 }
 
--- The compute timeout runs from the moment a worker takes the job, not from
--- dispatch: time spent in the bounded queue (07) never counts against it.
+-- Room freed in the queue wakes one node held back by backpressure (D-095).
+rule HeldBackNodeDispatched {
+    -- model: dispatch_ledger.takeBundle
+    when: disp/QueueRoomAvailable()
+    let node = next_held_back_node()
+    requires: node != null
+    requires: disp/queue_has_room()
+    ensures:
+        node.status = computing
+        node.attempts = node.attempts + 1
+        ComputationDispatched(node: node)
+}
+
+-- A worker takes the job (07 AssignJob): its attempt is opened here.
 rule ComputationStartsOnWorker {
     when: ComputationAssigned(node, worker, environment)
     requires: node.status = computing
     ensures:
-        node.dispatched_at = now
         -- A requeued ticket (07) is assigned again: its earlier attempt ends.
         for a in node.attempt_log:
             if a.outcome = running:
@@ -107,6 +121,21 @@ rule ComputationStartsOnWorker {
             started_at: now,
             outcome: running
         )
+}
+
+-- The compute timeout runs from the worker starting the node (D-094): time in
+-- the bounded queue (07) or waiting in a bundle never counts against it.
+rule ComputationStartsRunning {
+    when: ComputationStarted(node)
+    requires: node.status = computing
+    ensures: node.dispatched_at = now
+}
+
+-- Reported: the node waits for its bundle's commit, untimed.
+rule ComputationRunReported {
+    when: ComputationReported(node)
+    requires: node.status = computing
+    ensures: node.dispatched_at = null
 }
 
 rule ComputationSucceeds {
@@ -167,12 +196,14 @@ rule ComputationRejects {
         node.dispatched_at = null
 }
 
+-- Past its timeout a computation is ended by stopping the worker that holds it
+-- (D-093, 07d ComputationTimeoutKillsWorker), so a node is computing only while
+-- a live worker holds it and no outcome of an old attempt can land on a retry.
 rule ComputationTimesOut {
     -- model: calc_graph.crash
     when: node: graph/CalculationNode.dispatched_at + graph/config.compute_timeout <= now
     requires: node.status = computing
-    ensures:
-        ComputationCrashed(worker: null, node: node, reason: "timeout", log_excerpt: null)
+    ensures: ComputationTimedOut(node: node)
 }
 
 rule StepCompletesWithNode {

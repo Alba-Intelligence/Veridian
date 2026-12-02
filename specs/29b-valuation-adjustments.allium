@@ -1,0 +1,374 @@
+-- allium: 3
+-- 29b-valuation-adjustments.allium
+
+-- Scope: Valuation adjustments under CRR Articles 105 and 34, the formal
+--   consideration of each adjustment category, the statement of the amount that
+--   reduces own funds, and the record of the close-out basis (D-088, gap review
+--   item 6).
+-- Includes: adjustment records and their four-eyes approval, the ongoing review,
+--   the consideration record per category, the own-funds statement attached to a
+--   publication, the bid/offer basis record with its six-monthly review.
+-- Excludes:
+--   - Finding the price differences: 29.
+--   - Computing the adjustment: the amount is entered by a person, with a basis
+--     (an IPV break, a procedure, or manual). Veridian holds it, approves it and
+--     reports it; it does not model close-out cost or model risk.
+--   - Applying the prudent side of bid and offer in pricing: not computed. The
+--     basis is recorded; the price used is the input's responsibility
+--     (specs 09, 17).
+--   - The CET1 deduction itself: finance performs it. Veridian reports the amount.
+-- Dependencies: 01, 01b, 06, 19, 28, 29.
+--
+-- Where the amount goes (user, 2026-11-22): a separate own-funds deduction. It is
+-- reported next to the market risk figures and never changes a position, a
+-- sensitivity or a calc_id, so the market risk calculation stays reproducible and
+-- unchanged. Article 34 takes the additional value adjustments off Common Equity
+-- Tier 1; they are not a market risk charge.
+
+use "./01-bitemporal-data.allium" as data
+use "./01b-corrections.allium" as corr
+use "./06-batch-scheduling.allium" as batch
+use "./19-regulatory-reports.allium" as rep
+use "./28-book-boundary.allium" as boundary
+use "./29-independent-price-verification.allium" as ipv
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+-- The adjustments an institution must formally consider (Article 105(10)),
+-- with the less-liquid-position adjustment of Article 105(11).
+enum AdjustmentCategory {
+    unearned_credit_spread | close_out_cost | operational_risk | market_price_uncertainty
+    | early_termination | investing_and_funding | future_administration | model_risk | illiquidity
+}
+
+enum AdjustmentBasis { ipv_break | procedure | manual }
+
+enum AdjustmentState { proposed | active | released }
+
+enum ConsiderationOutcome { adjustment_made | none_needed }
+
+enum CloseOutBasis { prudent_side | mid_with_evidence }
+
+enum BasisState { proposed | active | superseded }
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- Article 105(12): the continued suitability of an adjustment is reviewed on
+    -- an ongoing basis. Here: at least this often.
+    adjustment_review_every: Duration = 90.days
+    -- Article 105(5): the supervisor is told every six months of the positions
+    -- carried at mid, with the evidence that they can be closed out at mid.
+    close_out_review_every: Duration = 180.days
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract OwnFundsDeduction {
+    deduction_for: (entity_ref: String, as_of: Timestamp, known_at: Timestamp) -> Decimal
+
+    @invariant DeductionIsReportedNotApplied
+        -- reg: CRR.Art34(1)
+        -- The deduction for a legal entity is the sum of its active adjustments
+        -- at as_of, as known at known_at, in the reporting currency. It is
+        -- reported as its own item beside the market risk figures (19) and
+        -- is never added to any position value or requirement.
+
+    @invariant NoDoubleReduction
+        -- An adjustment appears in the deduction once. A released adjustment is
+        -- not in it, and a repeat for the same cause is refused by approval.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+entity ValuationAdjustment {
+    book_ref: String
+    category: AdjustmentCategory
+    amount: Decimal
+    currency: String
+    basis: AdjustmentBasis
+    break: ipv/IpvBreak? when basis = ipv_break
+    rationale: String
+    proposed_by: data/User
+    approved_by: data/User when state = active | released
+    valid_from: Timestamp?
+    review_due_at: Timestamp?
+    state: AdjustmentState
+
+    transitions state {
+        proposed -> active
+        active -> released
+        terminal: released
+    }
+
+    invariant AmountIsPositive {
+        amount > 0
+    }
+}
+
+-- Each category of Article 105(10) is formally considered per book and review
+-- period, and the consideration is kept whether or not an adjustment follows.
+entity AdjustmentConsideration {
+    book_ref: String
+    category: AdjustmentCategory
+    period_end: Timestamp
+    outcome: ConsiderationOutcome
+    reason: String
+    adjustment: ValuationAdjustment? when outcome = adjustment_made
+    considered_by: data/User
+    considered_at: Timestamp
+}
+
+-- What a publication's own-funds deduction rested on.
+entity AdjustmentStatement {
+    publication: batch/RunPublication
+    entity_ref: String
+    total: Decimal
+    currency: String
+    by_category: String
+    recorded_at: Timestamp
+}
+
+-- The close-out basis per book and asset class. 'mid_with_evidence' is the
+-- derogation of Article 105(5), reported to the supervisor every six months.
+entity CloseOutBasisRecord {
+    book_ref: String
+    asset_class: String
+    basis: CloseOutBasis
+    evidence_ref: String? when basis = mid_with_evidence
+    proposed_by: data/User
+    approved_by: data/User when state = active | superseded
+    review_due_at: Timestamp?
+    state: BasisState
+
+    transitions state {
+        proposed -> active
+        active -> superseded
+        terminal: superseded
+    }
+
+    invariant MidNeedsEvidence {
+        basis = mid_with_evidence implies evidence_ref != null
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule ProposeAdjustment {
+    when: AdjustmentProposed(proposer, book_ref, category, amount, currency, basis, rationale, break?)
+    requires: data/permitted(proposer, "adjustment.propose", book_ref)
+    requires: boundary/purpose_of(book_ref, now, now) = production
+    ensures: ValuationAdjustment.created(
+        book_ref: book_ref,
+        category: category,
+        amount: amount,
+        currency: currency,
+        basis: basis,
+        rationale: rationale,
+        proposed_by: proposer,
+        state: proposed
+    )
+}
+
+-- Approval is by someone other than the proposer, independent of the front
+-- office (29: holds_trading_role). An approved adjustment from a break closes the
+-- break as adjusted.
+-- reg: CRR.Art105(9)
+-- reg: CRR.Art105(10)
+rule ApproveAdjustment {
+    when: AdjustmentApproved(approver, adjustment, valid_from)
+    requires: adjustment.state = proposed
+    requires: approver != adjustment.proposed_by
+    requires: not ipv/holds_trading_role(approver, adjustment.book_ref, now)
+    requires: data/permitted(approver, "adjustment.approve", adjustment.book_ref)
+    requires: corr/freshly_authenticated(approver)
+    ensures:
+        adjustment.state = active
+        adjustment.approved_by = approver
+        adjustment.valid_from = valid_from
+        adjustment.review_due_at = now + config.adjustment_review_every
+}
+
+rule AdjustmentClosesBreak {
+    when: adjustment: ValuationAdjustment.state becomes active
+    requires: adjustment.basis = ipv_break
+    ensures:
+        adjustment.break.state = adjusted
+        adjustment.break.reviewer = adjustment.approved_by
+}
+
+-- reg: CRR.Art105(12)
+rule ReviewAdjustment {
+    when: AdjustmentReviewed(reviewer, adjustment, keep)
+    requires: adjustment.state = active
+    requires: not ipv/holds_trading_role(reviewer, adjustment.book_ref, now)
+    requires: data/permitted(reviewer, "adjustment.review", adjustment.book_ref)
+    ensures:
+        if keep: adjustment.review_due_at = now + config.adjustment_review_every
+        else: adjustment.state = released
+}
+
+rule AdjustmentReviewOverdue {
+    when: adjustment: ValuationAdjustment.review_due_at <= now
+    requires: adjustment.state = active
+    ensures: ipv/VerificationAlert.created(book_ref: adjustment.book_ref, problem: "valuation adjustment review overdue", raised_at: now)
+}
+
+-- The formal consideration of a category, with the reason when none is needed.
+-- reg: CRR.Art105(10)
+-- reg: CRR.Art105(12)
+rule RecordConsideration {
+    when: CategoryConsidered(considerer, book_ref, category, period_end, outcome, reason, adjustment?)
+    requires: data/permitted(considerer, "adjustment.consider", book_ref)
+    requires: not ipv/holds_trading_role(considerer, book_ref, now)
+    ensures: AdjustmentConsideration.created(
+        book_ref: book_ref,
+        category: category,
+        period_end: period_end,
+        outcome: outcome,
+        reason: reason,
+        considered_by: considerer,
+        considered_at: now
+    )
+}
+
+-- Every publication carries the deduction its figures stand beside.
+-- reg: CRR.Art34(1)
+rule RecordAdjustmentStatement {
+    when: publication: batch/RunPublication.created
+    ensures: AdjustmentStatement.created(
+        publication: publication,
+        entity_ref: publication.entity_ref,
+        total: deduction_for(publication.entity_ref, publication.as_of, publication.known_at),
+        currency: publication.reporting_currency,
+        by_category: deduction_by_category(publication.entity_ref, publication.as_of, publication.known_at),
+        recorded_at: now
+    )
+}
+
+rule ProposeCloseOutBasis {
+    when: CloseOutBasisProposed(proposer, book_ref, asset_class, basis, evidence_ref?)
+    requires: data/permitted(proposer, "closeout.propose", book_ref)
+    ensures: CloseOutBasisRecord.created(
+        book_ref: book_ref,
+        asset_class: asset_class,
+        basis: basis,
+        proposed_by: proposer,
+        state: proposed
+    )
+}
+
+-- reg: CRR.Art105(5)
+rule ApproveCloseOutBasis {
+    when: CloseOutBasisApproved(approver, record)
+    requires: record.state = proposed
+    requires: approver != record.proposed_by
+    requires: data/permitted(approver, "closeout.approve", record.book_ref)
+    requires: corr/freshly_authenticated(approver)
+    ensures:
+        record.state = active
+        record.approved_by = approver
+        record.review_due_at = now + config.close_out_review_every
+}
+
+-- The six-monthly notice to the supervisor, with the evidence, falls due.
+rule CloseOutNoticeDue {
+    when: record: CloseOutBasisRecord.review_due_at <= now
+    requires: record.state = active
+    requires: record.basis = mid_with_evidence
+    ensures: ipv/VerificationAlert.created(book_ref: record.book_ref, problem: "mid-market close-out notice due", raised_at: now)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor AdjustmentOwner {
+    identified_by: data/User
+}
+
+actor AdjustmentApprover {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface Adjustments {
+    facing owner: AdjustmentOwner
+    context adjustment: ValuationAdjustment
+
+    exposes:
+        adjustment.book_ref
+        adjustment.category
+        adjustment.amount
+        adjustment.currency
+        adjustment.basis
+        adjustment.rationale
+        adjustment.state
+        adjustment.review_due_at
+
+    provides:
+        AdjustmentProposed(owner, book_ref, category, amount, currency, basis, rationale, break?)
+        CategoryConsidered(owner, book_ref, category, period_end, outcome, reason, adjustment?)
+        CloseOutBasisProposed(owner, book_ref, asset_class, basis, evidence_ref?)
+
+    @guarantee EveryCategoryIsConsidered
+        -- reg: CRR.Art105(10)
+        -- For every production book and review period, each category has a
+        -- consideration, with an adjustment or a stated reason that none is
+        -- needed. A category with no record is shown as missing on the book's
+        -- adjustment view.
+}
+
+surface AdjustmentApproval {
+    facing approver: AdjustmentApprover
+    context adjustment: ValuationAdjustment
+
+    provides:
+        AdjustmentApproved(approver, adjustment, valid_from) when adjustment.state = proposed
+        AdjustmentReviewed(approver, adjustment, keep) when adjustment.state = active
+        CloseOutBasisApproved(approver, record)
+
+    @guarantee ApprovalIsIndependent
+        -- reg: CRR.Art105(2)
+        -- An approver is neither the proposer nor anyone with a trading role on
+        -- the book. An approved adjustment is dated, and stays on record after
+        -- release.
+}
+
+surface OwnFundsStatement {
+    facing owner: AdjustmentOwner
+    context statement: AdjustmentStatement
+
+    exposes:
+        statement.entity_ref
+        statement.total
+        statement.currency
+        statement.by_category
+
+    @guarantee ReportedBesideNotInside
+        -- reg: CRR.Art34(1)
+        -- The statement is carried with the publication and in the regulatory
+        -- reports as its own item (19). The own funds the finance function
+        -- supplies to the calculation (22) are not changed by it.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Delegated Regulation (EU) 2016/101 prescribes the AVA categories, aggregation and diversification for Article 34, and a simplified or core approach by size. Which does the institution use, and is that a later spec?"
+open question "An adjustment is entered in one currency; the deduction is reported in the reporting currency. Which rate source and date convert it?"
+open question "deduction_by_category is a black box returning the breakdown shown on the statement; fix its shape when the report layout (19) for the deduction is settled."

@@ -53,6 +53,11 @@ contract HostSupply {
         -- accepted at once as HostDown. Results reported after a host was
         -- declared lost are ignored: its tickets are already finished.
 
+    @invariant StoppedWorkerKilled
+        -- A worker process the control plane has stopped (lost host, timeout)
+        -- is killed by its supervisor if it still runs, before its slot is
+        -- reused (D-093).
+
     @invariant NetworkPath
         -- Grid hosts join over Erlang distribution with TLS on fixed ports;
         -- where the bank's firewall forbids inbound connections to grid

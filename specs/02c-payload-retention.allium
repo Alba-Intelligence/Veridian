@@ -28,7 +28,8 @@ entity ResultPayload {
     -- Dispatches of the current recomputation cycle (D-063), counted apart from
     -- the node's own attempts. 0 when no cycle is running.
     recompute_attempts: Integer
-    -- When a worker took the current dispatch; null while it queues.
+    -- When the worker started the current dispatch (D-094); null while it
+    -- queues, waits in its bundle or is reported.
     recompute_started_at: Timestamp?
 
     transitions tier {
@@ -121,13 +122,17 @@ rule RematerialisationSucceeds {
                     )
 }
 
--- As for a computation, the timeout runs from the moment a worker takes the
--- recomputation, not from dispatch (D-063).
+-- A worker takes the recomputation (D-063): its attempt is opened here.
 rule RecomputationStartsOnWorker {
     when: RecomputationAssigned(payload, worker, environment)
     requires: payload.recomputing
     ensures:
-        payload.recompute_started_at = now
+        -- A requeued ticket (07) is assigned again: its earlier attempt ends.
+        for a in payload.node.attempt_log:
+            if a.outcome = running:
+                a.outcome = crashed
+                a.ended_at = now
+                a.reason = "requeued"
         insp/ComputationAttempt.created(
             node: payload.node,
             sequence: payload.node.attempt_log.count + 1,
@@ -137,6 +142,20 @@ rule RecomputationStartsOnWorker {
             started_at: now,
             outcome: running
         )
+}
+
+-- As for a computation, the timeout runs from the worker starting the
+-- recomputation (D-094).
+rule RecomputationStartsRunning {
+    when: RecomputationStarted(payload)
+    requires: payload.recomputing
+    ensures: payload.recompute_started_at = now
+}
+
+rule RecomputationRunReported {
+    when: RecomputationReported(payload)
+    requires: payload.recomputing
+    ensures: payload.recompute_started_at = null
 }
 
 -- A lost recomputation (worker crash, lost host, timeout) is retried like a
@@ -174,11 +193,12 @@ rule RecomputationCrashes {
                     s.status = abandoned
 }
 
+-- Same as a computation (D-093, 07d RecomputationTimeoutKillsWorker).
 rule RecomputationTimesOut {
     -- model: calc_graph.rematCrash
     when: payload: ResultPayload.recompute_started_at + graph/config.compute_timeout <= now
     requires: payload.recomputing
-    ensures: RecomputationCrashed(worker: null, payload: payload, reason: "timeout", log_excerpt: null)
+    ensures: RecomputationTimedOut(payload: payload)
 }
 
 -- A breach is a model-risk incident: the node can no longer serve results.

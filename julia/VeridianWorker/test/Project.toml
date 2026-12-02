@@ -1,0 +1,11 @@
+[deps]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+VeridianCanonical = "3b854208-4964-4d80-9ead-b902ffac3818"
+VeridianWorker = "6f0c2b9e-3a71-4d5e-9b84-1c7e2a5d8f03"
+
+[sources]
+VeridianCanonical = {path = "../../VeridianCanonical"}
+VeridianWorker = {path = ".."}

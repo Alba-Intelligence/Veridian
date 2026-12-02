@@ -1,0 +1,431 @@
+// -*- mode: Quint -*-
+//
+// Dispatch of spec 07d against the calculation ledger of spec 02b, as two
+// halves: the LEDGER (one state per node, its dispatch count, the nodes held
+// back for capacity) and the DISPATCHER (the bounded queue of tickets, workers,
+// bundles, timeouts). bundled_dispatch.qnt keeps both in one node state; here
+// they are separate variables, and computingHasTicket joins them.
+//
+// Each action is one event of the code, as in dispatcher.ex: taking a bundle
+// also releases held-back nodes into the room it leaves; the last report of a
+// bundle also commits it; a charge that is retried also requeues the ticket.
+//
+// What is modelled: the queue with capacity (D-095: a first dispatch is held
+// back when the queue is full, a retry is never held back), bundles of up to
+// BUNDLE tickets, the start and the report of each ticket, worker loss, timeouts
+// that charge the culprit only (D-094), a timeout whose ledger write fails and
+// is retried against the epoch it was decided at, and a bundle the transport
+// could not send.
+//
+// What is not modelled: time (a timeout may fire at any moment), priorities,
+// builds, memo hits, recycling, several requests, purged payloads. A failed
+// release write (retried by the code) is not modelled; a unit test covers it.
+// The model cannot show a crash committed in the ledger whose requeue was lost
+// (bug g): it waits for cpRestart.
+//
+// Instance `dispatch_ledger` is the behaviour. The `dispatch_ledger_mutant_*`
+// instances are negative controls, not behaviour: each removes one control and
+// must break the property that guards it (see models/README.md).
+
+module dispatch_ledger_model {
+  // The one parameter: "none" is the behaviour; each other value removes one
+  // control (see the instances at the bottom).
+  const MUTANT: str
+  pure val NODES = Set(0, 1, 2)
+  pure val WORKERS = Set("w1", "w2")
+  pure val BUNDLE = 2                // config.bundle_size
+  pure val MAX_ATTEMPTS = 2          // dispatches a node may take before it fails
+  pure val QUEUE_CAP = 1             // config.queue_capacity
+  // Capacity checked before the ledger turns computing (off in mutant no_room).
+  val QUEUE_GUARD = MUTANT != "no_room"
+  // Progress clears a pending timeout retry (off in mutant no_guard).
+  val GUARD = MUTANT != "no_guard"
+  // A failed send charges attempts (on in mutant send_charges only).
+  val SEND_CHARGES = MUTANT == "send_charges"
+  // Taking a bundle releases held-back nodes (off in mutant no_held_back).
+  val DISPATCH_HELD_BACK = MUTANT != "no_held_back"
+
+  type LSt = | LPending | LComputing | LComplete | LFailed
+  type Phase = | NoTicket | Queued | Assigned | Reported
+  type Life = | Idle | Busy | Stopped
+  type Timer = | TNone | TStart | TCompute
+
+  // Ledger.
+  var ledger: int -> LSt
+  var attempts: int -> int           // dispatches of the node (DispatchNode)
+  var blamed: int -> int             // ghost: charges for a crash or timeout of its ticket
+  // Dispatcher.
+  var phase: int -> Phase
+  var holder: int -> str             // worker holding the ticket, "" when none
+  var heldBack: Set[int]             // first dispatch refused for capacity, waiting for room
+  var life: str -> Life
+  var timer: str -> Timer            // TStart: armed, nothing started; TCompute: armed, a ticket started
+  var running: str -> bool           // a ticket of the bundle has started and not reported
+  var epoch: str -> int              // ghost: accepted starts and reports of the worker
+  var retry: str -> int              // -1 none, else the epoch of a timeout whose write failed
+  var staleCharge: bool              // ghost: a timeout charged after the worker progressed
+  var refused: bool                  // ghost: some first dispatch was held back for capacity
+
+  // ------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------
+
+  def queuedCount: int = NODES.filter(n => phase.get(n) == Queued).size()
+
+  def room: bool = queuedCount < QUEUE_CAP
+
+  def assigned(w: str): Set[int] =
+    NODES.filter(n => phase.get(n) == Assigned and holder.get(n) == w)
+
+  def reported(w: str): Set[int] =
+    NODES.filter(n => phase.get(n) == Reported and holder.get(n) == w)
+
+  def held(w: str): Set[int] = assigned(w).union(reported(w))
+
+  // The lowest assigned ticket: the one the worker runs next (and the culprit).
+  def culprit(w: str): Set[int] =
+    NODES.filter(n => assigned(w).contains(n) and assigned(w).forall(m => n <= m))
+
+  // The lowest BUNDLE queued tickets: what an idle worker takes.
+  def nextBundle: Set[int] =
+    NODES.filter(n => phase.get(n) == Queued and
+      NODES.filter(m => m < n and phase.get(m) == Queued).size() < BUNDLE)
+
+  // ------------------------------------------------------------
+  // Actions
+  // ------------------------------------------------------------
+
+  action init = all {
+    ledger' = NODES.mapBy(n => LPending),
+    attempts' = NODES.mapBy(n => 0),
+    blamed' = NODES.mapBy(n => 0),
+    phase' = NODES.mapBy(n => NoTicket),
+    holder' = NODES.mapBy(n => ""),
+    heldBack' = Set(),
+    life' = WORKERS.mapBy(w => Idle),
+    timer' = WORKERS.mapBy(w => TNone),
+    running' = WORKERS.mapBy(w => false),
+    epoch' = WORKERS.mapBy(w => 0),
+    retry' = WORKERS.mapBy(w => -1),
+    staleCharge' = false,
+    refused' = false,
+  }
+
+  // A first dispatch, with room and no older node held back for capacity
+  // (HeldBackNodeDispatched comes first). Without the capacity guard (mutant
+  // no_room) the ledger turns computing and the queue refuses the ticket: the
+  // node computes with no ticket.
+  // spec: 07d-job-dispatch#EnqueueJob, 02b-node-execution#DispatchNode
+  action enqueue(n: int): bool = all {
+    ledger.get(n) == LPending,
+    attempts.get(n) == 0,
+    heldBack.size() == 0,
+    room or not(QUEUE_GUARD),
+    ledger' = ledger.set(n, LComputing),
+    attempts' = attempts.set(n, attempts.get(n) + 1),
+    phase' = phase.set(n, if (room) Queued else NoTicket),
+    blamed' = blamed, holder' = holder, heldBack' = heldBack, life' = life,
+    timer' = timer, running' = running, epoch' = epoch, retry' = retry,
+    staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The queue is full: the first dispatch is answered queue_full and keeps no
+  // ticket; the node waits in heldBack for room. Only with the capacity guard.
+  // spec: 07d-job-dispatch#EnqueueJob, 02b-node-execution#DispatchNode
+  action refuseFresh(n: int): bool = all {
+    QUEUE_GUARD,
+    ledger.get(n) == LPending,
+    attempts.get(n) == 0,
+    not(room),
+    not(heldBack.contains(n)),
+    heldBack' = heldBack.union(Set(n)),
+    refused' = true,
+    ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
+    holder' = holder, life' = life, timer' = timer, running' = running,
+    epoch' = epoch, retry' = retry, staleCharge' = staleCharge,
+  }
+
+  // An idle worker takes the next bundle. The tickets it takes leave the queue,
+  // and the room they leave releases the oldest held-back nodes that now fit
+  // (HeldBackNodeDispatched, QueueRoomFreed).
+  // spec: 07d-job-dispatch#AssignJob, 02b-node-execution#HeldBackNodeDispatched
+  // spec: 07d-job-dispatch#QueueRoomFreed
+  action takeBundle(w: str): bool = {
+    val taken = nextBundle
+    val slots = QUEUE_CAP - (queuedCount - taken.size())
+    val released = heldBack.filter(n =>
+      DISPATCH_HELD_BACK and heldBack.filter(m => m < n).size() < slots)
+    all {
+      life.get(w) == Idle,
+      taken.size() > 0,
+      life' = life.set(w, Busy),
+      phase' = NODES.mapBy(n =>
+        if (taken.contains(n)) Assigned
+        else if (released.contains(n)) Queued
+        else phase.get(n)),
+      holder' = NODES.mapBy(n => if (taken.contains(n)) w else holder.get(n)),
+      ledger' = NODES.mapBy(n => if (released.contains(n)) LComputing else ledger.get(n)),
+      attempts' = NODES.mapBy(n =>
+        if (released.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
+      heldBack' = heldBack.exclude(released),
+      timer' = timer.set(w, TStart),
+      blamed' = blamed, running' = running, epoch' = epoch, retry' = retry,
+      staleCharge' = staleCharge, refused' = refused,
+    }
+  }
+
+  // The transport cannot send the bundle: nothing ran, so nothing is charged;
+  // the tickets stay queued and the worker stops. With SEND_CHARGES (mutant
+  // only) the send charges an attempt to each ticket it tried to send.
+  // spec: 07d-job-dispatch#BundleNotDelivered
+  action takeBundleSendFails(w: str): bool = all {
+    life.get(w) == Idle,
+    nextBundle.size() > 0,
+    life' = life.set(w, Stopped),
+    timer' = timer.set(w, TNone),
+    attempts' = NODES.mapBy(n =>
+      if (SEND_CHARGES and nextBundle.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
+    ledger' = ledger, blamed' = blamed, phase' = phase, holder' = holder,
+    heldBack' = heldBack, running' = running, epoch' = epoch, retry' = retry,
+    staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The worker says its ticket has started; the compute timeout runs from here.
+  // Progress clears a pending timeout retry (code: forget_timeouts).
+  // spec: 07d-job-dispatch#JobStarted
+  action started(w: str): bool = all {
+    life.get(w) == Busy,
+    timer.get(w) == TStart,
+    not(running.get(w)),
+    timer' = timer.set(w, TCompute),
+    running' = running.set(w, true),
+    epoch' = epoch.set(w, epoch.get(w) + 1),
+    retry' = if (GUARD) retry.set(w, -1) else retry,
+    ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
+    holder' = holder, heldBack' = heldBack, life' = life,
+    staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The running (lowest assigned) ticket reports its result. When it is the
+  // last ticket of the bundle, the bundle is committed in the same event: every
+  // reported ticket completes and the worker is free. Otherwise the next ticket
+  // is armed and waits to start. Progress clears a pending timeout retry.
+  // spec: 07d-job-dispatch#JobSucceeds, 07d-job-dispatch#BundleCommitted
+  // spec: 07d-job-dispatch#BundleFinished
+  action reportSuccess(w: str, n: int): bool = {
+    val last = assigned(w).size() == 1
+    val batch = reported(w).union(Set(n))
+    all {
+      running.get(w),
+      phase.get(n) == Assigned,
+      holder.get(n) == w,
+      assigned(w).forall(m => n <= m),
+      phase' = NODES.mapBy(m =>
+        if (last and batch.contains(m)) NoTicket
+        else if (m == n) Reported
+        else phase.get(m)),
+      ledger' = NODES.mapBy(m => if (last and batch.contains(m)) LComplete else ledger.get(m)),
+      holder' = NODES.mapBy(m => if (last and batch.contains(m)) "" else holder.get(m)),
+      life' = if (last) life.set(w, Idle) else life,
+      timer' = timer.set(w, if (last) TNone else TStart),
+      running' = running.set(w, false),
+      epoch' = epoch.set(w, epoch.get(w) + 1),
+      retry' = if (GUARD) retry.set(w, -1) else retry,
+      attempts' = attempts, blamed' = blamed, heldBack' = heldBack,
+      staleCharge' = staleCharge, refused' = refused,
+    }
+  }
+
+  // The worker stops. The tickets in `charged` are charged: each is requeued
+  // with one more attempt (the ledger stays computing), or, at the attempt cap,
+  // failed. The others it holds return to the queue uncharged. The caller sets
+  // retry and staleCharge.
+  action stopAndCharge(w: str, charged: Set[int]): bool = all {
+    life' = life.set(w, Stopped),
+    timer' = timer.set(w, TNone),
+    running' = running.set(w, false),
+    ledger' = NODES.mapBy(n =>
+      if (charged.contains(n) and attempts.get(n) >= MAX_ATTEMPTS) LFailed
+      else ledger.get(n)),
+    attempts' = NODES.mapBy(n =>
+      if (charged.contains(n) and attempts.get(n) < MAX_ATTEMPTS) attempts.get(n) + 1
+      else attempts.get(n)),
+    blamed' = NODES.mapBy(n => if (charged.contains(n)) blamed.get(n) + 1 else blamed.get(n)),
+    phase' = NODES.mapBy(n =>
+      if (charged.contains(n) and attempts.get(n) >= MAX_ATTEMPTS) NoTicket
+      else if (held(w).contains(n)) Queued
+      else phase.get(n)),
+    holder' = NODES.mapBy(n => if (held(w).contains(n)) "" else holder.get(n)),
+    heldBack' = heldBack, epoch' = epoch,
+  }
+
+  // The worker process is lost (crash, OOM, heartbeat): every ticket it holds
+  // is charged (WorkerDies).
+  // spec: 07d-job-dispatch#WorkerDies, 07d-job-dispatch#WorkerExitReported
+  action loseWorker(w: str): bool = all {
+    life.get(w) != Stopped,
+    stopAndCharge(w, held(w)),
+    retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The running ticket is past its timeout, or nothing started in time: the
+  // worker is stopped and only the culprit is charged; bystanders are uncharged
+  // (D-094).
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout, 07d-job-dispatch#ComputationTimeoutKillsWorker
+  // spec: 07d-job-dispatch#WorkerStartTimesOut
+  action timeout(w: str): bool = all {
+    timer.get(w) != TNone,
+    stopAndCharge(w, culprit(w)),
+    retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The ledger write of a timeout fails: nothing is charged; the timeout is
+  // disarmed and is evaluated again, against the epoch it was decided at.
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  action timeoutWriteFails(w: str): bool = all {
+    timer.get(w) != TNone,
+    retry.get(w) == -1,
+    retry' = retry.set(w, epoch.get(w)),
+    timer' = timer.set(w, TNone),
+    ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
+    holder' = holder, heldBack' = heldBack, life' = life, running' = running,
+    epoch' = epoch, staleCharge' = staleCharge, refused' = refused,
+  }
+
+  // The retry of a timeout whose write failed. Progress since then has cleared
+  // the retry (GUARD), so a retry that fires has no progress to contradict it;
+  // without GUARD (mutant no_guard) the stale timeout stops the worker.
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  action retryFires(w: str): bool = all {
+    retry.get(w) >= 0,
+    life.get(w) != Stopped,
+    stopAndCharge(w, culprit(w)),
+    retry' = retry.set(w, -1),
+    staleCharge' = (staleCharge or (epoch.get(w) != retry.get(w))),
+    refused' = refused,
+  }
+
+  action step = {
+    nondet w = WORKERS.oneOf()
+    nondet n = NODES.oneOf()
+    any {
+      enqueue(n),
+      refuseFresh(n),
+      takeBundle(w),
+      takeBundleSendFails(w),
+      started(w),
+      reportSuccess(w, n),
+      loseWorker(w),
+      timeout(w),
+      timeoutWriteFails(w),
+      retryFires(w),
+    }
+  }
+
+  // The same actions with rarer faults (a send failure, a lost worker, a
+  // timeout). Random runs of `step` lose both workers before three nodes settle;
+  // the progress witness is checked with this step. Replay traces use `step`.
+  action deepStep = {
+    nondet w = WORKERS.oneOf()
+    nondet n = NODES.oneOf()
+    nondet k = 1.to(12).oneOf()
+    any {
+      enqueue(n),
+      refuseFresh(n),
+      takeBundle(w),
+      started(w),
+      reportSuccess(w, n),
+      retryFires(w),
+      all { k == 1, takeBundleSendFails(w) },
+      all { k == 1, loseWorker(w) },
+      all { k <= 6, timeout(w) },
+      all { k <= 6, timeoutWriteFails(w) },
+    }
+  }
+
+  // ------------------------------------------------------------
+  // Properties
+  // ------------------------------------------------------------
+
+  // A node is computing exactly when it has a ticket: the ledger and the queue
+  // agree (the capacity check is made before the ledger turns computing).
+  // spec: 07d-job-dispatch#EnqueueJob, 02b-node-execution#DispatchNode
+  val computingHasTicket = NODES.forall(n =>
+    (ledger.get(n) == LComputing) == (phase.get(n) != NoTicket))
+
+  // A held-back node is pending with no dispatch yet.
+  val heldBackPending = heldBack.forall(n =>
+    ledger.get(n) == LPending and attempts.get(n) == 0)
+
+  // A timeout whose write failed is not applied after the worker has progressed.
+  // spec: 07d-job-dispatch#WorkerStoppedForTimeout
+  val noStaleCharge = not(staleCharge)
+
+  // A worker's timer is armed, or a timeout retry is pending, exactly while it
+  // is busy with tickets it has not finished. Which ticket runs is checked by the
+  // Dispatcher message-order property test.
+  // spec: 07d-job-dispatch#WorkerStartTimesOut, 07d-job-dispatch#JobStarted
+  val timerMatchesState = WORKERS.forall(w =>
+    (timer.get(w) != TNone or retry.get(w) >= 0) == (life.get(w) == Busy and assigned(w).size() > 0))
+
+  // Attempts move only with a dispatch (and a charge for the one dispatch in
+  // flight): a send that fails, or a bystander of a timeout, is not charged.
+  // spec: 07d-job-dispatch#BundleNotDelivered
+  val attemptsMatchCharges = NODES.forall(n =>
+    attempts.get(n) == blamed.get(n) +
+      (if (ledger.get(n) == LComputing or ledger.get(n) == LComplete) 1 else 0))
+
+  val safety = and {
+    computingHasTicket, heldBackPending, noStaleCharge, timerMatchesState,
+    attemptsMatchCharges,
+  }
+
+  // Progress witness: every node ends Complete or Failed. Meant to be violated:
+  // the violation is an example run in which the graph settles.
+  val notAllSettled = not(NODES.forall(n =>
+    ledger.get(n) == LComplete or ledger.get(n) == LFailed))
+
+  // Progress through a refusal: a node was held back for capacity and every node
+  // settles. The system violates it. The mutant without the release never
+  // settles a held-back node, so this holds there: the held-back gap.
+  val notRefusedSettled = not(refused and NODES.forall(n =>
+    ledger.get(n) == LComplete or ledger.get(n) == LFailed))
+
+  // Scenario: node 1 is refused for capacity while node 0 is queued; taking the
+  // bundle of node 0 releases node 1; both complete.
+  run heldBackTest =
+    init
+      .then(enqueue(0))
+      .then(refuseFresh(1))
+      .expect(heldBack == Set(1) and ledger.get(1) == LPending)
+      .then(takeBundle("w1"))
+      .expect(phase.get(1) == Queued and heldBack == Set())
+      .then(started("w1"))
+      .then(reportSuccess("w1", 0))
+      .then(takeBundle("w2"))
+      .then(started("w2"))
+      .then(reportSuccess("w2", 1))
+      .expect(ledger.get(0) == LComplete and ledger.get(1) == LComplete and safety)
+}
+
+// The behaviour is MUTANT "none": capacity 1, two workers, bundles of two, two
+// dispatches per node. Each mutant passes only its own control.
+module dispatch_ledger {
+  import dispatch_ledger_model(MUTANT = "none").*
+}
+
+module dispatch_ledger_mutant_no_room {
+  import dispatch_ledger_model(MUTANT = "no_room").*
+}
+
+module dispatch_ledger_mutant_no_guard {
+  import dispatch_ledger_model(MUTANT = "no_guard").*
+}
+
+module dispatch_ledger_mutant_send_charges {
+  import dispatch_ledger_model(MUTANT = "send_charges").*
+}
+
+module dispatch_ledger_mutant_no_held_back {
+  import dispatch_ledger_model(MUTANT = "no_held_back").*
+}

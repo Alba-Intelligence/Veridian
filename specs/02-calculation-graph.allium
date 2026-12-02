@@ -101,7 +101,7 @@ entity ModelVersion {
     function_name: String
     version: String
     code_hash: String
-    first_release: cfg/ConfigurationRelease
+    first_release: cfg/ConfigurationRelease?  -- null for a sandbox version (31)
     registered_at: Timestamp
 }
 

@@ -205,7 +205,8 @@ invariant NothingDangles {
 
 -- Black boxes owned by Elixir:
 --   durable_request(request): false when origin_ref names a desk view, a
---     what-if scenario, an impact run or an ad-hoc stress (14, 24, 25); true
+--     what-if scenario, an impact run, an ad-hoc stress or a sandbox request
+--     (14, 24, 25, 31); true
 --     for a batch run, a scheduled stress (25),
 --     restatement, reproduction, reconciliation or regulatory report, and
 --     for a request with no origin_ref.

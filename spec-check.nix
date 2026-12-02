@@ -12,10 +12,10 @@ let
   # Allium CLI, built from the crates.io release.
   alliumCli =
     let
-      version = "3.6.1";
+      version = "3.7.2";
       crate = pkgs.fetchurl {
         url = "https://static.crates.io/crates/allium-cli/allium-cli-${version}.crate";
-        hash = "sha256-ammBpia6zj0nmeKOC0eYWeF52Ji5ZF6/pRSz05uuUew=";
+        hash = "sha256-zNmulhUcNcattLs02pxQY91GKHNKReJd7XgnQniGLG8=";
       };
     in
     naerskLib.buildPackage {
@@ -43,19 +43,37 @@ in
   scripts.veridian-quint-check.exec = ''
     set -eu
     runs="''${VERIDIAN_QUINT_RUNS:-20000}"
-    # run <model file> <instance> <property>: succeeds when no violation is found.
-    run() { quint run "models/$1.qnt" --main="$2" --invariant="$3" \
-      --max-samples="$runs" --max-steps=60 --verbosity=1; }
+    # run <model file> <instance> <property> [quint flags]: succeeds when no
+    # violation is found.
+    run() {
+      model="$1" instance="$2" property="$3"; shift 3
+      quint run "models/$model.qnt" --main="$instance" --invariant="$property" \
+        --max-samples="$runs" --max-steps=60 --verbosity=1 "$@"
+    }
     # must_hold / must_fail: the second is a negative control or a witness.
     must_hold() { run "$@"; }
+    # A control passes only when Quint reports the violation or the failed
+    # scenario itself: any other error (unknown instance or property, a crash)
+    # fails the gate. Expected violations print one line, so that "violated" in
+    # the log always means a real problem.
     must_fail() {
-      if run "$@"; then echo "UNEXPECTED: no violation of $3 in $2"; exit 1; fi
+      if log="$(run "$@" 2>&1)"; then
+        echo "UNEXPECTED: no violation of $3 in $2"; exit 1
+      fi
+      case "$log" in
+        *"[violation]"*) echo "expected violation: $3 in $2" ;;
+        *) echo "$log"; echo "FAILED: no verdict on $3 in $2"; exit 1 ;;
+      esac
     }
     # must_fail_test <model file> <instance> <scenario>: the scenario must fail.
     must_fail_test() {
-      if quint test "models/$1.qnt" --main="$2" --match="$3" > /dev/null 2>&1; then
+      if log="$(quint test "models/$1.qnt" --main="$2" --match="$3" 2>&1)"; then
         echo "UNEXPECTED: scenario $3 passes in $2"; exit 1
       fi
+      case "$log" in
+        *"1 failed"*) echo "expected failure: scenario $3 in $2" ;;
+        *) echo "$log"; echo "FAILED: no verdict on scenario $3 in $2"; exit 1 ;;
+      esac
     }
     for m in models/*.qnt; do
       quint typecheck "$m"
@@ -65,8 +83,22 @@ in
     # again, so the property has teeth; some run settles every node.
     must_hold bundled_dispatch dispatch safety
     must_hold bundled_dispatch dispatch noOrphanedReport
-    must_fail bundled_dispatch dispatch_mutant_no_reap noOrphanedReport
+    # Frequent faults end most runs early: deepStep makes them rarer. The fixed
+    # seed keeps the control's verdict and duration the same from run to run.
+    must_fail bundled_dispatch dispatch_mutant_no_reap noOrphanedReport \
+      --step=deepStep --seed=222
+    (runs=$((runs / 4)); must_hold bundled_dispatch dispatch safety --step=deepStep)
     must_fail bundled_dispatch dispatch notAllSettled
+    # Random runs rarely lose a worker that holds a report: a stated scenario.
+    quint test models/bundled_dispatch.qnt --main=dispatch --match=lossWithReportTest
+    must_fail_test bundled_dispatch dispatch_mutant_no_reap lossWithReportTest
+    # Timeouts (D-094): only the ticket that timed out is charged.
+    must_hold bundled_dispatch dispatch bystanderUncharged
+    must_fail bundled_dispatch dispatch_mutant_charge_all bystanderUncharged
+    quint test models/bundled_dispatch.qnt --main=dispatch --match=timeoutWithReportTest
+    quint test models/bundled_dispatch.qnt --main=dispatch --match=startTimeoutTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all timeoutWithReportTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all startTimeoutTest
 
     # Release gate (specs 05, 21). Each mutant removes one control or reverts a
     # decision and must break the property that guards it (all_models: D-058,
@@ -141,6 +173,19 @@ in
     must_fail hub_layers hubs_mutant_mixed_bundles bundleSharesHubs
     must_fail hub_layers hubs_mutant_no_cache payloadFetchedOncePerHost
     must_fail hub_layers hubs notAllDone
+    # Dispatch with the ledger and the dispatcher split (spec 07d, 02b; D-095
+    # backpressure). Witnesses and the held-back control use deepStep, which
+    # makes faults rarer (see the model). Each mutant removes one control.
+    (runs=5000; must_hold dispatch_ledger dispatch_ledger safety)
+    (runs=5000; must_hold dispatch_ledger dispatch_ledger safety --step=deepStep)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger notAllSettled --step=deepStep)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger notRefusedSettled --step=deepStep)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_room computingHasTicket)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCharge)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_charges attemptsMatchCharges)
+    # Without dispatchHeldBack a refused node never settles: the witness holds.
+    (runs=5000; must_hold dispatch_ledger dispatch_ledger_mutant_no_held_back notRefusedSettled --step=deepStep)
+    quint test models/dispatch_ledger.qnt --main=dispatch_ledger --match=heldBackTest
     echo "models: all checks as expected"
   '';
 
@@ -151,6 +196,12 @@ in
     set -eu
     out="$(mktemp)"
     allium check specs/*.allium > "$out" || true
+    # The exit code is also non-zero for warnings, so require one result per
+    # spec file: a crash must not read as "no errors".
+    set -- specs/*.allium
+    if [ "$(grep -c '"spec_file"' "$out")" -ne "$#" ]; then
+      echo "allium check: not every spec was checked, see $out"; exit 1
+    fi
     if grep -q '"severity": "error"' "$out"; then
       echo "allium check: errors, see $out"; exit 1
     fi

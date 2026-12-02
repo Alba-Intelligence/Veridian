@@ -55,7 +55,10 @@ external entity User {}
 -- production inputs, but nothing outside whatif ever reads a whatif input.
 -- impact (24, D-067): the replay of a published run under a candidate release;
 -- reads production inputs only, like whatif, and is never read by anything else.
-enum DataClass { production | golden | synthetic | test | whatif | impact }
+-- sandbox (31, D-090): a quant's candidate code run on production inputs the
+-- quant is entitled to; reads production inputs, never official, never read by
+-- anything but the sandbox.
+enum DataClass { production | golden | synthetic | test | whatif | impact | sandbox }
 
 -- How a version came to exist:
 --   original    first statement for its period (RecordInputVersion)
@@ -63,7 +66,10 @@ enum DataClass { production | golden | synthetic | test | whatif | impact }
 --   succession  a new business fact from a date: exercise, issuer call,
 --               default, corporate action, amendment (D-023)
 --   remainder   the uncovered part of a replaced version (D-006)
-enum VersionOrigin { original | correction | succession | remainder }
+--   repair      a platform-made substitute for a quote that did not arrive,
+--               by a fallback of the quality policy; never replaces a version
+--               that exists (27, D-085)
+enum VersionOrigin { original | correction | succession | remainder | repair }
 
 -- A logical input whose value changes over time, e.g. "trade IRS-000042",
 -- "EUR ESTR OIS par quotes", "issuer ACME ratings", "calendar TARGET".

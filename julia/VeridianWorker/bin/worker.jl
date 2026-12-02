@@ -1,0 +1,22 @@
+# The VeridianWorker process (docs/design/worker-wire.md, sections 1 and 8).
+#
+# stdin and stdout are the wire: frames only. Everything else printed goes to
+# stderr. The wire is captured first, and stdout is redirected to stderr before
+# the package is loaded, so a print at package load time or in __init__ cannot
+# reach the wire.
+#
+# The Port that starts this process must pass the flags
+#   --startup-file=no --history-file=no --color=no
+# (as the package tests do), so that no startup file or history output can
+# reach stdout either.
+const wire = stdout
+redirect_stdout(stderr)
+using VeridianWorker
+
+if get(ENV, "VERIDIAN_TEST_MODELS", "") == "1"
+    VeridianWorker.register_test_models!()
+end
+
+code = VeridianWorker.run_from_environment(wire)
+flush(stderr)
+exit(code)

@@ -1,0 +1,313 @@
+-- allium: 3
+-- 27-market-data-quality.allium
+
+-- Scope: Quality control of market data quotes after they are ingested: outlier,
+--   stale and missing quotes; the fallbacks that repair a missing quote; the
+--   flag that every figure carries when its inputs were flagged or repaired
+--   (D-085, gap review item 5).
+-- Includes: quality rules (a configuration artefact), per-quote assessments,
+--   repair as an ordinary input version.
+--
+-- Split (D-070 size rule): 27b-quote-review-and-publication-quality holds the
+--   steward's review of flagged and repaired quotes and the quality statement
+--   attached to every publication.
+-- Excludes:
+--   - Schema validation of ingested content (10 and Julia, D-018): invalid
+--     content is never recorded, so it never reaches this spec.
+--   - What a quote means and how far a move is (Julia owns payload meaning).
+--   - Fixing a wrong quote: a four-eyes correction (01b), unchanged.
+--   - Trade and reference data reconciliation (16).
+--   - Calibration failures on missing mandatory quotes (08, FailureIsRejection).
+-- Dependencies: 01, 02, 05, 06, 10, 13.
+--
+-- The rule: a quote is never silently replaced and never silently dropped.
+--   - An outlier is kept and flagged. It is used as it arrived.
+--   - A stale quote (unchanged for longer than the rule allows) is kept and
+--     flagged.
+--   - A missing quote is repaired by the fallback the rule names, or left
+--     unresolved. A repair is a new input version of the same series with its
+--     own origin (01), so calc_ids cover it like any input and a figure built on
+--     it can be reproduced.
+-- Every flagged or repaired quote that reaches a published run is listed in that
+-- publication's quality statement, which the signers see. The run is flagged for
+-- the schedule owner's review (06, D-029).
+--
+-- Divergence from real-world operation (user, 2026-11-22): a figure built on a
+-- repaired or flagged quote is still reportable once signed off, and carries the
+-- flag. A bank in production would hold such a figure until a reviewer releases
+-- it. That stricter control is deliberately left out of v1 and must be added
+-- before real-world use (open question below).
+--
+-- Quality rules are a configuration artefact in a release (05), so changing a
+-- threshold or a fallback is four-eyes and versioned. A repair records the hash
+-- of the policy it used.
+
+use "./01-bitemporal-data.allium" as data
+use "./02-calculation-graph.allium" as graph
+use "./05-configuration-release.allium" as cfg
+use "./06-batch-scheduling.allium" as batch
+use "./10-data-ingestion-and-synthetic.allium" as ingest
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum QualityVerdict { clean | outlier | stale | missing }
+
+-- accepted: clean, used as it arrived.
+-- flagged: outlier or stale, used as it arrived, a person is asked to look.
+-- repaired: missing, replaced by a fallback version.
+-- unresolved: missing and no fallback applies.
+enum QualityOutcome { accepted | flagged | repaired | unresolved }
+
+enum RepairMethod { previous_close | proxy }
+
+enum FallbackOrder { previous_close | proxy | previous_close_then_proxy | none }
+
+enum ReviewState { not_needed | open | confirmed | corrected }
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- One rule of the active quality policy, for the series of one data source whose
+-- keys match a pattern. A series no rule matches is not assessed.
+entity QualityRule {
+    source: ingest/DataSource
+    series_pattern: String
+    -- Largest relative move from the previous version, as a fraction.
+    outlier_move_limit: Decimal
+    -- Business days unchanged before a quote is stale.
+    stale_after_days: Integer
+    fallback: FallbackOrder
+    -- A previous close older than this many business days is not used.
+    max_fallback_age_days: Integer
+    -- The series to read when the fallback is a proxy.
+    proxy_series_key: String? when fallback in {proxy, previous_close_then_proxy}
+    -- Content hash of the policy artefact this rule came from (05).
+    policy_hash: String
+}
+
+-- The verdict and outcome for one quote of one business date.
+entity QuoteAssessment {
+    series: data/InputSeries
+    business_date: Timestamp
+    -- The quote that was assessed; absent when none arrived.
+    version: data/InputVersion? when verdict in {clean, outlier, stale}
+    verdict: QualityVerdict
+    outcome: QualityOutcome
+    repair: RepairMethod? when outcome = repaired
+    repair_version: data/InputVersion? when outcome = repaired
+    -- The version a fallback copied from, absent for a proxy of another series.
+    basis_version: data/InputVersion? when outcome = repaired
+    policy_hash: String
+    assessed_at: Timestamp
+    review: ReviewState
+    review_due_at: Timestamp when review = open
+    reviewed_by: data/User? when review in {confirmed, corrected}
+    review_note: String? when review = confirmed
+
+    transitions review {
+        open -> confirmed
+        open -> corrected
+        terminal: not_needed, confirmed, corrected
+    }
+
+    invariant AcceptedIsClean {
+        outcome = accepted implies verdict = clean
+    }
+
+    invariant RepairedMeansMissing {
+        outcome = repaired implies verdict = missing
+    }
+
+    invariant NothingAssessedIsUntold {
+        outcome != accepted implies review != not_needed
+    }
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+-- Placeholders until the bank sets its own (as in D-048).
+config {
+    -- Time a data steward has to look at a flagged or repaired quote before an
+    -- alert is raised.
+    review_due_after: Duration = 24.hours
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- A quote that arrived within its limits.
+rule AssessCleanQuote {
+    when: data/InputChanged(series, version)
+    requires: version.origin = original
+    requires: exists quality_rule_for(series)
+    requires: not moves_beyond(version, quality_rule_for(series))
+    ensures: QuoteAssessment.created(
+        series: series,
+        business_date: version.effective_from,
+        version: version,
+        verdict: clean,
+        outcome: accepted,
+        policy_hash: quality_rule_for(series).policy_hash,
+        assessed_at: now,
+        review: not_needed
+    )
+}
+
+-- A quote that moved further than the rule allows is used and flagged. It is
+-- never rejected here: an honest large move is real. A wrong quote is fixed by a
+-- correction (01b) after a person has looked.
+rule AssessOutlierQuote {
+    when: data/InputChanged(series, version)
+    requires: version.origin = original
+    requires: exists quality_rule_for(series)
+    requires: moves_beyond(version, quality_rule_for(series))
+    ensures:
+        QuoteAssessment.created(
+            series: series,
+            business_date: version.effective_from,
+            version: version,
+            verdict: outlier,
+            outcome: flagged,
+            policy_hash: quality_rule_for(series).policy_hash,
+            assessed_at: now,
+            review: open,
+            review_due_at: now + config.review_due_after
+        )
+        ingest/DataQualityAlert(source: quality_rule_for(series).source, problem: "outlier quote")
+}
+
+-- A quote that has not changed for longer than the rule allows is kept and
+-- flagged; unchanged is legal (a fixing can stay put) but worth a look.
+rule FlagStaleQuote {
+    when: QuoteStaleDetected(monitor, series, business_date)
+    requires: exists quality_rule_for(series)
+    requires: not exists QuoteAssessment{series: series, business_date: business_date, verdict: stale}
+    ensures:
+        QuoteAssessment.created(
+            series: series,
+            business_date: business_date,
+            version: data/latest_version(series, business_date),
+            verdict: stale,
+            outcome: flagged,
+            policy_hash: quality_rule_for(series).policy_hash,
+            assessed_at: now,
+            review: open,
+            review_due_at: now + config.review_due_after
+        )
+        ingest/DataQualityAlert(source: quality_rule_for(series).source, problem: "stale quote")
+}
+
+-- The publication monitor (10) reports an overdue publication; each series of
+-- the source with no version for that date is then handled on its own.
+rule FindMissingQuotes {
+    when: ingest/PublicationMissing(monitor, source, business_date)
+    requires: source.approval = approved
+    ensures:
+        for series in series_without_version(source, business_date):
+            QuoteMissing(series: series, business_date: business_date)
+}
+
+-- The previous close, or the proxy series, becomes a new version of the series
+-- for the missing date. The original absence stays visible in the assessment.
+-- A proxy is never used for an official fixing (user, 2026-11-22): a series for
+-- which is_fixing holds (SOFR, ESTR, SONIA, HONIA) is repaired from its
+-- previous close within the age limit, or not at all. repair_available
+-- encodes this, so a rule naming a proxy for a fixing leaves it unresolved.
+rule RepairMissingQuote {
+    when: QuoteMissing(series, business_date)
+    requires: exists quality_rule_for(series)
+    requires: repair_available(series, business_date, quality_rule_for(series))
+    ensures:
+        let method = repair_method(series, business_date, quality_rule_for(series))
+        let fallback_version = data/InputVersion.created(
+            series: series,
+            content_hash: repair_content_hash(series, business_date, quality_rule_for(series)),
+            effective_from: business_date,
+            effective_to: null,
+            submitted_by: quality_actor(),
+            submitted_at: now,
+            supersedes: null,
+            carried_from: null,
+            origin: repair,
+            lineage_ref: "quality-repair:" + quality_rule_for(series).policy_hash,
+            status: active,
+            recorded_at: now,
+            approved_by: null
+        )
+        QuoteAssessment.created(
+            series: series,
+            business_date: business_date,
+            verdict: missing,
+            outcome: repaired,
+            repair: method,
+            repair_version: fallback_version,
+            basis_version: repair_basis(series, business_date, quality_rule_for(series)),
+            policy_hash: quality_rule_for(series).policy_hash,
+            assessed_at: now,
+            review: open,
+            review_due_at: now + config.review_due_after
+        )
+        ingest/DataQualityAlert(source: quality_rule_for(series).source, problem: "missing quote repaired")
+}
+
+-- No fallback applies (none configured, previous close too old, no proxy).
+-- Nothing is invented: dependent calculations reject deterministically (08).
+rule LeaveQuoteUnresolved {
+    when: QuoteMissing(series, business_date)
+    requires: not exists quality_rule_for(series)
+        or not repair_available(series, business_date, quality_rule_for(series))
+    ensures:
+        QuoteAssessment.created(
+            series: series,
+            business_date: business_date,
+            verdict: missing,
+            outcome: unresolved,
+            policy_hash: policy_hash_for(series),
+            assessed_at: now,
+            review: open,
+            review_due_at: now + config.review_due_after
+        )
+        ingest/DataQualityAlert(source: source_of(series), problem: "missing quote, no fallback")
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor QualityMonitor {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface QualityMonitoring {
+    facing monitor: QualityMonitor
+
+    provides:
+        QuoteStaleDetected(monitor, series, business_date)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Divergence for real-world use (user, 2026-11-22): in production a figure resting on a repaired or flagged quote should be held until a reviewer releases it. v1 lets it be signed off with the flag, as a documented divergence to be corrected before a real bank relies on it. What release step and which role?"
+-- Resolved (user, 2026-11-22): the quality statement is shown on screens only in
+-- v1; the regulatory export (19b) does not carry it. A side file is the likely
+-- next step if a supervisor asks.
+-- Resolved (user, 2026-11-22): the outlier check compares a quote with the
+-- previous version of its own series only. Peer-series and statistical checks
+-- are later options.
+-- Resolved (user, 2026-11-22): a proxy is never used to repair an official
+-- fixing; previous close only, within the age limit (see RepairMissingQuote).
+-- Release before real-world use: left open on purpose (user, 2026-11-22), see
+-- the divergence question above.
+open question "Proxy repairs across currencies or indices need an explicit mapping table in the policy; how is it versioned and who validates a proxy choice (model risk, 21)?"

@@ -44,6 +44,10 @@ defmodule Veridian.InputsTest do
     assert {:error, :unknown_data_class} = Inputs.register_series("x", "s", :nonsense)
   end
 
+  test "a series of the sandbox data class is accepted by the database" do
+    assert {:ok, _} = Inputs.register_series("candidate-curve", "schema/curve@1", :sandbox)
+  end
+
   test "periods are half-open: a version may start exactly where the previous ends" do
     {:ok, v1} = Inputs.record_version("usd-swap-curve", content(0), t(1), t(4))
     {:ok, v2} = Inputs.record_version("usd-swap-curve", content(1), t(4))
