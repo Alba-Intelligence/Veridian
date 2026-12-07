@@ -378,7 +378,8 @@ defmodule Veridian.Ledger do
       items,
       &Veridian.Ledger.Items.commit_item?/1,
       [:recomputation_rejected],
-      one
+      one,
+      Veridian.Ledger.Attempts.closer(opts)
     )
   end
 
@@ -406,9 +407,13 @@ defmodule Veridian.Ledger do
       items,
       &Veridian.Ledger.Items.crash_item?/1,
       [:recomputation],
-      one
+      one,
+      Veridian.Ledger.Attempts.closer(opts)
     )
   end
+
+  @doc "Opens the attempts of tickets assigned to workers, in one transaction (D-104). See `Veridian.Ledger.Attempts.open/1`."
+  defdelegate open_attempts(assignments), to: Veridian.Ledger.Attempts, as: :open
 
   # Reads ------------------------------------------------------------------------
 

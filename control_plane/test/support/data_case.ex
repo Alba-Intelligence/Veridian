@@ -16,7 +16,7 @@ defmodule Veridian.DataCase do
   setup do
     Ecto.Adapters.SQL.query!(
       Veridian.Repo,
-      "TRUNCATE ledger_steps, ledger_requests, ledger_nodes, input_versions, input_series",
+      "TRUNCATE ledger_steps, ledger_requests, ledger_nodes, ledger_attempts, input_versions, input_series",
       []
     )
 

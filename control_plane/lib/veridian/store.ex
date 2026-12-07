@@ -12,6 +12,7 @@ defmodule Veridian.Store do
     resource Veridian.Store.Request
     resource Veridian.Store.Step
     resource Veridian.Store.Node
+    resource Veridian.Store.Attempt
     resource Veridian.Store.InputSeries
     resource Veridian.Store.InputVersion
   end

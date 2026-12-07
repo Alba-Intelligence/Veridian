@@ -198,7 +198,7 @@ defmodule Veridian.Ledger.Items do
 
   @doc false
   def requeue_option!(opts) do
-    opts = Keyword.validate!(opts, requeue: false)
+    opts = Keyword.validate!(opts, requeue: false, details: %{})
 
     case Keyword.fetch!(opts, :requeue) do
       b when is_boolean(b) -> b
@@ -207,10 +207,13 @@ defmodule Veridian.Ledger.Items do
   end
 
   # The shared shape of commit and crash bundles, and of dispatch_each.
+  # `on_applied` (optional) runs inside the transaction, before the rows are written,
+  # with the graph before the fold and each item paired with its answer.
   @doc false
-  def items_bundle([], _shape, _remat_kinds, _one), do: {:ok, []}
+  def items_bundle(items, shape, remat_kinds, one, on_applied \\ nil)
+  def items_bundle([], _shape, _remat_kinds, _one, _on_applied), do: {:ok, []}
 
-  def items_bundle(items, shape, remat_kinds, one) do
+  def items_bundle(items, shape, remat_kinds, one, on_applied) do
     with :ok <- check_items(items, shape) do
       Veridian.Ledger.Bundle.bundle(
         %{
@@ -219,7 +222,11 @@ defmodule Veridian.Ledger.Items do
           creates: [],
           recomputing: remat_ids(items, remat_kinds)
         },
-        fn g -> fold_skipping(g, items, one) end
+        fn g ->
+          {:ok, _, answers} = folded = fold_skipping(g, items, one)
+          if on_applied, do: on_applied.(g, Enum.zip(items, answers))
+          folded
+        end
       )
     end
   end
