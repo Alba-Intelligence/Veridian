@@ -16,6 +16,7 @@ result
 .claude
 .stignore
 .stfolder
+.vscode
 
 # pre-commit
 .pre-commit-config.yaml
