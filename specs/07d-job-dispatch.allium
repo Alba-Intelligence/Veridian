@@ -170,8 +170,9 @@ rule JobRejected {
 -- that transaction commits (D-044, D-056). Each item carries its ticket's key
 -- (D-104). An item whose key is no longer its node's (or payload's) is stale:
 -- the ticket was replaced by a crash write whose reply was lost, so its result
--- is discarded, the worker is stopped (nothing charged, nothing else held) and
--- the dispatcher follows the ledger. A commit retried after its reply was lost
+-- is discarded (a recomputation's hash is compared first, 02c), the worker is
+-- stopped (nothing charged, nothing else held) and the dispatcher follows the
+-- ledger. A commit retried after its reply was lost
 -- finds its items done with the same keys: replayed, nothing changes.
 rule BundleCommitted {
     -- model: bundled_dispatch.commitBundle dispatch_ledger.reportSuccess ledger_fence.report ledger_fence.staleTicketResolving
@@ -183,6 +184,8 @@ rule BundleCommitted {
         for t in worker.reported_pending:
             t.phase = finished
             if (t.purpose = computation and t.key != t.node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key):
+                if t.purpose = recomputation and t.outcome = succeeded:
+                    ret/StaleRecomputationAnswered(payload: t.payload, key: t.key, result_hash: t.result_hash)
                 LedgerWriteNotApplied(node: t.node, purpose: t.purpose)
             else if t.purpose = computation and t.outcome = succeeded:
                 exec/ComputationSucceeded(worker: worker.identity, node: t.node, key: t.key, result_ref: t.result_ref, result_hash: t.result_hash)

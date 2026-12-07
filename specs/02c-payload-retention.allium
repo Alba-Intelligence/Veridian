@@ -128,6 +128,26 @@ rule RematerialisationSucceeds {
                     )
 }
 
+-- The answer of a replaced ticket (D-104) is discarded, but its hash is still
+-- compared first: a mismatch is a breach like any other, and it ends the
+-- recomputation in flight (D-062). A match changes nothing. Not modelled.
+rule StaleRecomputationAnswerChecked {
+    when: StaleRecomputationAnswered(payload, key, result_hash)
+    requires: payload.node.status = complete
+    requires: result_hash != payload.node.result_hash
+    ensures:
+        payload.recomputing = false
+        payload.recompute_attempts = 0
+        payload.recompute_started_at = null
+        for a in payload.node.attempt_log:
+            if a.key = key:
+                ReproducibilityBreachDetected(
+                    node: payload.node,
+                    observed_hash: result_hash,
+                    environment_differs: a.environment != payload.node.computed_by.environment
+                )
+}
+
 -- A worker takes the recomputation (D-063): its attempt is opened here.
 rule RecomputationStartsOnWorker {
     when: RecomputationAssigned(payload, worker, key, environment)

@@ -213,8 +213,7 @@ Open:
 - StreamData message-order test (done): `control_plane/test/veridian/dispatcher_order_property_test.exs`
   with the shared `test/support/timer_contract.ex`; it catches the mutant "start
   timer armed while a ticket runs" (checked by a temporary edit, then reverted).
-- `allium check`: 43 warnings are unresolved. They were there before this work
-  (reported by the implementer; not re-checked here).
+- `allium check` warnings: see "Review the Allium diagnostics" below.
 
 ## Arrow results (D-100, after increment 5)
 
@@ -228,6 +227,64 @@ Elixir and Julia files stay under about 500 lines, tests included.
 2026-12-07): `dispatcher_test.exs` 1612, `wire_test.exs` 995,
 `ledger_bundle_model_test.exs` 654, `dispatcher_ledger_adapter.ex` 611,
 `dispatch_test.exs` 572.
+
+## Mermaid diagrams generated from the specs and models (user, 2026-12-08)
+
+Document the formal specs with Mermaid state diagrams, sequence diagrams and
+swimlane diagrams. Required: each diagram is locked to the spec, so that the
+documentation is itself formally defined. Not started.
+
+Starting plan, to be checked before building:
+- No diagram is drawn by hand. A generator writes them, the files are committed,
+  and `veridian-spec-check` regenerates them and fails on any difference.
+- State diagrams: from the Allium specs, using the CLI's structured output
+  (`allium model` or `allium parse`, both print structured data): status values
+  as states, the rules that move between them as transitions.
+- Sequence diagrams: from the named scenario runs of the Quint models (their ITF
+  traces), so each diagram is a run the model checker has executed.
+- Swimlane diagrams: the same traces, one lane per actor (dispatcher, ledger,
+  worker). Needs a declared mapping from model actions to actors, checked for
+  completeness by the gate.
+- To check first: what the Allium output really holds about transitions, which
+  Mermaid version and which renderers (GitHub included) support swimlanes, and
+  how large a diagram can be before it must be split.
+
+## Review the Allium diagnostics (user, 2026-12-08)
+
+`veridian-spec-check` only requires no errors. On 2026-12-08 `allium check
+specs/*.allium` also gave 45 warnings and 36 informational notes. Not started.
+
+| Count | Code | What it may mean |
+|---|---|---|
+| 33 | `field.unused` | dead field, or a rule or surface that should use it is missing |
+| 16 | `status.unwitnessedTransition` | declared transition that no rule produces |
+| 11 | `status.unreachableValue` | status value that no `ensures` ever assigns |
+| 8 | `status.noExit` | status with no way out: a final state not said, or a missing rule |
+| 4 | `reference.unknownName` | all `core/JobTickets.none(...)` in 07d: false positives, see below |
+| 4 | `surface.unusedBinding` | actor or context bound and not used |
+| 3 | `rule.unreachableTrigger` | rule whose trigger nothing provides or emits |
+| 1 | `entity.unused` | entity referenced nowhere in its spec |
+| 1 | `definition.unused` | value type referenced nowhere |
+
+Checked 2026-12-08 with two small specs (allium-cli 3.7.2):
+- `alias/Plural.none(...)` is reported unknown even when `Plural` is the valid
+  collection of an imported entity. The four 07d references are correct.
+- `for x in alias/Anything:` is not checked at all: a misspelt collection there
+  passes. Imported `for` collections need checking by eye or another check.
+
+Plan:
+1. Classify each item as a real defect (missing rule, stimulus or surface), an
+   intended gap (outside the spec's scope, said in a comment), dead text to
+   remove, or a checker limitation. Start with `reference.unknownName` and
+   `rule.unreachableTrigger`: a rule built on them may never apply.
+2. Then the three status codes together, entity by entity. A fix may need a
+   design decision: ask before adding behaviour.
+3. Where a fix changes behaviour a Quint model covers, change the model first.
+4. End state to agree: zero warnings, or a recorded list of accepted ones that
+   the gate compares against, so that a new warning fails it.
+
+The Mermaid diagram task depends on the status results: a state diagram drawn
+from a spec with missing transitions is wrong.
 
 ## Reorganise the Allium specs (user, 2026-12-07)
 
