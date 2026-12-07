@@ -18,6 +18,16 @@ defmodule Veridian.Store.Node do
     table "ledger_nodes"
     repo Veridian.Repo
 
+    # Fencing keys (D-104) are bigints; the sequence feeds `Veridian.Ledger.new_keys/1`.
+    migration_types dispatch_key: :bigint, remat_key: :bigint
+
+    custom_statements do
+      statement :ledger_dispatch_keys do
+        up "CREATE SEQUENCE ledger_dispatch_keys AS bigint"
+        down "DROP SEQUENCE ledger_dispatch_keys"
+      end
+    end
+
     check_constraints do
       check_constraint :calc_digest, "digest_is_32_bytes",
         check: "octet_length(calc_digest) = 32",
@@ -81,6 +91,11 @@ defmodule Veridian.Store.Node do
 
     attribute :remat_in_flight, :integer, allow_nil?: false, default: 0, public?: true
     attribute :remat_attempts, :integer, allow_nil?: false, default: 0, public?: true
+
+    # Fencing keys (D-104): the key of the node's current ticket, and of the
+    # payload's current recomputation ticket. Nil until a ticket is issued.
+    attribute :dispatch_key, :integer, public?: true
+    attribute :remat_key, :integer, public?: true
   end
 
   actions do

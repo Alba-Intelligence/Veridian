@@ -396,6 +396,20 @@ defmodule Veridian.Ledger do
   end
 
   @doc """
+  `n` distinct fencing keys (D-104), drawn from the `ledger_dispatch_keys`
+  sequence in one query. The sequence is not transactional: a key is never
+  reused, even when the transaction that drew it rolls back. `new_keys(0)` is `[]`.
+  Raises `FunctionClauseError` for a negative or non-integer `n`.
+  """
+  @spec new_keys(non_neg_integer()) :: [integer()]
+  def new_keys(n) when is_integer(n) and n >= 0 do
+    %{rows: rows} =
+      Repo.query!("SELECT nextval('ledger_dispatch_keys') FROM generate_series(1, $1)", [n])
+
+    Enum.map(rows, fn [key] -> key end)
+  end
+
+  @doc """
   The nodes a restarted dispatcher must requeue (recovery after a control-plane
   restart): the nodes `computing`, and the nodes with a recomputation in flight
   (`remat_in_flight > 0`). Read only: nothing is written and no attempt is counted.
