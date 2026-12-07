@@ -224,20 +224,22 @@ defmodule Veridian.Ledger do
   Dispatches each node in one transaction, skipping the ones the graph refuses
   (`{:skipped, reason}`). Returns one answer per node, in order. Errors as
   `commit_bundle/1`.
+
+  An item is a bare `calc_id` (unkeyed, as before) or `{calc_id, key}` (D-104).
+  A keyed item gives a pending node the key as its `dispatch_key`; a computing node
+  with that key answers `:ok` and changes nothing (a replay). A key that is not an
+  integer is `{:error, :malformed_item}`.
   """
-  @spec dispatch_each([Id.t()]) :: result([:ok | {:skipped, atom()}])
-  def dispatch_each(calc_ids) do
+  @spec dispatch_each([Id.t() | {Id.t(), integer()}]) ::
+          result([:ok | {:skipped, atom()}])
+  def dispatch_each(items) do
     Veridian.Ledger.Items.items_bundle(
-      Enum.map(calc_ids, &{:dispatch, &1}),
-      &dispatch_item?/1,
+      Enum.map(items, &Veridian.Ledger.Items.dispatch_item/1),
+      &Veridian.Ledger.Items.dispatch_shape?/1,
       [],
-      &dispatch_one/2
+      &Veridian.Ledger.Items.dispatch_one/2
     )
   end
-
-  defp dispatch_one(g, {:dispatch, c}), do: Graph.dispatch(g, c)
-  defp dispatch_item?({:dispatch, c}), do: Veridian.Ledger.Items.calc?(c)
-  defp dispatch_item?(_), do: false
 
   @doc "ComputationSucceeds for one node. Prefer `complete_bundle/1`, the real path (D-056)."
   @spec succeed(Id.t(), Id.t()) :: result(:ok)
@@ -309,15 +311,33 @@ defmodule Veridian.Ledger do
 
   # Commit and crash bundles -------------------------------------------------------
 
+  # A fencing key (D-104) is an integer from `new_keys/1`.
+  @type key :: integer()
+
   @type commit_item ::
           {:succeeded, Id.t(), Id.t()}
+          | {:succeeded, Id.t(), Id.t(), key()}
           | {:rejected, Id.t()}
+          | {:rejected, Id.t(), key()}
           | {:recomputed, Id.t(), Id.t()}
+          | {:recomputed, Id.t(), Id.t(), key()}
           | {:recomputation_rejected, Id.t()}
+          | {:recomputation_rejected, Id.t(), key(), key()}
 
-  @type crash_item :: {:computation, Id.t()} | {:recomputation, Id.t()}
+  @type crash_item ::
+          {:computation, Id.t()}
+          | {:computation, Id.t(), key(), key()}
+          | {:recomputation, Id.t()}
+          | {:recomputation, Id.t(), key(), key()}
 
-  @type answer :: :ok | :requeue | :settled | {:skipped, atom()}
+  # `{:replayed, _}` and `{:stale, status}` are the keyed answers (D-104): nothing changed.
+  @type answer ::
+          :ok
+          | :requeue
+          | :settled
+          | {:skipped, atom()}
+          | {:replayed, :requeue | :settled}
+          | {:stale, atom()}
 
   @doc """
   The outcomes of computations and recomputations, in one transaction (D-078).
@@ -338,6 +358,14 @@ defmodule Veridian.Ledger do
   `retry_remat_crash/2`). The answer is decided in the transaction. On `:requeue`
   the caller must enqueue a new ticket with `retry: true`; a `:settled` or
   `{:skipped, _}` item is never requeued.
+
+  Keyed items (D-104) check the fencing key of their ticket first. A success or
+  rejection with the node's `dispatch_key` applies while the node computes; the same
+  key on a finished node is `{:replayed, :settled}`; any other key is
+  `{:stale, status}`. A recomputation's answer is checked against `remat_key` the
+  same way, with "computing" meaning a recomputation in flight. A lost
+  recomputation with the current key moves `remat_key` to `next_key`. A replayed or
+  stale item changes nothing and does not fail the others in the bundle.
   """
   @spec commit_bundle([commit_item()], keyword()) :: result([answer()])
   def commit_bundle(items, opts \\ []) do
@@ -359,6 +387,13 @@ defmodule Veridian.Ledger do
   in one transaction (D-078). Results and errors as for `commit_bundle/1`, and
   `requeue: true` as there. On `:requeue` the caller must enqueue a new ticket with
   `retry: true`; a `:settled` or `{:skipped, _}` item is never requeued.
+
+  A keyed crash `{:computation, calc_id, key, next_key}` (or `{:recomputation, ...}`)
+  applies only while the node computes with `key` (its `dispatch_key`, or its
+  `remat_key` for a recomputation), and then moves the key to `next_key`, also when
+  the node fails. Its retry with the same key is `{:replayed, :requeue}` while the
+  node computes, `{:replayed, :settled}` otherwise, and charges no attempt. A key
+  that is not current is `{:stale, status}`. A malformed key is `:malformed_item`.
   """
   @spec crash_bundle([crash_item()], keyword()) :: result([answer()])
   def crash_bundle(items, opts \\ []) do
@@ -377,13 +412,18 @@ defmodule Veridian.Ledger do
 
   # Reads ------------------------------------------------------------------------
 
-  @doc "The whole ledger as a `Veridian.Graph`. For tests and inspection, not the hot path."
+  @doc """
+  The whole ledger as a `Veridian.Graph`. For tests and inspection, not the hot
+  path. Fencing keys are ledger bookkeeping, not graph state, and are left out
+  (`lookup/1` has them).
+  """
   @spec snapshot() :: Graph.t()
   def snapshot do
     reqs = Ash.read!(Request)
     steps = Ash.read!(Step)
     nodes = Ash.read!(Node)
-    Veridian.Ledger.Rows.build_graph(%{requests: reqs, steps: steps, nodes: nodes})
+    g = Veridian.Ledger.Rows.build_graph(%{requests: reqs, steps: steps, nodes: nodes})
+    %{g | nodes: Map.new(g.nodes, fn {k, n} -> {k, Map.drop(n, [:dispatch_key, :remat_key])} end)}
   end
 
   @doc "Memo lookup: the node of a calc_id, as a map in `Veridian.Graph.gnode()` shape, or nil."

@@ -256,7 +256,10 @@ defmodule Veridian.Ledger.Bundle do
           post != Veridian.Ledger.Rows.to_gnode(row) do
         Map.merge(
           %{calc_digest: row.calc_digest, calc_scheme: row.calc_scheme, as_of: row.as_of},
-          Veridian.Ledger.Rows.node_attrs(post)
+          row
+          |> Veridian.Ledger.Rows.to_gnode()
+          |> Veridian.Ledger.Rows.cycle_key(post)
+          |> Veridian.Ledger.Rows.node_attrs()
         )
       end
 
@@ -270,7 +273,9 @@ defmodule Veridian.Ledger.Bundle do
       :reproducible,
       :tier,
       :remat_in_flight,
-      :remat_attempts
+      :remat_attempts,
+      :dispatch_key,
+      :remat_key
     ])
   end
 

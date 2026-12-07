@@ -1,38 +1,199 @@
 defmodule Veridian.Ledger.Items do
   @moduledoc """
-  Part of `Veridian.Ledger`: the commit and crash bundles, the graph step of each item in one transaction.
+  Part of `Veridian.Ledger`: the dispatch, commit and crash bundles, the graph step of each item in one transaction.
+
+  Keyed items (D-104) carry the fencing key of their ticket. A key is an integer
+  from `Veridian.Ledger.new_keys/1`. A computation item is compared with the
+  node's `dispatch_key`, a recomputation item with its `remat_key`. A committed
+  write stands: a retry with the same key answers `{:replayed, _}` and changes
+  nothing; a write whose key is not the current one answers `{:stale, status}`.
   """
 
   alias Veridian.{Graph, Id}
 
+  # Dispatch -----------------------------------------------------------------------
+
+  @doc false
+  def dispatch_item({c, key}), do: {:dispatch, c, key}
+  def dispatch_item(c), do: {:dispatch, c}
+
+  @doc false
+  def dispatch_one(g, {:dispatch, c}), do: Graph.dispatch(g, c)
+
+  # A pending node takes the key. A computing node with the same key is a replay.
+  # Anything else is refused as the unkeyed dispatch would refuse it.
+  def dispatch_one(g, {:dispatch, c, key}) do
+    case g.nodes do
+      %{^c => %{status: :pending}} ->
+        with {:ok, g2} <- Graph.dispatch(g, c),
+             do: {:ok, put_key(g2, c, :dispatch_key, key), :ok}
+
+      %{^c => %{status: :computing, dispatch_key: ^key}} ->
+        {:ok, g, :ok}
+
+      _ ->
+        Graph.dispatch(g, c)
+    end
+  end
+
+  @doc false
+  def dispatch_shape?({:dispatch, c}), do: calc?(c)
+  def dispatch_shape?({:dispatch, c, key}), do: calc?(c) and is_integer(key)
+  def dispatch_shape?(_), do: false
+
+  # Commit -------------------------------------------------------------------------
+
   @doc false
   def commit_one(g, {:succeeded, c, r}), do: Graph.succeed(g, c, r)
+
+  def commit_one(g, {:succeeded, c, r, key}),
+    do: fence_done(g, c, :dispatch_key, key, &computing?/1, &done?/1, &Graph.succeed(&1, c, r))
+
   def commit_one(g, {:rejected, c}), do: Graph.reject(g, c)
 
-  def commit_one(g, {:recomputed, c, r}) do
-    # Read inside the transaction: the node row is locked by this bundle.
+  def commit_one(g, {:rejected, c, key}),
+    do: fence_done(g, c, :dispatch_key, key, &computing?/1, &done?/1, &Graph.reject(&1, c))
+
+  def commit_one(g, {:recomputed, c, r}), do: recomputed(g, c, r)
+
+  def commit_one(g, {:recomputed, c, r, key}) do
+    settled? = &(not in_flight?(&1))
+
+    case fence_done(g, c, :remat_key, key, &in_flight?/1, settled?, &recomputed(&1, c, r)) do
+      {:ok, g2, {:stale, _} = answer} -> {:ok, check_stale(g2, c, r), answer}
+      other -> other
+    end
+  end
+
+  def commit_one(g, {:recomputation_rejected, c}), do: Graph.remat_crash(g, c)
+
+  def commit_one(g, {:recomputation_rejected, c, key, next_key}),
+    do: fence_crash(g, c, :remat_key, key, next_key, &in_flight?/1, &Graph.remat_crash(&1, c))
+
+  # Read inside the transaction: the node row is locked by this bundle.
+  defp recomputed(g, c, r) do
     same? = r == g.nodes[c].result_hash
     Graph.remat_answer(g, c, same?)
   end
 
-  def commit_one(g, {:recomputation_rejected, c}), do: Graph.remat_crash(g, c)
+  # The answer of a replaced recomputation ticket is discarded, but its hash is
+  # compared first (D-104, 02c StaleRecomputationAnswerChecked): a mismatch is a
+  # breach, and it ends the recomputation in flight.
+  defp check_stale(g, c, r) do
+    case g.nodes[c] do
+      %{status: :complete, result_hash: ^r} ->
+        g
+
+      %{status: :complete} = node ->
+        if in_flight?(node) do
+          {:ok, g2} = Graph.remat_answer(g, c, false)
+          g2
+        else
+          %{g | nodes: Map.put(g.nodes, c, %{node | reproducible: false})}
+        end
+
+      _ ->
+        g
+    end
+  end
+
+  # Crash --------------------------------------------------------------------------
 
   @doc false
   def crash_one(g, {:computation, c}), do: Graph.crash(g, c)
   def crash_one(g, {:recomputation, c}), do: Graph.remat_crash(g, c)
 
+  def crash_one(g, {:computation, c, key, next_key}),
+    do: fence_crash(g, c, :dispatch_key, key, next_key, &computing?/1, &Graph.crash(&1, c))
+
+  def crash_one(g, {:recomputation, c, key, next_key}),
+    do: fence_crash(g, c, :remat_key, key, next_key, &in_flight?/1, &Graph.remat_crash(&1, c))
+
   # With `requeue: true`: the retry functions decide the answer inside the
   # transaction, from the graph they just changed.
   @doc false
   def commit_requeue(g, {:recomputation_rejected, c}), do: Graph.retry_remat_crash(g, c)
+
+  def commit_requeue(g, {:recomputation_rejected, c, key, next_key}),
+    do:
+      fence_crash(g, c, :remat_key, key, next_key, &in_flight?/1, &Graph.retry_remat_crash(&1, c))
+
   def commit_requeue(g, item), do: settled(commit_one(g, item))
 
   @doc false
   def crash_requeue(g, {:computation, c}), do: Graph.retry_crash(g, c)
   def crash_requeue(g, {:recomputation, c}), do: Graph.retry_remat_crash(g, c)
 
+  def crash_requeue(g, {:computation, c, key, next_key}),
+    do: fence_crash(g, c, :dispatch_key, key, next_key, &computing?/1, &Graph.retry_crash(&1, c))
+
+  def crash_requeue(g, {:recomputation, c, key, next_key}),
+    do:
+      fence_crash(g, c, :remat_key, key, next_key, &in_flight?/1, &Graph.retry_remat_crash(&1, c))
+
+  # Keyed steps (D-104) ------------------------------------------------------------
+
+  # A success, rejection or recomputation answer. `live?` says the node is still
+  # in the state the write expects, `settled?` that it already left it.
+  defp fence_done(g, c, field, key, live?, settled?, apply) do
+    case g.nodes do
+      %{^c => node} ->
+        cond do
+          Map.get(node, field) == key and live?.(node) ->
+            with {:ok, g2} <- apply.(g), do: {:ok, g2, :ok}
+
+          Map.get(node, field) == key and settled?.(node) ->
+            {:ok, g, {:replayed, :settled}}
+
+          true ->
+            {:ok, g, {:stale, node.status}}
+        end
+
+      _ ->
+        {:error, :unknown_node}
+    end
+  end
+
+  # A crash or lost recomputation. The write moves the key to `next_key`, also when
+  # the node fails. A replay of that write (the node already has `next_key`) is
+  # answered `:requeue` while the node is still live, `:settled` otherwise.
+  defp fence_crash(g, c, field, key, next_key, live?, apply) do
+    case g.nodes do
+      %{^c => node} ->
+        cond do
+          Map.get(node, field) == key and live?.(node) ->
+            with {:ok, g2, answer} <- with_answer(apply.(g)),
+                 do: {:ok, put_key(g2, c, field, next_key), answer}
+
+          Map.get(node, field) == next_key ->
+            {:ok, g, {:replayed, if(live?.(node), do: :requeue, else: :settled)}}
+
+          true ->
+            {:ok, g, {:stale, node.status}}
+        end
+
+      _ ->
+        {:error, :unknown_node}
+    end
+  end
+
+  defp with_answer({:ok, g}), do: {:ok, g, :ok}
+  defp with_answer({:ok, g, answer}), do: {:ok, g, answer}
+  defp with_answer({:error, _} = e), do: e
+
+  defp put_key(g, c, field, value),
+    do: %{g | nodes: Map.update!(g.nodes, c, &Map.put(&1, field, value))}
+
+  defp computing?(node), do: node.status == :computing
+  defp done?(node), do: node.status in [:complete, :failed]
+  defp in_flight?(node), do: node.remat_in_flight > 0
+
+  # Shared --------------------------------------------------------------------------
+
   @doc false
   def settled({:ok, g}), do: {:ok, g, :settled}
+  def settled({:ok, g, :ok}), do: {:ok, g, :settled}
+  def settled({:ok, g, answer}), do: {:ok, g, answer}
   def settled({:error, _} = e), do: e
 
   @doc false
@@ -106,10 +267,22 @@ defmodule Veridian.Ledger.Items do
   def commit_item?({kind, c, r}) when kind in [:succeeded, :recomputed],
     do: calc?(c) and result?(r)
 
+  def commit_item?({kind, c, r, key}) when kind in [:succeeded, :recomputed],
+    do: calc?(c) and result?(r) and is_integer(key)
+
+  def commit_item?({:rejected, c, key}), do: calc?(c) and is_integer(key)
+
+  def commit_item?({:recomputation_rejected, c, key, next_key}),
+    do: calc?(c) and is_integer(key) and is_integer(next_key)
+
   def commit_item?({kind, c}) when kind in [:rejected, :recomputation_rejected], do: calc?(c)
   def commit_item?(_), do: false
 
   @doc false
   def crash_item?({kind, c}) when kind in [:computation, :recomputation], do: calc?(c)
+
+  def crash_item?({kind, c, key, next_key}) when kind in [:computation, :recomputation],
+    do: calc?(c) and is_integer(key) and is_integer(next_key)
+
   def crash_item?(_), do: false
 end

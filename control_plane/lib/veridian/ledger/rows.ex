@@ -65,6 +65,8 @@ defmodule Veridian.Ledger.Rows do
     }
   end
 
+  # The fencing keys (D-104) are carried only when stored, so a node without
+  # keys has the same shape as before.
   @doc false
   def to_gnode(%Node{} = n) do
     %{
@@ -77,7 +79,12 @@ defmodule Veridian.Ledger.Rows do
       remat_in_flight: n.remat_in_flight,
       remat_attempts: n.remat_attempts
     }
+    |> put_key(:dispatch_key, n.dispatch_key)
+    |> put_key(:remat_key, n.remat_key)
   end
+
+  defp put_key(map, _field, nil), do: map
+  defp put_key(map, field, key), do: Map.put(map, field, key)
 
   @doc false
   def node_key(%Node{} = n), do: Id.new!(:calc, scheme_atom(n.calc_scheme), n.calc_digest)
@@ -109,13 +116,26 @@ defmodule Veridian.Ledger.Rows do
       current = to_gnode(row)
 
       if after_node != nil and after_node != current do
-        Ash.update!(row, node_attrs(after_node))
+        Ash.update!(row, node_attrs(cycle_key(current, after_node)))
       end
     end
 
     :ok
   end
 
+  # A recomputation that starts gets a fresh key in the same transaction (D-104,
+  # 02b new_dispatch_key).
+  @doc false
+  def cycle_key(%{remat_in_flight: 0}, %{remat_in_flight: n} = after_node) when n > 0 do
+    [key] = Veridian.Ledger.new_keys(1)
+    Map.put(after_node, :remat_key, key)
+  end
+
+  def cycle_key(_before, after_node), do: after_node
+
+  # The keys are written back as they are in the graph node. A node built from a
+  # row has the keys the row holds (or none, which is nil), so an unkeyed write
+  # rewrites the stored keys unchanged (D-104).
   @doc false
   def node_attrs(n) do
     %{
@@ -126,7 +146,9 @@ defmodule Veridian.Ledger.Rows do
       reproducible: n.reproducible,
       tier: n.tier,
       remat_in_flight: n.remat_in_flight,
-      remat_attempts: n.remat_attempts
+      remat_attempts: n.remat_attempts,
+      dispatch_key: Map.get(n, :dispatch_key),
+      remat_key: Map.get(n, :remat_key)
     }
   end
 
