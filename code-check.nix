@@ -4,33 +4,26 @@
 # the release tree, so both run the same checks (D-083).
 { pkgs, ... }:
 let
-  # A throwaway PostgreSQL cluster for the ledger tests and benchmark. Its data
-  # directory is outside the source tree (a file-sync tool scanning it would
-  # distort I/O), it listens on a unix socket only, trades durability for speed
-  # (fsync off: tests check behaviour, not crash safety) and keeps memory small.
-  # It is stopped when the script exits, however it exits.
-  pgTestCluster = ''
-    state="$HOME/.local/state/veridian-test"
-    pgdata="$state/pg"
-    mkdir -p "$state"
-    export VERIDIAN_PG_SOCKET_DIR="$state"
-    export VERIDIAN_PG_PORT=55432
-    if [ ! -d "$pgdata" ]; then
-      initdb -D "$pgdata" --locale=C --encoding=UTF8 -A trust > /dev/null
+  # Runs the rest of a script against devenv's postgres service (below): starts
+  # it unless it is already up (`devenv up`), and stops it on exit only if this
+  # script started it. Server settings changed at run time are undone on exit,
+  # and on entry in case an earlier run was killed.
+  withPostgres = ''
+    pg_started=0
+    pg_reset() {
+      psql -qX -d postgres -c 'ALTER SYSTEM RESET ALL' -c 'SELECT pg_reload_conf()' > /dev/null
+    }
+    pg_cleanup() {
+      pg_reset || true
+      if [ "$pg_started" = 1 ]; then devenv processes down || true; fi
+    }
+    trap pg_cleanup EXIT
+    if ! pg_isready -q; then
+      pg_started=1
+      devenv processes up --detach postgres
     fi
-    # VERIDIAN_PG_DURABLE=1 keeps fsync, synchronous commit and full-page writes
-    # on, to measure real commits (veridian-ledger-bench-durable).
-    if [ "''${VERIDIAN_PG_DURABLE:-0}" = 1 ]; then
-      dur="-c fsync=on -c synchronous_commit=on -c full_page_writes=on"
-    else
-      dur="-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
-    fi
-    if ! pg_ctl -D "$pgdata" status > /dev/null 2>&1; then
-      pg_ctl -D "$pgdata" -w -l "$state/pg.log" \
-        -o "-c listen_addresses= -c unix_socket_directories=$state -c port=$VERIDIAN_PG_PORT \
-            $dur -c shared_buffers=128MB -c max_connections=60" start > /dev/null
-    fi
-    trap 'pg_ctl -D "$pgdata" -m fast stop > /dev/null 2>&1 || true' EXIT
+    devenv processes wait
+    pg_reset
   '';
 
   # devenv gives each checkout its own MIX_HOME. Seed Hex and rebar3 from the
@@ -53,9 +46,23 @@ let
   '';
 in
 {
-  # The ledger's database (D-014): the scripts run their own throwaway cluster;
-  # there is no always-on service.
-  packages = [ pkgs.postgresql ];
+  # The ledger's database (D-014), as a devenv service. It listens on a unix
+  # socket only and its data is in .devenv/state/postgres, one cluster per
+  # checkout (keep .devenv out of any file-sync tool). It is for tests and
+  # benchmarks: durability is traded for speed (they check behaviour, not crash
+  # safety) and memory is kept small.
+  services.postgres = {
+    enable = true;
+    listen_addresses = "";
+    createDatabase = false; # Ash creates the databases (D-080)
+    settings = {
+      fsync = false;
+      synchronous_commit = false;
+      full_page_writes = false;
+      shared_buffers = "128MB";
+      max_connections = 60;
+    };
+  };
 
   languages = {
     elixir = {
@@ -72,19 +79,23 @@ in
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
-    ${pgTestCluster}
+
+    ${withPostgres}
     ${seedMixHome}
     nice -n 10 mix deps.get --check-locked 2>/dev/null || nice -n 10 mix deps.get
     nice -n 10 mix format --check-formatted
     nice -n 10 mix compile --force --warnings-as-errors
+
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
+    
     # The Julia worker the :julia tests launch (same offline instantiation as
     # veridian-julia-test). Offline: a package missing from the depot is an
     # error, never a download (downloads need the user's approval).
     export JULIA_PKG_OFFLINE=true
     julia --project="$DEVENV_ROOT/julia/VeridianWorker" -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+    
     nice -n 10 mix test
   '';
 
@@ -230,7 +241,7 @@ in
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
-    ${pgTestCluster}
+    ${withPostgres}
     ${freshDb}
     mix run bench/ledger_bench.exs
   '';
@@ -239,7 +250,7 @@ in
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
-    ${pgTestCluster}
+    ${withPostgres}
     ${freshDb}
     mix run bench/ledger_cost.exs
   '';
@@ -250,8 +261,12 @@ in
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
-    export VERIDIAN_PG_DURABLE=1
-    ${pgTestCluster}
+    ${withPostgres}
+    # Durable commits for this run; withPostgres undoes it on exit.
+    for setting in fsync synchronous_commit full_page_writes; do
+      psql -qX -d postgres -c "ALTER SYSTEM SET $setting = on"
+    done
+    psql -qX -d postgres -c 'SELECT pg_reload_conf()' > /dev/null
     ${freshDb}
     mix run bench/ledger_bench_durable.exs
   '';

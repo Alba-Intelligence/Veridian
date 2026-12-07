@@ -1,5 +1,5 @@
 # Ledger throughput through Ash (D-072 point 3). Run with `veridian-ledger-bench`.
-# Throwaway cluster, fsync off, synchronous_commit off (see devenv.nix): this
+# Test database, fsync off, synchronous_commit off (see code-check.nix): this
 # measures the Elixir/Ash path and Postgres CPU, not durable commits.
 alias Veridian.{Id, Ledger, Repo}
 

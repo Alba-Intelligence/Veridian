@@ -29,7 +29,7 @@ counters = :counters.new(2, [:atomics])
 
 # CPU seconds of the database server's processes, from /proc (clock ticks).
 pg_pid =
-  Path.join([System.user_home!(), ".local/state/veridian-test/pg/postmaster.pid"])
+  Path.join(System.fetch_env!("PGDATA"), "postmaster.pid")
   |> File.read!()
   |> String.split("\n")
   |> hd()

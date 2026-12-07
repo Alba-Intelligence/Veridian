@@ -1,13 +1,13 @@
 import Config
 
-# The test database is a throwaway cluster that `veridian-test` starts outside
-# the synced tree and reaches over a unix socket (no TCP port, no password).
+# The test database is devenv's postgres service (code-check.nix), reached over
+# a unix socket (no TCP port, no password); devenv sets PGHOST and PGPORT.
 # Pool settings follow the spike (docs/design/local-measurements.md): durable
 # commits can stall for seconds under I/O pressure, so the pool must not shed
 # load on a 50 ms queue target.
 config :veridian, Veridian.Repo,
-  socket_dir: System.get_env("VERIDIAN_PG_SOCKET_DIR", "/tmp"),
-  port: String.to_integer(System.get_env("VERIDIAN_PG_PORT", "55432")),
+  socket_dir: System.get_env("PGHOST", "/tmp"),
+  port: String.to_integer(System.get_env("PGPORT", "5432")),
   username: System.get_env("USER", "postgres"),
   database: "veridian_test",
   pool_size: 10,

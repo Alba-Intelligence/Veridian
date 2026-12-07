@@ -157,9 +157,9 @@ The ledger's rules are a pure state machine that replays the traces of
 `models/calc_graph.qnt` step for step, against the real database as well;
 property tests check bundled operations against the same machine; and every
 database constraint names the model property, model type or spec construct it
-enforces (`docs/design/decisions.md`, D-072 to D-082). The tests use a
-throwaway PostgreSQL cluster under `~/.local/state/veridian-test`, started and
-stopped by the script.
+enforces (`docs/design/decisions.md`, D-072 to D-082). The tests use devenv's
+PostgreSQL service, with its data under `.devenv/state/postgres`; the test
+script starts it, and stops it afterwards unless `devenv up` had it running.
 
 ## Implement it in your language
 

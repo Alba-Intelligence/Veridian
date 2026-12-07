@@ -1,5 +1,5 @@
 # The bundled ledger path with durable commits (D-078). Run with
-# `veridian-ledger-bench-durable`, which starts the throwaway cluster with fsync
+# `veridian-ledger-bench-durable`, which switches the test database to fsync
 # and synchronous commit on. Each bundle costs four commits (bind, dispatch,
 # complete, finish), so this reports commits per second too.
 alias Veridian.{Id, Ledger, Repo}

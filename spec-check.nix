@@ -97,15 +97,18 @@ in
     # again, so the property has teeth; some run settles every node.
     must_hold bundled_dispatch dispatch safety
     must_hold bundled_dispatch dispatch noOrphanedReport
+
     # Frequent faults end most runs early: deepStep makes them rarer. The fixed
     # seed keeps the control's verdict and duration the same from run to run.
     must_fail bundled_dispatch dispatch_mutant_no_reap noOrphanedReport \
       --step=deepStep --seed=222
     (runs=$((runs / 4)); must_hold bundled_dispatch dispatch safety --step=deepStep)
     must_fail bundled_dispatch dispatch notAllSettled
+
     # Random runs rarely lose a worker that holds a report: a stated scenario.
     must_pass_tests bundled_dispatch dispatch --match=lossWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_no_reap lossWithReportTest
+
     # Timeouts (D-094): only the ticket that timed out is charged.
     must_hold bundled_dispatch dispatch bystanderUncharged
     must_fail bundled_dispatch dispatch_mutant_charge_all bystanderUncharged
@@ -113,6 +116,7 @@ in
     must_pass_tests bundled_dispatch dispatch --match=startTimeoutTest
     must_fail_test bundled_dispatch dispatch_mutant_charge_all timeoutWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_charge_all startTimeoutTest
+
     # Worker exit and host loss (D-094 for exits and losses): the running ticket
     # is the only one charged; with nothing started, a loss charges nobody and an
     # exit charges the ticket due next. The charge-all mutant must fail each.
@@ -137,6 +141,7 @@ in
     must_fail release_gate gate_mutant_all_models noGateRefusalWithoutChange
     must_fail release_gate gate notActivated
     must_fail release_gate gate notRefusedByGateAlone
+
     # Calculation graph (spec 02, D-061, D-062). The fixed instance is the
     # behaviour. Each mutant removes one control: no_stampede is caught by a
     # property in random runs; dup_remat and remat_broken (spec 02 as written
@@ -153,8 +158,10 @@ in
     must_pass_tests calc_graph_scenarios calc_graph_fixed
     must_fail_test calc_graph_scenarios calc_graph_mutant_dup_remat purgedTwiceTest
     must_fail_test calc_graph_scenarios calc_graph_mutant_remat_broken brokenNodeTest
+
     # D-063: a lost recomputation is retried, then ends its waiting steps.
     must_fail_test calc_graph_scenarios calc_graph_mutant_remat_lost lostRematWaiterTest
+
     # Ephemeral tier (spec 23, D-066). Each mutant removes one control and
     # must break the property that guards it; the witness must be violated.
     must_hold ephemeral_tier tier safety
@@ -164,6 +171,7 @@ in
     must_fail ephemeral_tier tier_mutant_no_dep_guard noDangling
     must_fail ephemeral_tier tier_mutant_no_evict capHolds
     must_fail ephemeral_tier tier notPromoted
+
     # Release impact gate (specs 24 and 05, D-067). Each mutant removes one
     # control and must break the property that guards it.
     must_hold release_impact impact safety
@@ -172,6 +180,7 @@ in
     must_fail release_impact impact_mutant_no_signer_check signerIndependent
     must_fail release_impact impact_mutant_no_open_check noOpenAtSignOff
     must_fail release_impact impact notActivatedAfterImpact
+
     # Scenario register (spec 25, D-068). Each mutant removes one control.
     must_hold scenario_register register safety
     must_fail scenario_register register_mutant_no_signer_check approverIndependent
@@ -180,6 +189,7 @@ in
     must_fail scenario_register register_mutant_no_retire_clear scheduledApproved
     must_fail scenario_register register_mutant_no_replace oneScheduled
     must_fail scenario_register register notScheduled
+
     # P&L runs and residual review (spec 26, D-069). Each mutant removes one control.
     must_hold pnl_explain pnl safety
     must_fail pnl_explain pnl_mutant_no_prior_check computedHasPrior
@@ -188,6 +198,7 @@ in
     must_fail pnl_explain pnl_mutant_no_alert overdueAlerted
     must_fail pnl_explain pnl_mutant_no_supersede oneCurrent
     must_fail pnl_explain pnl notAccepted
+
     # Shared layers of the plan (spec 02e, D-077). Each mutant removes one
     # control and must break the property that guards it; the witness must be
     # violated.
@@ -198,6 +209,7 @@ in
     must_fail hub_layers hubs_mutant_mixed_bundles bundleSharesHubs
     must_fail hub_layers hubs_mutant_no_cache payloadFetchedOncePerHost
     must_fail hub_layers hubs notAllDone
+
     # Dispatch with the ledger and the dispatcher split (spec 07d, 02b; D-095
     # backpressure). Witnesses and the held-back control use deepStep, which
     # makes faults rarer (see the model). Each mutant removes one control.
@@ -210,12 +222,14 @@ in
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_charges attemptsMatchCharges)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_charge_all chargesOnlyCulprit)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_recover computingHasTicket)
+
     # Without dispatchHeldBack a refused node never settles: the witness holds.
     (runs=5000; must_hold dispatch_ledger dispatch_ledger_mutant_no_held_back notRefusedSettled --step=deepStep)
     must_pass_tests dispatch_ledger dispatch_ledger --match=heldBackTest
     must_pass_tests dispatch_ledger dispatch_ledger --match=exitThenRequeueTest
     must_pass_tests dispatch_ledger dispatch_ledger --match=hostLostNothingStartedTest
     must_pass_tests dispatch_ledger dispatch_ledger --match=crashThenRestartTest
+
     echo "models: all checks as expected"
   '';
 
