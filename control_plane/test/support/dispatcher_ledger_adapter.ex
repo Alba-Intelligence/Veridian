@@ -577,6 +577,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.RecordingLedger do
   def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
   def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
   def clear_recovered_starts, do: Ledger.clear_recovered_starts()
+  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
 
   def commit_bundle(items, opts) do
     result = Ledger.commit_bundle(items, opts)
@@ -617,6 +618,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
 
   def clear_start(calc_id, purpose, key), do: RecordingLedger.clear_start(calc_id, purpose, key)
   def clear_recovered_starts, do: RecordingLedger.clear_recovered_starts()
+  def open_attempts(assignments), do: RecordingLedger.open_attempts(assignments)
   def commit_bundle(items, opts), do: RecordingLedger.commit_bundle(items, opts)
 
   def crash_bundle(items, _opts) do

@@ -155,7 +155,7 @@ defmodule Veridian.Worker.PortTest do
         ])
 
       assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}, 5_000
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
 
       # The result hash is reported as an Id, which is what the ledger takes.
@@ -197,7 +197,7 @@ defmodule Veridian.Worker.PortTest do
 
       assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}
       assert_receive {:dispatcher, {:worker_exited, ^ref, "build mismatch"}}, 5_000
-      refute_receive {:dispatcher, {:worker_ready, _}}, 100
+      refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300
       await_down(pid)
     end
@@ -206,7 +206,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} = start_fake([%{"send" => started(1)}, %{"hang" => true}])
 
       assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
-      refute_receive {:dispatcher, {:worker_ready, _}}, 100
+      refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
       await_down(pid)
     end
 
@@ -214,7 +214,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready()}, %{"send_raw" => "not json"}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
       await_down(pid)
     end
@@ -245,7 +245,7 @@ defmodule Veridian.Worker.PortTest do
       assert_receive {:dispatcher, {:worker_exited, ^ref, "start timeout"}}, 5_000
       await_down(pid)
       assert eventually_dead?(os_pid)
-      refute_receive {:dispatcher, {:worker_ready, _}}, 100
+      refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
     end
   end
 
@@ -293,7 +293,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready()}, %{"send" => ready()}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300
       await_down(pid)
@@ -307,7 +307,7 @@ defmodule Veridian.Worker.PortTest do
           %{"hang" => true}
         ])
 
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol version"}}, 5_000
       refute_receive {:dispatcher, {:report_started, _, _}}, 100
       await_down(pid)
@@ -315,7 +315,7 @@ defmodule Veridian.Worker.PortTest do
 
     test "SIGKILL from outside is reported as exit 137, exactly once" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}])
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
       os_pid = Port.os_pid(pid)
       {_, 0} = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
@@ -327,14 +327,14 @@ defmodule Veridian.Worker.PortTest do
 
     test "a send that times out answers {:error, :timeout}" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}])
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
       assert {:error, :timeout} = Port.send_bundle(pid, [job(1)], 0)
     end
 
     test "a Port shut down by its supervisor kills its OS process and leaves no registry entry" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}])
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
       os_pid = Port.os_pid(pid)
       assert :ok = DynamicSupervisor.terminate_child(Veridian.Worker.Supervisor, pid)
@@ -358,7 +358,7 @@ defmodule Veridian.Worker.PortTest do
           exit_with(0)
         ])
 
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
       assert :ok = Port.send_bundle(pid, [job(1)])
       assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
@@ -380,7 +380,7 @@ defmodule Veridian.Worker.PortTest do
 
     test "stop with grace 0 kills a hung worker" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}])
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
       os_pid = Port.os_pid(pid)
       assert :ok = Port.stop(pid, "timeout", 0)
@@ -394,7 +394,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready()}, %{"expect" => "stop"}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       os_pid = Port.os_pid(pid)
 
       assert :ok = Port.stop(pid, "recycled", 1_000)

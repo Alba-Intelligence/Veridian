@@ -30,6 +30,8 @@ defmodule Veridian.Architecture.CallGraphTest do
   @dummies %{
     {:register_worker, 4} => [:w, :build, "h"],
     {:worker_ready, 2} => [:w],
+    {:worker_ready, 3} => [:w, nil],
+    {:worker_log, 4} => [:w, :exit, "log"],
     {:enqueue, 2} => [[]],
     {:assign, 2} => [:w],
     {:report_started, 3} => [:w, 1],

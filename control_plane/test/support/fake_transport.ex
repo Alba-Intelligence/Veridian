@@ -8,7 +8,10 @@ defmodule Veridian.Test.FakeTransport do
   @doc "Starts the recorder with nothing sent, nothing stopped, no failure armed."
   @spec start_link() :: Agent.on_start()
   def start_link,
-    do: Agent.start_link(fn -> %{sent: [], stopped: [], fail: false, fail_stop: false} end)
+    do:
+      Agent.start_link(fn ->
+        %{sent: [], stopped: [], fail: false, fail_stop: false, tails: %{}, fail_tail: false}
+      end)
 
   @doc "The transport value to pass to the dispatcher."
   @spec transport(pid()) :: {module(), pid()}
@@ -46,6 +49,24 @@ defmodule Veridian.Test.FakeTransport do
     Agent.get_and_update(pid, fn s ->
       answer = if s.fail_stop, do: {:error, :unreachable}, else: :ok
       {answer, %{s | stopped: [{worker_ref, reason} | s.stopped], fail_stop: false}}
+    end)
+  end
+
+  @doc "The log tail that `log_tail/2` answers for `worker_ref` (nil when none is set)."
+  @spec set_log_tail(pid(), term(), String.t()) :: :ok
+  def set_log_tail(pid, worker_ref, text),
+    do: Agent.update(pid, &%{&1 | tails: Map.put(&1.tails, worker_ref, text)})
+
+  @doc "The next `log_tail/2` answers `{:error, :unreachable}`; only that one."
+  @spec fail_next_log_tail(pid()) :: :ok
+  def fail_next_log_tail(pid), do: Agent.update(pid, &%{&1 | fail_tail: true})
+
+  @impl true
+  def log_tail(pid, worker_ref) do
+    Agent.get_and_update(pid, fn s ->
+      if s.fail_tail,
+        do: {{:error, :unreachable}, %{s | fail_tail: false}},
+        else: {{:ok, Map.get(s.tails, worker_ref)}, s}
     end)
   end
 end

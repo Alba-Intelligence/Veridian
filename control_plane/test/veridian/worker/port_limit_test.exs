@@ -70,7 +70,7 @@ defmodule Veridian.Worker.PortLimitTest do
     tmp_dir: dir
   } do
     %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}], dir)
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
     os = Port.os_pid(pid)
     monitor = Process.monitor(pid)
 
@@ -87,7 +87,7 @@ defmodule Veridian.Worker.PortLimitTest do
 
   test "log_tail of a stopped worker is nil, not an exit", %{tmp_dir: dir} do
     %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}], dir)
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
     monitor = Process.monitor(pid)
 
     assert :ok = Port.stop(pid, "timeout", 0)

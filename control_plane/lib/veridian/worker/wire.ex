@@ -60,7 +60,9 @@ defmodule Veridian.Worker.Wire do
           required(:payload) => term()
         }
 
+  # `reduction_order` is additive (D-104): its key is absent when the worker did not send it.
   @type ready :: %{
+          optional(:reduction_order) => String.t(),
           type: :ready,
           build: String.t(),
           julia: String.t(),
@@ -334,7 +336,8 @@ defmodule Veridian.Worker.Wire do
        {"build", :build, &text_value(&1, 1, 128)},
        {"julia", :julia, &text_value(&1, 1, 32)},
        {"threads", :threads, &int_value(&1, 1, 1024)},
-       {"models", :models, &models_value/1}
+       {"models", :models, &models_value/1},
+       {"reduction_order", :reduction_order, &optional_text(&1, 1, 32)}
      ]}
   end
 
@@ -374,6 +377,8 @@ defmodule Veridian.Worker.Wire do
   defp decode_fields(obj, type, spec) do
     Enum.reduce_while(spec, {:ok, %{type: type}}, fn {json, atom, validator}, {:ok, acc} ->
       case validator.(Map.get(obj, json)) do
+        # An absent optional field (`optional_text/3`) leaves no key in the message.
+        {:ok, nil} -> {:cont, {:ok, acc}}
         {:ok, value} -> {:cont, {:ok, Map.put(acc, atom, value)}}
         :error -> {:halt, {:error, {:invalid_field, atom}}}
       end
@@ -391,6 +396,10 @@ defmodule Veridian.Worker.Wire do
   end
 
   defp text_value(_, _, _), do: :error
+
+  # An additive field: absent (nil) is `{:ok, nil}`; present, it is a text value.
+  defp optional_text(nil, _min, _max), do: {:ok, nil}
+  defp optional_text(v, min, max), do: text_value(v, min, max)
 
   defp int_value(v, min, max) when is_integer(v) and v >= min and v <= max, do: {:ok, v}
   defp int_value(_, _, _), do: :error

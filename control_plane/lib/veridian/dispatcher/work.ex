@@ -4,7 +4,7 @@ defmodule Veridian.Dispatcher.Work do
   """
 
   alias Veridian.Dispatch
-  alias Veridian.Dispatcher.{Failures, Fence, Transport}
+  alias Veridian.Dispatcher.{Attempts, Failures, Fence, Transport}
 
   # Assign ----------------------------------------------------------------------
 
@@ -14,7 +14,9 @@ defmodule Veridian.Dispatcher.Work do
       {:ok, taken, ids} ->
         case Transport.send_bundle(s.transport, worker, build_jobs(taken, ids)) do
           :ok ->
-            s = Veridian.Dispatcher.arm(%{s | core: taken}, :start, worker, s.start_timeout_ms)
+            # The attempt log is inspection only: nothing here changes the dispatch.
+            s = %{s | core: taken} |> Attempts.open_assigned(worker, ids)
+            s = Veridian.Dispatcher.arm(s, :start, worker, s.start_timeout_ms)
             {{:ok, ids}, Veridian.Dispatcher.Enqueue.release_held(s)}
 
           {:error, reason} ->
@@ -130,8 +132,21 @@ defmodule Veridian.Dispatcher.Work do
     case Dispatch.commit_bundle(s.core, worker) do
       {:ok, core, tickets} ->
         case Fence.next_keys(s, tickets, known, &Fence.commit_needs_key?/1) do
-          {:ok, next} -> commit_write(s, worker, core, tickets, next)
-          {:error, _} -> Failures.ledger_failed(s, {:commit, worker}, known)
+          {:ok, next} ->
+            key = {:commit, worker}
+
+            entries = fn ->
+              for t <- tickets,
+                  t.key != nil,
+                  t.outcome == :rejected,
+                  do: {t.node, t.rejection_reason}
+            end
+
+            {details, s} = Attempts.details(s, key, worker, entries)
+            commit_write(s, worker, core, tickets, next, details)
+
+          {:error, _} ->
+            Failures.ledger_failed(s, {:commit, worker}, known)
         end
 
       {:error, _} ->
@@ -139,10 +154,11 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  defp commit_write(s, worker, core, tickets, next) do
+  defp commit_write(s, worker, core, tickets, next, details) do
     items = Enum.map(tickets, &Fence.commit_item(&1, next[&1.id]))
+    opts = [requeue: true, details: details]
 
-    case Failures.ledger_call(s, :commit_bundle, [items, [requeue: true]]) do
+    case Failures.ledger_call(s, :commit_bundle, [items, opts]) do
       {:ok, answers} when is_list(answers) and length(answers) == length(tickets) ->
         stale? = Enum.any?(answers, &Fence.stale?/1)
 
@@ -155,7 +171,9 @@ defmodule Veridian.Dispatcher.Work do
         |> offer_work()
 
       _failed ->
-        Failures.ledger_failed(s, {:commit, worker}, next)
+        s
+        |> Attempts.keep({:commit, worker}, details)
+        |> Failures.ledger_failed({:commit, worker}, next)
     end
   end
 

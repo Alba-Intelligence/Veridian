@@ -100,7 +100,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
     # Nothing was charged: the worker never became idle, so no bundle reached it.
     assert poll(fn -> lifecycle(d, ref) == :stopped end)
-    refute_received {:wire, {:worker_ready, ^ref}}
+    refute_received {:wire, {:worker_ready, ^ref, _handshake}}
     refute_received {:wire, {:report_started, ^ref, _}}
     assert queued_tickets(d) == 1
     assert db_node(t).status == :computing
@@ -213,7 +213,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
     host1 = Agent.host_id(agent)
     ref1 = host1 <> "/1"
-    assert_receive {:wire, {:worker_ready, ^ref1}}, ready()
+    assert_receive {:wire, {:worker_ready, ^ref1, _handshake}}, ready()
 
     # The bundle runs its jobs in order: the hang starts, the echo waits behind it.
     assert {:ok, [:ok, :ok]} =

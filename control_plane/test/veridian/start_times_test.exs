@@ -30,6 +30,7 @@ defmodule Veridian.StartTimesTest.Ledger do
     do: guard(:commit_bundle, fn -> Ledger.commit_bundle(items, opts) end)
 
   def crash_bundle(items, opts), do: Ledger.crash_bundle(items, opts)
+  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
   def recovery_set, do: Ledger.recovery_set()
   def new_keys(n), do: Ledger.new_keys(n)
   def lookup(calc_id), do: Ledger.lookup(calc_id)

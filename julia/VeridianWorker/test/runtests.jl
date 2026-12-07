@@ -148,7 +148,10 @@ end
 
     ready = JSON.parse(String(W.encode_ready(build = BUILD, julia = "1.11.2", threads = 4, models = [ECHO])))
     @test ready == Dict("v" => 1, "type" => "ready", "build" => BUILD, "julia" => "1.11.2",
-                        "threads" => 4, "models" => [ECHO])
+                        "threads" => 4, "models" => [ECHO], "reduction_order" => "none")
+    ready2 = JSON.parse(String(W.encode_ready(build = BUILD, julia = "1.11.2", threads = 4,
+                                             models = String[], reduction_order = "r2")))
+    @test ready2["reduction_order"] == "r2"
 
     succ = JSON.parse(String(W.encode_succeeded(123, "file:///tmp/r", RESULT, 1840)))
     @test succ == Dict("v" => 1, "type" => "succeeded", "ticket" => 123, "result_ref" => "file:///tmp/r",

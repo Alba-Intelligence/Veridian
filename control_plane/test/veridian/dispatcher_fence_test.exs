@@ -32,6 +32,8 @@ defmodule Veridian.DispatcherFenceTest.LostReplyLedger do
   def commit_bundle(items, opts),
     do: reply(:commit_bundle, [items], Ledger.commit_bundle(items, opts))
 
+  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
+
   def crash_bundle(items, opts) do
     result = Ledger.crash_bundle(items, opts)
 

@@ -105,7 +105,7 @@ defmodule Veridian.Worker.PortTransportTest do
         %{"hang" => true}
       ])
 
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
     assert :ok = PortTransport.send_bundle(handle(), ref, [job(1)])
     assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
 
@@ -129,7 +129,7 @@ defmodule Veridian.Worker.PortTransportTest do
         %{"hang" => true}
       ])
 
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
     assert {:error, :timeout} =
              PortTransport.send_bundle(handle(%{send_timeout_ms: 0}), ref, [job(1)])
@@ -151,7 +151,7 @@ defmodule Veridian.Worker.PortTransportTest do
         %{"hang" => true}
       ])
 
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
     test_pid = self()
 
     grace = fn reason ->

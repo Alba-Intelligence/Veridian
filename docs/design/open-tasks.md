@@ -69,19 +69,25 @@ Design questions still open, found by reading the specs, not tool-checked
 
 Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
 - 3a: done (D-095). The Dispatcher process; start times kept in memory.
-- 3b: persist `dispatched_at`, `recompute_started_at` and a ComputationAttempt
+- 3b: done (2026-12-08). Persist `dispatched_at`, `recompute_started_at` and a ComputationAttempt
   log (a new Ash resource). Also makes the writes idempotent, which closes the
   double charge after a database timeout that follows a real commit.
   Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
   modelled (`models/ledger_fence.qnt`) and implemented in the ledger and the
   Dispatcher, so the writes are idempotent. The start times are persisted
   (`test/veridian/start_times_test.exs`); a failed start write is alerted and
-  changes nothing else. Still to do: the ComputationAttempt log.
+  changes nothing else. The ComputationAttempt log is written at assignment and
+  closed inside the keyed commit or crash (`test/veridian/attempt_log_test.exs`,
+  `test/veridian/dispatcher_attempts_test.exs`).
   Left open by the implementation: (i) a failed enqueue write answers
   `{:error, reason}` although the Dispatcher then retries it itself; (ii) a node
   that was computing before D-104 has no key and is written unfenced; (iii) the
   lost-reply paths of a recomputation have no Dispatcher test of their own;
-  (iv) there is no replay adapter for `ledger_fence`.
+  (iv) there is no replay adapter for `ledger_fence`; (v) attempts record release
+  `unknown`: the Dispatcher has a `:release` option, but nothing supplies it yet;
+  (vi) the worker reports reduction order `none`, as no fixed order exists in the
+  Julia code; (vii) the build hash is the build the worker registered with;
+  (viii) the run environment is stored on each attempt row, not shared.
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,
   `veridian-julia-test` and `veridian-dialyzer`, and by the end-to-end tests in

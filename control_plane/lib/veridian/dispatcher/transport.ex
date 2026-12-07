@@ -17,9 +17,32 @@ defmodule Veridian.Dispatcher.Transport do
   @callback send_bundle(handle(), worker_ref(), [job()]) :: :ok | {:error, term()}
   @callback stop_worker(handle(), worker_ref(), reason :: String.t()) :: :ok | {:error, term()}
 
+  # The log tail of a worker, for the attempt log (D-104). Optional: a transport
+  # without it has no tails, and `log_tail/2` answers `{:ok, nil}` for it.
+  @callback log_tail(handle(), worker_ref()) :: {:ok, String.t() | nil} | {:error, term()}
+  @optional_callbacks log_tail: 2
+
   @doc "Sends the bundle `jobs` to worker `worker_ref`."
   @spec send_bundle(t(), worker_ref(), [job()]) :: :ok | {:error, term()}
   def send_bundle({mod, handle}, worker_ref, jobs), do: mod.send_bundle(handle, worker_ref, jobs)
+
+  @doc """
+  The log tail of worker `worker_ref`, `{:ok, text_or_nil}`. Any failure of the
+  transport (a raise or an exit) answers `{:error, reason}`; it is never raised
+  here, since the attempt log must not change dispatch.
+  """
+  @spec log_tail(t(), worker_ref()) :: {:ok, String.t() | nil} | {:error, term()}
+  def log_tail({mod, handle}, worker_ref) do
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :log_tail, 2) do
+      try do
+        mod.log_tail(handle, worker_ref)
+      catch
+        kind, reason -> {:error, {kind, reason}}
+      end
+    else
+      {:ok, nil}
+    end
+  end
 
   @doc """
   Asks worker `worker_ref` to stop, with `reason`. A failure is logged and

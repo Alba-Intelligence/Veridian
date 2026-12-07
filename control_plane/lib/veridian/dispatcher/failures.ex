@@ -4,7 +4,7 @@ defmodule Veridian.Dispatcher.Failures do
   """
 
   alias Veridian.{Clock, Dispatch}
-  alias Veridian.Dispatcher.{Fence, HostLoss, Transport}
+  alias Veridian.Dispatcher.{Attempts, Fence, HostLoss, Transport}
   require Logger
 
   # Timeouts --------------------------------------------------------------------
@@ -47,15 +47,16 @@ defmodule Veridian.Dispatcher.Failures do
     case Fence.next_keys(s, [culprit], known) do
       {:ok, next} ->
         item = Fence.crash_item(culprit, next[culprit.id])
+        {details, s} = Attempts.details(s, key, worker, fn -> entries([culprit], reason) end)
 
-        case ledger_call(s, :crash_bundle, [[item], [requeue: true]]) do
+        case ledger_call(s, :crash_bundle, [[item], [requeue: true, details: details]]) do
           {:ok, [answer]} ->
             s
             |> forget(key)
             |> stop_culprit(worker, core, {culprit, next[culprit.id]}, answer, reason)
 
           _failed ->
-            ledger_failed(s, key, arg.(next))
+            s |> Attempts.keep(key, details) |> ledger_failed(key, arg.(next))
         end
 
       {:error, _} ->
@@ -82,8 +83,11 @@ defmodule Veridian.Dispatcher.Failures do
   # ticket is written in one ledger call, then requeued or failed. With nothing
   # charged there is no ledger call. An unknown or stopped worker is ignored.
   @doc false
-  def exit_event(s, worker, reason, mode),
-    do: exit_one(s, worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
+  def exit_event(s, worker, reason, mode) do
+    s
+    |> exit_one(worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
+    |> Attempts.drop_logs(worker)
+  end
 
   # `then_fun` runs on the new state after a successful charge (offer, or nothing).
   @doc false
@@ -106,13 +110,19 @@ defmodule Veridian.Dispatcher.Failures do
           |> Veridian.Dispatcher.adopt(core)
           |> stop_exited(worker, reason)
 
+        {details, s} =
+          Attempts.details(s, key, worker, fn -> entries(charged, reason_text(reason)) end)
+
         s =
-          case charge_exit(s, charged, nil) do
+          case charge_exit(s, charged, nil, details) do
             {:ok, triples} ->
               Veridian.Dispatcher.Work.apply_answers(s, triples)
 
             {:failed, next} ->
-              s |> park(charged) |> ledger_failed(key, {:charge, charged, next})
+              s
+              |> park(charged)
+              |> Attempts.keep(key, details)
+              |> ledger_failed(key, {:charge, charged, next})
           end
 
         then_fun.(s)
@@ -136,14 +146,14 @@ defmodule Veridian.Dispatcher.Failures do
   # Answers `{:ok, [{ticket, next_key, answer}]}`, or `{:failed, next_keys}` with
   # the next keys to re-send (`known` when none could be drawn).
   @doc false
-  def charge_exit(_s, [], _known), do: {:ok, []}
+  def charge_exit(_s, [], _known, _details), do: {:ok, []}
 
-  def charge_exit(s, charged, known) do
+  def charge_exit(s, charged, known, details) do
     case Fence.next_keys(s, charged, known) do
       {:ok, next} ->
         items = Enum.map(charged, &Fence.crash_item(&1, next[&1.id]))
 
-        case ledger_call(s, :crash_bundle, [items, [requeue: true]]) do
+        case ledger_call(s, :crash_bundle, [items, [requeue: true, details: details]]) do
           {:ok, answers} when is_list(answers) and length(answers) == length(charged) ->
             {:ok, Enum.zip_with(charged, answers, &{&1, next[&1.id], &2})}
 
@@ -194,8 +204,11 @@ defmodule Veridian.Dispatcher.Failures do
 
   # A lost worker's charge that failed: the charge alone is written again. The worker
   # is already stopped; its charged tickets are parked until the write succeeds.
-  def retry_event(s, {:exit, _worker} = key, {:charge, charged, known}) do
-    case charge_exit(s, charged, known) do
+  def retry_event(s, {:exit, worker} = key, {:charge, charged, known}) do
+    # The details were kept when the charge failed: the retry sends them again.
+    {details, s} = Attempts.details(s, key, worker, fn -> [] end)
+
+    case charge_exit(s, charged, known, details) do
       {:ok, triples} ->
         s
         |> forget(key)
@@ -204,7 +217,7 @@ defmodule Veridian.Dispatcher.Failures do
         |> Veridian.Dispatcher.Work.offer_work()
 
       {:failed, next} ->
-        ledger_failed(s, key, {:charge, charged, next})
+        s |> Attempts.keep(key, details) |> ledger_failed(key, {:charge, charged, next})
     end
   end
 
@@ -238,7 +251,18 @@ defmodule Veridian.Dispatcher.Failures do
 
   @doc false
   def forget(s, key) do
-    %{s | failures: Map.delete(s.failures, key), retries: Map.delete(s.retries, key)}
+    %{
+      s
+      | failures: Map.delete(s.failures, key),
+        retries: Map.delete(s.retries, key),
+        attempt_details: Map.delete(s.attempt_details, key)
+    }
+  end
+
+  # The `{reason, log_excerpt}` entries of the keyed `tickets` that a crash charged.
+  @doc false
+  def entries(tickets, reason) do
+    for t <- tickets, t.key != nil, do: {t.node, reason}
   end
 
   # A failed timeout of a worker that has made progress must not run later: a new
@@ -252,7 +276,14 @@ defmodule Veridian.Dispatcher.Failures do
   @doc false
   def forget_worker(s, worker) do
     keep = fn {key, _} -> elem(key, 1) != worker end
-    %{s | failures: Map.filter(s.failures, keep), retries: Map.filter(s.retries, keep)}
+
+    %{
+      s
+      | failures: Map.filter(s.failures, keep),
+        retries: Map.filter(s.retries, keep),
+        attempt_details: Map.filter(s.attempt_details, keep),
+        environments: Map.delete(s.environments, worker)
+    }
   end
 
   @doc false

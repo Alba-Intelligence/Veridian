@@ -12,6 +12,10 @@ const MAX_STOP_REASON = 128
 const MAX_BUILD = 128
 const MAX_JULIA = 32
 const MAX_THREADS = 1024
+const MAX_ORDER = 32
+# The reduction order this worker runs jobs with (D-030, D-104). No fixed order is
+# implemented in this package yet, so the worker reports "none" rather than a version.
+const REDUCTION_ORDER = "none"
 const MAX_REASON = 1024
 const MAX_LOG_EXCERPT = 8192
 
@@ -161,12 +165,14 @@ end
 
 "The `ready` frame: the first frame a worker writes (section 2.4)."
 function encode_ready(; build::AbstractString, julia::AbstractString, threads::Integer,
-                      models::AbstractVector{<:AbstractString})
+                      models::AbstractVector{<:AbstractString},
+                      reduction_order::AbstractString = REDUCTION_ORDER)
     b = bounded_text(build, 1, MAX_BUILD, "build")
     j = bounded_text(julia, 1, MAX_JULIA, "julia")
     (is_int(threads) && 1 <= threads <= MAX_THREADS) || throw(ArgumentError("threads out of bounds"))
     length(models) <= MAX_LIST || throw(ArgumentError("too many models"))
     all(m -> valid_id(m, "model_code"), models) || throw(ArgumentError("models must be model code identifiers"))
+    o = bounded_text(reduction_order, 1, MAX_ORDER, "reduction_order")
     return encode_frame(
         "v" => PROTOCOL_VERSION,
         "type" => "ready",
@@ -174,6 +180,7 @@ function encode_ready(; build::AbstractString, julia::AbstractString, threads::I
         "julia" => j,
         "threads" => Int(threads),
         "models" => String[String(m) for m in models],
+        "reduction_order" => o,
     )
 end
 

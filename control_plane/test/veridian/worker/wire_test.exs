@@ -665,6 +665,23 @@ defmodule Veridian.Worker.WireTest do
       end
     end
 
+    test "ready.reduction_order is additive: absent leaves no key; 1 and 32 bytes accepted, 0 and 33 refused" do
+      assert {:ok, msg} = decode_with(ready_msg(), %{})
+      refute Map.has_key?(msg, :reduction_order)
+
+      assert {:ok, %{reduction_order: "none"}} =
+               decode_with(ready_msg(), %{"reduction_order" => "none"})
+
+      assert {:ok, _} =
+               decode_with(ready_msg(), %{"reduction_order" => String.duplicate("r", 32)})
+
+      assert {:error, {:invalid_field, :reduction_order}} =
+               decode_with(ready_msg(), %{"reduction_order" => ""})
+
+      assert {:error, {:invalid_field, :reduction_order}} =
+               decode_with(ready_msg(), %{"reduction_order" => String.duplicate("r", 33)})
+    end
+
     test "started.ticket and succeeded.ticket: 1 and 2^53-1 accepted, 0 and 2^53 refused" do
       for msg <- [started_msg(), succeeded_msg(), rejected_msg()] do
         assert {:ok, _} = decode_with(msg, %{"ticket" => 1})

@@ -46,6 +46,10 @@ defmodule Veridian.DispatcherTest.FlakyLedger do
   def commit_bundle(items, opts),
     do: call(:commit_bundle, [items, opts], fn -> Ledger.commit_bundle(items, opts) end)
 
+  # The attempt log (D-104): passed through, recorded.
+  def open_attempts(assignments),
+    do: call(:open_attempts, [assignments], fn -> Ledger.open_attempts(assignments) end)
+
   # A forced answer is taken first, in order; otherwise the real ledger answers.
   defp call(op, args, real) do
     forced =

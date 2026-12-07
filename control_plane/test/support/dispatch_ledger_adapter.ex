@@ -463,6 +463,8 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
 
   def commit_bundle(items, opts), do: Ledger.commit_bundle(items, opts)
 
+  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
+
   def recovery_set, do: Ledger.recovery_set()
 
   def new_keys(n), do: Ledger.new_keys(n)

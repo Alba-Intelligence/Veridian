@@ -81,7 +81,7 @@ defmodule Veridian.Worker.PortStderrTest do
     %{pid: pid, ref: ref, log: log} =
       start_fake([%{"stderr" => "boot line"}, %{"send" => ready()}, %{"hang" => true}], dir)
 
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
     assert File.read!(log) =~ "boot line"
     assert Port.log_tail(pid) =~ "boot line"
 
@@ -91,7 +91,7 @@ defmodule Veridian.Worker.PortStderrTest do
 
   test "the worker's os_pid is the fake worker itself: the sh wrapper execs it", %{tmp_dir: dir} do
     %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, %{"hang" => true}], dir)
-    assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+    assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
     {:ok, cmdline} = File.read("/proc/#{Port.os_pid(pid)}/cmdline")
     assert cmdline =~ "fake_worker.exs"
@@ -122,6 +122,45 @@ defmodule Veridian.Worker.PortStderrTest do
     assert File.exists?(log)
   end
 
+  test "the tail and a rejection's excerpt are sent before the report each belongs to",
+       %{tmp_dir: dir} do
+    rejected = %{
+      "v" => 1,
+      "type" => "rejected",
+      "ticket" => 7,
+      "reason" => "bad input",
+      "log_excerpt" => "job seven failed"
+    }
+
+    capture_log(fn ->
+      %{ref: ref} =
+        start_fake(
+          [
+            %{"stderr" => "going down"},
+            %{"send" => ready()},
+            %{"send" => rejected},
+            %{"exit" => 4}
+          ],
+          dir
+        )
+
+      # Selective receives would hide the order: take the casts as they arrive,
+      # after the registration.
+      assert_receive {:dispatcher, {:register_worker, ^ref, _, _}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
+      assert_receive {:dispatcher, first}, 30_000
+      assert {:worker_log, ^ref, 7, "job seven failed"} = first
+      assert_receive {:dispatcher, second}, 30_000
+      assert {:report_rejection, ^ref, 7, "bad input"} = second
+      assert_receive {:dispatcher, third}, 30_000
+      assert {:worker_log, ^ref, :exit, tail} = third
+      assert tail =~ "going down"
+      assert_receive {:dispatcher, fourth}, 30_000
+      assert {:worker_exited, ^ref, "exit 4"} = fourth
+      Logger.flush()
+    end)
+  end
+
   test "a clean recycle deletes the file and logs nothing", %{tmp_dir: dir} do
     %{pid: pid, ref: ref, log: log} =
       start_fake(
@@ -136,7 +175,7 @@ defmodule Veridian.Worker.PortStderrTest do
 
     logged =
       capture_log(fn ->
-        assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+        assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
         assert File.read!(log) =~ "boot for recycle"
 
         assert :ok = Port.stop(pid, "recycled", 5_000)
@@ -154,7 +193,7 @@ defmodule Veridian.Worker.PortStderrTest do
       start_fake([%{"stderr" => "stuck here"}, %{"send" => ready()}, %{"hang" => true}], dir)
 
     capture_log(fn ->
-      assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
+      assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert :ok = Port.stop(pid, "recycled", 0)
       assert_receive {:dispatcher, {:worker_exited, ^ref, _}}, 5_000
       Logger.flush()

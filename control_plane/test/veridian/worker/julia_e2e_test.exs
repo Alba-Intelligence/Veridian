@@ -196,7 +196,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert queued_tickets(d) == 1
     assert db_node(x).status == :computing
     assert db_node(x).attempts == 1
-    refute_received {:wire, {:worker_ready, ^ref}}
+    refute_received {:wire, {:worker_ready, ^ref, _handshake}}
     refute_received {:wire, {:report_started, ^ref, _}}
     assert Process.alive?(d)
   end

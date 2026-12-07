@@ -113,6 +113,7 @@ Must be the first frame the worker writes.
 | `julia` | string | Julia version | 1 to 32 bytes |
 | `threads` | integer | Julia threads available | 1 to 1024 |
 | `models` | array of string | code identifiers registered with the worker | 0 to 4096 items, each `code_hash` bounds |
+| `reduction_order` | string | version of the fixed reduction order the worker runs jobs with (D-030); additive (D-104), so a worker that does not send it is still accepted, and the control plane records it as unknown | 1 to 32 bytes; optional |
 
 ### 2.5 `started` (W to C)
 
@@ -360,9 +361,9 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 - At a terminal event the Port logs the tail with the worker's reference. The one
   exception is a clean recycle (a `stop` with reason `recycled`, then exit 0): the
   file is removed and nothing is logged. Any other end keeps the file.
-- The `log_excerpt` field of `rejected` is written by the worker but not yet
-  persisted by the control plane: persisting the tail into the ledger waits for
-  increment 3b.
+- The attempt log (increment 3b) keeps it in `log_excerpt`. For a rejection the
+  Port sends the Dispatcher the frame's own `log_excerpt` (else the tail is
+  used); before it reports an exit it sends the tail, since it stops right after.
 
 ## 9. Ordering guarantee
 
@@ -410,8 +411,6 @@ document.
   increment 5).
 - Memory-limit kills: done in increment 5 (D-102, section 8 and the memory watch);
   cgroup limits wait for increment 6.
-- Persisting the stderr tail into `log_excerpt` (increment 3b). The capture
-  itself is done (section 8).
 - Restart recovery of tickets (open question (b) in `open-tasks.md`).
 
 ## 12. Version policy

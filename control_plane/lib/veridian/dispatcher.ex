@@ -79,6 +79,15 @@ defmodule Veridian.Dispatcher do
   written and the event is retried. A ticket with no key (a node recovered from
   before D-104) is written unkeyed, as before, and has no fence.
 
+  ## Attempt log (D-104; `Veridian.Dispatcher.Attempts`)
+
+  An assigned bundle opens an attempt for each keyed ticket, after the bundle is
+  sent, in one ledger call. A keyed commit or crash closes it, with the reason and
+  the log tail of each rejected or crashed node (`details:`). The details are
+  captured on the write's first attempt and kept if it fails, so its retry sends
+  the same ones. The log is for inspection only: a failing open or log tail is
+  alerted and changes no dispatch decision.
+
   ## Recovery after a restart (open question b)
 
   The state (queued and assigned tickets, held-back items, retries, armed timers)
@@ -147,6 +156,14 @@ defmodule Veridian.Dispatcher do
     recovered_keys: %{},
     # First-dispatch keys whose write has no answer yet: calc_id => key (D-104).
     dispatch_keys: %{},
+    # The release recorded on attempts (the `:release` option; "unknown" if none).
+    release: "unknown",
+    # Each worker's handshake (julia, threads, reduction_order), from its ready frame.
+    environments: %{},
+    # The details of keyed writes that failed, kept for their retry (D-104).
+    attempt_details: %{},
+    # Log text sent by the workers' Ports, by `{worker, node | :exit}`, until used.
+    logs: %{},
     armed: %{},
     failures: %{},
     retries: %{},
@@ -172,10 +189,13 @@ defmodule Veridian.Dispatcher do
     do: GenServer.cast(server, {:register_worker, worker, build, host_id})
 
   @doc """
-  The worker has started and is ready for a bundle. A cast: a refusal is logged
-  here.
+  The worker has started and is ready for a bundle. `handshake` is what its `ready`
+  frame reported, `%{julia: String.t(), threads: pos_integer(), reduction_order:
+  String.t() | nil}`, or nil when it reported nothing. A cast: a refusal is logged
+  here. The handshake is the RunEnvironment of the worker's attempts (D-104).
   """
-  def worker_ready(server, worker), do: GenServer.cast(server, {:worker_ready, worker})
+  def worker_ready(server, worker, handshake \\ nil),
+    do: GenServer.cast(server, {:worker_ready, worker, handshake})
 
   @doc """
   Enqueues `[{calc_id, priority}]` or `[{calc_id, priority, spec}]`, where `spec`
@@ -199,6 +219,10 @@ defmodule Veridian.Dispatcher do
   @doc "Worker `worker` reports a rejection of ticket `ticket_id`."
   def report_rejection(server, worker, ticket_id, reason),
     do: GenServer.cast(server, {:report_rejection, worker, ticket_id, reason})
+
+  @doc "Log text for the attempt log: `:exit` before the worker's exit, or a ticket id before its rejection."
+  def worker_log(server, worker, scope, text),
+    do: GenServer.cast(server, {:worker_log, worker, scope, text})
 
   @doc "The worker process `worker` exited. One ticket is charged (see the moduledoc); the others are requeued."
   def worker_exited(server, worker, reason),
@@ -237,6 +261,7 @@ defmodule Veridian.Dispatcher do
       retry_backoff_ms: Keyword.get(opts, :retry_backoff_ms, 1_000),
       retry_backoff_max_ms: Keyword.get(opts, :retry_backoff_max_ms, 30_000),
       alert_after: Keyword.get(opts, :alert_after, 3),
+      release: Keyword.get(opts, :release, "unknown"),
       lost_host_retention_ms: Keyword.get(opts, :lost_host_retention_ms, 3_600_000),
       alert: Keyword.get(opts, :alert, &default_alert/1),
       on_settled: Keyword.get(opts, :on_settled, fn _event -> :ok end),
@@ -316,10 +341,14 @@ defmodule Veridian.Dispatcher do
     end
   end
 
-  def handle_cast({:worker_ready, worker}, s) do
+  def handle_cast({:worker_ready, worker, handshake}, s) do
     case Dispatch.worker_ready(s.core, worker) do
       {:ok, core} ->
-        {:noreply, Veridian.Dispatcher.Work.offer_work(%{s | core: core})}
+        environments =
+          if handshake, do: Map.put(s.environments, worker, handshake), else: s.environments
+
+        s = %{s | core: core, environments: environments}
+        {:noreply, Veridian.Dispatcher.Work.offer_work(s)}
 
       {:error, reason} ->
         Logger.error("dispatcher: worker_ready #{inspect(worker)} refused: #{inspect(reason)}")
@@ -349,6 +378,9 @@ defmodule Veridian.Dispatcher do
 
     {:noreply, Veridian.Dispatcher.Failures.exit_event(s, worker, reason, :exit)}
   end
+
+  def handle_cast({:worker_log, worker, scope, text}, s),
+    do: {:noreply, Veridian.Dispatcher.Attempts.keep_log(s, worker, scope, text)}
 
   def handle_cast({:worker_lost, worker}, s) do
     Logger.warning("dispatcher: worker #{inspect(worker)} lost")

@@ -241,7 +241,7 @@ defmodule Veridian.Test.JuliaE2E do
   """
   def ready_worker(proxy, ref) do
     pid = start_julia_worker(proxy, ref)
-    assert_receive {:wire, {:worker_ready, ^ref}}, @ready
+    assert_receive {:wire, {:worker_ready, ^ref, _handshake}}, @ready
     pid
   end
 end

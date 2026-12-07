@@ -265,6 +265,7 @@ defmodule Veridian.Worker.Port do
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = s) do
     if s.terminal == nil do
+      send_log(s, :exit, StderrLog.tail(s.log_path))
       Dispatcher.worker_exited(s.dispatcher, s.worker_ref, "exit #{status}")
       end_stderr(s, status)
     end
@@ -292,9 +293,16 @@ defmodule Veridian.Worker.Port do
 
   # Frames ----------------------------------------------------------------------
 
-  defp on_message(%{type: :ready, build: build}, %{phase: :starting} = s) do
+  defp on_message(%{type: :ready, build: build} = m, %{phase: :starting} = s) do
     if build == s.expected_build do
-      Dispatcher.worker_ready(s.dispatcher, s.worker_ref)
+      # The handshake is the worker's RunEnvironment for its attempts (D-104).
+      handshake = %{
+        julia: m.julia,
+        threads: m.threads,
+        reduction_order: Map.get(m, :reduction_order)
+      }
+
+      Dispatcher.worker_ready(s.dispatcher, s.worker_ref, handshake)
       {:noreply, %{s | phase: :ready}}
     else
       fail(s, "build mismatch")
@@ -323,9 +331,16 @@ defmodule Veridian.Worker.Port do
   end
 
   defp on_message(%{type: :rejected} = m, s) do
+    send_log(s, m.ticket, m.log_excerpt)
     Dispatcher.report_rejection(s.dispatcher, s.worker_ref, m.ticket, m.reason)
     {:noreply, s}
   end
+
+  # Sent before the report it belongs to; casts from one process arrive in order.
+  defp send_log(s, scope, text) when is_binary(text) and text != "",
+    do: Dispatcher.worker_log(s.dispatcher, s.worker_ref, scope, text)
+
+  defp send_log(_s, _scope, _text), do: :ok
 
   # Terminal events -------------------------------------------------------------
 
@@ -338,6 +353,7 @@ defmodule Veridian.Worker.Port do
   # exit status arrives, so the process is reaped first.
   defp fail(s, reason) do
     kill_os(s)
+    send_log(s, :exit, StderrLog.tail(s.log_path))
     Dispatcher.worker_exited(s.dispatcher, s.worker_ref, reason)
     log_stderr(s, reason)
     {:noreply, %{s | terminal: reason}}
