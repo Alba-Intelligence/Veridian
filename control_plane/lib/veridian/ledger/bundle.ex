@@ -254,12 +254,15 @@ defmodule Veridian.Ledger.Bundle do
       for row <- slice.written ++ slice.nodes,
           post = g2.nodes[Veridian.Ledger.Rows.node_key(row)],
           post != Veridian.Ledger.Rows.to_gnode(row) do
+        before = Veridian.Ledger.Rows.to_gnode(row)
+        cycled = Veridian.Ledger.Rows.cycle_key(before, post)
+
         Map.merge(
           %{calc_digest: row.calc_digest, calc_scheme: row.calc_scheme, as_of: row.as_of},
-          row
-          |> Veridian.Ledger.Rows.to_gnode()
-          |> Veridian.Ledger.Rows.cycle_key(post)
-          |> Veridian.Ledger.Rows.node_attrs()
+          Map.merge(
+            Veridian.Ledger.Rows.node_attrs(cycled),
+            Veridian.Ledger.Starts.write_values(row, before, cycled)
+          )
         )
       end
 
@@ -275,7 +278,9 @@ defmodule Veridian.Ledger.Bundle do
       :remat_in_flight,
       :remat_attempts,
       :dispatch_key,
-      :remat_key
+      :remat_key,
+      :dispatched_at,
+      :recompute_started_at
     ])
   end
 

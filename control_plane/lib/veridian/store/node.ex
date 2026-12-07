@@ -96,6 +96,12 @@ defmodule Veridian.Store.Node do
     # payload's current recomputation ticket. Nil until a ticket is issued.
     attribute :dispatch_key, :integer, public?: true
     attribute :remat_key, :integer, public?: true
+
+    # Per-node starts (D-104 item 4; 02b dispatched_at, 02c recompute_started_at):
+    # when the current ticket started computing. For inspection only; nil when
+    # the ticket is not started, reported, or the node has left its state.
+    attribute :dispatched_at, :utc_datetime_usec, public?: true
+    attribute :recompute_started_at, :utc_datetime_usec, public?: true
   end
 
   actions do

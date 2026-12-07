@@ -450,6 +450,24 @@ defmodule Veridian.Ledger do
   end
 
   @doc """
+  Sets the start of a started ticket (D-104 item 4): the node's `dispatched_at`
+  (computation) or `recompute_started_at` (recomputation), fenced by the ticket's
+  key. One single-row UPDATE; `{:ok, 1}` when the key is current, `{:ok, 0}` when
+  not, and nothing is written for a nil key. See `Veridian.Ledger.Starts`.
+  """
+  @spec start_ticket(Id.t(), :computation | :recomputation, integer() | nil, DateTime.t()) ::
+          {:ok, 0 | 1}
+  defdelegate start_ticket(calc_id, purpose, key, at), to: Veridian.Ledger.Starts, as: :start
+
+  @doc "Clears the start of a ticket, under the same fence as `start_ticket/4`."
+  @spec clear_start(Id.t(), :computation | :recomputation, integer() | nil) :: {:ok, 0 | 1}
+  defdelegate clear_start(calc_id, purpose, key), to: Veridian.Ledger.Starts, as: :clear
+
+  @doc "Control-plane recovery: clears every computing node's and recomputing payload's start (07d)."
+  @spec clear_recovered_starts() :: :ok
+  defdelegate clear_recovered_starts(), to: Veridian.Ledger.Starts, as: :clear_recovered
+
+  @doc """
   The nodes a restarted dispatcher must requeue (recovery after a control-plane
   restart): the nodes `computing`, and the nodes with a recomputation in flight
   (`remat_in_flight > 0`). Read only: nothing is written and no attempt is counted.

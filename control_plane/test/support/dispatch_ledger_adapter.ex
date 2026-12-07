@@ -468,6 +468,9 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
   def new_keys(n), do: Ledger.new_keys(n)
 
   def lookup(calc_id), do: Ledger.lookup(calc_id)
+  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
+  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
 
   def crash_bundle(items, opts) do
     if Agent.get_and_update(DispatchLedgerAdapter.recorder(), &{&1.fail, %{&1 | fail: false}}) do

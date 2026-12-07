@@ -574,6 +574,9 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.RecordingLedger do
   def recovery_set, do: Ledger.recovery_set()
   def new_keys(n), do: Ledger.new_keys(n)
   def lookup(calc_id), do: Ledger.lookup(calc_id)
+  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
+  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
 
   def commit_bundle(items, opts) do
     result = Ledger.commit_bundle(items, opts)
@@ -608,6 +611,12 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
   def recovery_set, do: RecordingLedger.recovery_set()
   def new_keys(n), do: RecordingLedger.new_keys(n)
   def lookup(calc_id), do: RecordingLedger.lookup(calc_id)
+
+  def start_ticket(calc_id, purpose, key, at),
+    do: RecordingLedger.start_ticket(calc_id, purpose, key, at)
+
+  def clear_start(calc_id, purpose, key), do: RecordingLedger.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: RecordingLedger.clear_recovered_starts()
   def commit_bundle(items, opts), do: RecordingLedger.commit_bundle(items, opts)
 
   def crash_bundle(items, _opts) do

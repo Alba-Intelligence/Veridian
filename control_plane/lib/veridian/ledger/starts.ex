@@ -1,0 +1,117 @@
+defmodule Veridian.Ledger.Starts do
+  @moduledoc """
+  Part of `Veridian.Ledger`: the per-node start of the current ticket (D-104 item
+  4; 02b `dispatched_at`, 02c `recompute_started_at`; 07d ControlPlaneRecovered).
+
+  A start is set when a worker reports its ticket started, and cleared when the
+  ticket is reported. Each keyed write is one single-row UPDATE (the node's
+  digest is its key), fenced by the ticket's key: a computation's `dispatch_key`
+  while the node computes, a recomputation's `remat_key` while its recomputation
+  is in flight. A write whose key is not current changes nothing, and a ticket
+  with no key writes nothing. The starts are for inspection only: no decision
+  reads them, and they are not part of the graph (`Veridian.Ledger.snapshot/0`).
+  """
+
+  alias Veridian.{Id, Repo}
+
+  @type purpose :: :computation | :recomputation
+
+  @doc false
+  # Sets the start of the ticket with `key`: `{:ok, 1}` when it is current, else `{:ok, 0}`.
+  @spec start(Id.t(), purpose(), integer() | nil, DateTime.t()) :: {:ok, 0 | 1}
+  def start(%Id{kind: :calc, digest: d}, :computation, key, %DateTime{} = at)
+      when is_integer(key) do
+    update(
+      "UPDATE ledger_nodes SET dispatched_at = $1 " <>
+        "WHERE calc_digest = $2 AND dispatch_key = $3 AND status = 'computing'",
+      [at, d, key]
+    )
+  end
+
+  def start(%Id{kind: :calc, digest: d}, :recomputation, key, %DateTime{} = at)
+      when is_integer(key) do
+    update(
+      "UPDATE ledger_nodes SET recompute_started_at = $1 " <>
+        "WHERE calc_digest = $2 AND remat_key = $3 AND remat_in_flight > 0",
+      [at, d, key]
+    )
+  end
+
+  def start(%Id{kind: :calc}, purpose, nil, _at) when purpose in [:computation, :recomputation],
+    do: {:ok, 0}
+
+  @doc false
+  # Clears the start of the ticket with `key`, under the same fence as `start/4`.
+  @spec clear(Id.t(), purpose(), integer() | nil) :: {:ok, 0 | 1}
+  def clear(%Id{kind: :calc, digest: d}, :computation, key) when is_integer(key) do
+    update(
+      "UPDATE ledger_nodes SET dispatched_at = NULL " <>
+        "WHERE calc_digest = $1 AND dispatch_key = $2 AND status = 'computing'",
+      [d, key]
+    )
+  end
+
+  def clear(%Id{kind: :calc, digest: d}, :recomputation, key) when is_integer(key) do
+    update(
+      "UPDATE ledger_nodes SET recompute_started_at = NULL " <>
+        "WHERE calc_digest = $1 AND remat_key = $2 AND remat_in_flight > 0",
+      [d, key]
+    )
+  end
+
+  def clear(%Id{kind: :calc}, purpose, nil) when purpose in [:computation, :recomputation],
+    do: {:ok, 0}
+
+  @doc false
+  # Control-plane recovery (07d ControlPlaneRecovered): clears the start of every
+  # computing node and of every payload with a recomputation in flight, in one statement.
+  @spec clear_recovered() :: :ok
+  def clear_recovered do
+    Repo.query!(
+      "UPDATE ledger_nodes SET " <>
+        "dispatched_at = CASE WHEN status = 'computing' THEN NULL ELSE dispatched_at END, " <>
+        "recompute_started_at = CASE WHEN remat_in_flight > 0 THEN NULL ELSE recompute_started_at END " <>
+        "WHERE status = 'computing' OR remat_in_flight > 0"
+    )
+
+    :ok
+  end
+
+  @doc false
+  # The start attributes a node write must clear (02b, 02c): the ticket's start when
+  # the node leaves `computing` or its dispatch key moves, the recomputation's start
+  # when no recomputation is in flight or its remat key moves. `before` and `after_node`
+  # are graph nodes; the write sets these attributes to nil in the same transaction.
+  @spec clears(map(), map()) :: %{atom() => nil}
+  def clears(before, after_node) do
+    ticket_moved? =
+      after_node.status != :computing or
+        Map.get(before, :dispatch_key) != Map.get(after_node, :dispatch_key)
+
+    remat_moved? =
+      after_node.remat_in_flight == 0 or
+        Map.get(before, :remat_key) != Map.get(after_node, :remat_key)
+
+    %{}
+    |> put_nil(ticket_moved?, :dispatched_at)
+    |> put_nil(remat_moved?, :recompute_started_at)
+  end
+
+  @doc false
+  # The start attributes of a node row written back in a bundle: the row's current
+  # starts, with the clears of `clears/2` applied. A bulk upsert sets every field it
+  # names, so an unchanged start must be sent with its current value.
+  @spec write_values(map(), map(), map()) :: %{atom() => DateTime.t() | nil}
+  def write_values(row, before, after_node) do
+    current = %{dispatched_at: row.dispatched_at, recompute_started_at: row.recompute_started_at}
+    Map.merge(current, clears(before, after_node))
+  end
+
+  defp put_nil(map, true, field), do: Map.put(map, field, nil)
+  defp put_nil(map, false, _field), do: map
+
+  defp update(sql, params) do
+    %{num_rows: n} = Repo.query!(sql, params)
+    {:ok, n}
+  end
+end

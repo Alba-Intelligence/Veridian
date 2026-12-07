@@ -34,6 +34,12 @@ defmodule Veridian.DispatcherTest.FlakyLedger do
 
   def lookup(calc_id), do: call(:lookup, [calc_id], fn -> Ledger.lookup(calc_id) end)
 
+  def start_ticket(calc_id, purpose, key, at),
+    do: Ledger.start_ticket(calc_id, purpose, key, at)
+
+  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
+
   def crash_bundle(items, opts),
     do: call(:crash_bundle, [items, opts], fn -> Ledger.crash_bundle(items, opts) end)
 

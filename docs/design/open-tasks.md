@@ -74,8 +74,9 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   double charge after a database timeout that follows a real commit.
   Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
   modelled (`models/ledger_fence.qnt`) and implemented in the ledger and the
-  Dispatcher, so the writes are idempotent. Still to do: the ComputationAttempt
-  log and the persisted start times.
+  Dispatcher, so the writes are idempotent. The start times are persisted
+  (`test/veridian/start_times_test.exs`); a failed start write is alerted and
+  changes nothing else. Still to do: the ComputationAttempt log.
   Left open by the implementation: (i) a failed enqueue write answers
   `{:error, reason}` although the Dispatcher then retries it itself; (ii) a node
   that was computing before D-104 has no key and is written unfenced; (iii) the

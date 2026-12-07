@@ -116,7 +116,9 @@ defmodule Veridian.Ledger.Rows do
       current = to_gnode(row)
 
       if after_node != nil and after_node != current do
-        Ash.update!(row, node_attrs(cycle_key(current, after_node)))
+        cycled = cycle_key(current, after_node)
+        starts = Veridian.Ledger.Starts.clears(current, cycled)
+        Ash.update!(row, Map.merge(node_attrs(cycled), starts))
       end
     end
 

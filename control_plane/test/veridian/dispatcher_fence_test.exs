@@ -46,6 +46,9 @@ defmodule Veridian.DispatcherFenceTest.LostReplyLedger do
 
   def recovery_set, do: Ledger.recovery_set()
   def lookup(calc_id), do: Ledger.lookup(calc_id)
+  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
+  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
 
   def new_keys(n) do
     fail? =

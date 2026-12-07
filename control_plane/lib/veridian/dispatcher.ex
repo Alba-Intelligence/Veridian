@@ -255,6 +255,8 @@ defmodule Veridian.Dispatcher do
   def handle_continue(:recover, s) do
     case Veridian.Dispatcher.Failures.ledger_call(s, :recovery_set, []) do
       %{computing: computing, recomputing: recomputing} ->
+        s = Veridian.Dispatcher.Starts.recovered(s)
+
         s =
           Enum.reduce(
             computing,
@@ -328,23 +330,17 @@ defmodule Veridian.Dispatcher do
   def handle_cast({:report_started, worker, ticket_id}, s),
     do: {:noreply, Veridian.Dispatcher.Work.report_started_event(s, worker, ticket_id)}
 
-  def handle_cast({:report_success, worker, ticket_id, ref, hash}, s),
-    do:
-      {:noreply,
-       Veridian.Dispatcher.Work.report_event(
-         s,
-         worker,
-         Dispatch.report_success(s.core, worker, ticket_id, ref, hash)
-       )}
+  def handle_cast({:report_success, worker, ticket_id, ref, hash}, s) do
+    reply = Dispatch.report_success(s.core, worker, ticket_id, ref, hash)
+    s = Veridian.Dispatcher.Starts.reported(s, ticket_id, reply)
+    {:noreply, Veridian.Dispatcher.Work.report_event(s, worker, reply)}
+  end
 
-  def handle_cast({:report_rejection, worker, ticket_id, reason}, s),
-    do:
-      {:noreply,
-       Veridian.Dispatcher.Work.report_event(
-         s,
-         worker,
-         Dispatch.report_rejection(s.core, worker, ticket_id, reason)
-       )}
+  def handle_cast({:report_rejection, worker, ticket_id, reason}, s) do
+    reply = Dispatch.report_rejection(s.core, worker, ticket_id, reason)
+    s = Veridian.Dispatcher.Starts.reported(s, ticket_id, reply)
+    {:noreply, Veridian.Dispatcher.Work.report_event(s, worker, reply)}
+  end
 
   def handle_cast({:worker_exited, worker, reason}, s) do
     Logger.warning(

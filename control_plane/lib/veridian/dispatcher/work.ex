@@ -64,6 +64,7 @@ defmodule Veridian.Dispatcher.Work do
       {:ok, core} ->
         s
         |> Veridian.Dispatcher.adopt(core)
+        |> Veridian.Dispatcher.Starts.started(core, ticket_id)
         |> Veridian.Dispatcher.arm(:compute, worker, s.compute_timeout_ms, ticket_id)
 
       {:ignored, _} ->
