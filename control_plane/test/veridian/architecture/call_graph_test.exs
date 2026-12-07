@@ -16,6 +16,12 @@ defmodule Veridian.Architecture.CallGraphTest do
   @monitor Veridian.Host.Monitor
 
   @process_modules [@dispatcher, @port, @monitor]
+  # The modules that run inside the Dispatcher process: their calls are its calls.
+  @dispatcher_parts [@dispatcher] ++
+                      for(
+                        part <- [Enqueue, Work, Failures, HostLoss],
+                        do: Module.concat(@dispatcher, part)
+                      )
   # Dispatcher -> Worker.Port goes through the Transport behaviour (a dynamic
   # call, not in the BEAM imports), so it is declared here.
   @declared_edges [{@dispatcher, @port}]
@@ -79,12 +85,16 @@ defmodule Veridian.Architecture.CallGraphTest do
       for from <- @process_modules,
           to <- @process_modules,
           from != to,
-          {f, a} <- imports(from, to),
+          module <- parts(from),
+          {f, a} <- imports(module, to),
           to != @dispatcher or classify({f, a}) == :call,
           do: {from, to}
 
     Enum.uniq(static ++ @declared_edges)
   end
+
+  defp parts(@dispatcher), do: @dispatcher_parts
+  defp parts(module), do: [module]
 
   # Paths that close back on themselves, as [start, ..., node, next].
   defp cycles(edges) do

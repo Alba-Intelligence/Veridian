@@ -218,10 +218,11 @@ and D-014 intend. Covers `worker-wire.md`, both Julia packages and the codec.
 
 ## Split oversize code files (D-100, after increment 5)
 
-Elixir and Julia files stay under about 500 lines, tests included. Over it on
-2026-12-07: `dispatcher_test.exs` 1612, `wire_test.exs` 995, `dispatcher.ex`
-914, `ledger.ex` 889, `ledger_bundle_model_test.exs` 654,
-`dispatcher_ledger_adapter.ex` 611, `dispatch_test.exs` 572.
+Elixir and Julia files stay under about 500 lines, tests included.
+`dispatcher.ex` and `ledger.ex` were split on 2026-12-08. Still over it (counted
+2026-12-07): `dispatcher_test.exs` 1612, `wire_test.exs` 995,
+`ledger_bundle_model_test.exs` 654, `dispatcher_ledger_adapter.ex` 611,
+`dispatch_test.exs` 572.
 
 ## Reorganise the Allium specs (user, 2026-12-07)
 
