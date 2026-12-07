@@ -4,7 +4,7 @@ defmodule Veridian.Dispatcher.Work do
   """
 
   alias Veridian.Dispatch
-  alias Veridian.Dispatcher.Transport
+  alias Veridian.Dispatcher.{Failures, Fence, Transport}
 
   # Assign ----------------------------------------------------------------------
 
@@ -113,34 +113,24 @@ defmodule Veridian.Dispatcher.Work do
   # Commit -----------------------------------------------------------------------
 
   @doc false
-  def commit_event(s, worker) do
+  def commit_event(s, worker, known) do
     key = {:commit, worker}
 
     if Dispatch.ready_to_commit?(s.core, worker),
-      do: commit(s, worker),
+      do: commit(s, worker, known),
       else: Veridian.Dispatcher.Failures.forget(s, key)
   end
 
   # The bundle's outcomes go to the ledger in one transaction. The state is
-  # adopted only after the ledger has answered, so a failed write changes nothing.
+  # adopted only after the ledger has answered, so a failed write changes nothing
+  # but the next keys drawn for it, which its retry re-sends (`known`, D-104).
   @doc false
-  def commit(s, worker) do
+  def commit(s, worker, known \\ nil) do
     case Dispatch.commit_bundle(s.core, worker) do
       {:ok, core, tickets} ->
-        items = Enum.map(tickets, &commit_item/1)
-
-        case Veridian.Dispatcher.Failures.ledger_call(s, :commit_bundle, [items, [requeue: true]]) do
-          {:ok, answers} when is_list(answers) and length(answers) == length(tickets) ->
-            s
-            |> Veridian.Dispatcher.Failures.forget({:commit, worker})
-            |> Veridian.Dispatcher.disarm(worker)
-            |> Veridian.Dispatcher.adopt(core)
-            |> stop_if_recycled(worker)
-            |> apply_answers(Enum.zip(tickets, answers))
-            |> offer_work()
-
-          _failed ->
-            Veridian.Dispatcher.Failures.ledger_failed(s, {:commit, worker}, nil)
+        case Fence.next_keys(s, tickets, known, &Fence.commit_needs_key?/1) do
+          {:ok, next} -> commit_write(s, worker, core, tickets, next)
+          {:error, _} -> Failures.ledger_failed(s, {:commit, worker}, known)
         end
 
       {:error, _} ->
@@ -148,17 +138,41 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  @doc false
-  def commit_item(%{purpose: :computation, outcome: :succeeded} = t),
-    do: {:succeeded, t.node, t.result_hash}
+  defp commit_write(s, worker, core, tickets, next) do
+    items = Enum.map(tickets, &Fence.commit_item(&1, next[&1.id]))
 
-  def commit_item(%{purpose: :computation, outcome: :rejected} = t), do: {:rejected, t.node}
+    case Failures.ledger_call(s, :commit_bundle, [items, [requeue: true]]) do
+      {:ok, answers} when is_list(answers) and length(answers) == length(tickets) ->
+        stale? = Enum.any?(answers, &Fence.stale?/1)
 
-  def commit_item(%{purpose: :recomputation, outcome: :succeeded} = t),
-    do: {:recomputed, t.node, t.result_hash}
+        s
+        |> Failures.forget({:commit, worker})
+        |> Veridian.Dispatcher.disarm(worker)
+        |> Veridian.Dispatcher.adopt(core)
+        |> stop_after_commit(worker, stale?)
+        |> apply_answers(Enum.zip_with(tickets, answers, &{&1, next[&1.id], &2}))
+        |> offer_work()
 
-  def commit_item(%{purpose: :recomputation, outcome: :rejected} = t),
-    do: {:recomputation_rejected, t.node}
+      _failed ->
+        Failures.ledger_failed(s, {:commit, worker}, next)
+    end
+  end
+
+  # 07d BundleCommitted: a bundle with a stale ticket stops its worker, which was
+  # running a replaced ticket. It holds nothing more, so nothing is charged.
+  defp stop_after_commit(s, worker, false), do: stop_if_recycled(s, worker)
+
+  defp stop_after_commit(s, worker, true) do
+    case Dispatch.worker_gone(s.core, worker, "stale ticket", :lost) do
+      {:ok, core, []} ->
+        s
+        |> Veridian.Dispatcher.adopt(core)
+        |> Failures.stop_worker_or_alert(worker, "stale ticket")
+
+      _already_stopped ->
+        stop_if_recycled(s, worker)
+    end
+  end
 
   @doc false
   def stop_if_recycled(s, worker) do
@@ -171,28 +185,27 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  # Charged items -----------------------------------------------------------------
-
-  # The ledger item that charges a lost ticket: its node, by its purpose.
-  @doc false
-  def charge_item(%{purpose: purpose, node: node}), do: {purpose, node}
-
   # Answers ----------------------------------------------------------------------
 
-  # Applies the ledger's answer to each ticket of a finished event. A requeue is a
-  # new ticket; a settled node is reported to `:on_settled`; a skipped item is
-  # alerted and never requeued.
+  # Applies the ledger's answer to each ticket of a finished event, given as
+  # `{ticket, next_key, answer}`. A requeue is a new ticket with the next key; a
+  # settled node is reported to `:on_settled`; a skipped item is alerted and never
+  # requeued. A replayed answer acts as the lost reply would have; a stale one is
+  # discarded and the dispatcher follows the ledger (D-104).
   @doc false
-  def apply_answers(s, pairs), do: Enum.reduce(pairs, s, &answer_one/2)
+  def apply_answers(s, triples), do: Enum.reduce(triples, s, &answer_one/2)
 
   @doc false
-  def answer_one({t, :requeue}, s), do: Veridian.Dispatcher.Enqueue.requeue_ticket(s, t)
+  def answer_one({t, next, answer}, s) when answer in [:requeue, {:replayed, :requeue}],
+    do: Veridian.Dispatcher.Enqueue.requeue_ticket(s, t, next)
 
-  def answer_one({t, :settled}, s) do
+  def answer_one({t, _next, answer}, s) when answer in [:settled, {:replayed, :settled}] do
     s.on_settled.({t.node, :settled})
     s
   end
 
-  def answer_one({t, {:skipped, reason}}, s),
-    do: Veridian.Dispatcher.Failures.alert_event(s, {:ledger_refused, t.node, reason})
+  def answer_one({t, _next, {:stale, _status}}, s), do: Fence.follow(s, t)
+
+  def answer_one({t, _next, {:skipped, reason}}, s),
+    do: Failures.alert_event(s, {:ledger_refused, t.node, reason})
 end

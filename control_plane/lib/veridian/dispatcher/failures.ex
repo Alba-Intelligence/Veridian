@@ -4,16 +4,16 @@ defmodule Veridian.Dispatcher.Failures do
   """
 
   alias Veridian.{Clock, Dispatch}
-  alias Veridian.Dispatcher.{HostLoss, Transport}
+  alias Veridian.Dispatcher.{Fence, HostLoss, Transport}
   require Logger
 
   # Timeouts --------------------------------------------------------------------
 
   # Runs the start timeout of `worker` against the current state. The ledger is
   # written before the state is adopted; a failed write changes nothing and is
-  # retried.
+  # retried with the same keys (`known`: the next keys drawn, by ticket id).
   @doc false
-  def start_timeout_event(s, worker) do
+  def start_timeout_event(s, worker, known) do
     key = {:start_timeout, worker}
 
     case Dispatch.start_timeout(s.core, worker) do
@@ -21,23 +21,14 @@ defmodule Veridian.Dispatcher.Failures do
         forget(s, key)
 
       {:ok, core, culprit, _requeued} ->
-        case ledger_call(s, :crash_bundle, [
-               [Veridian.Dispatcher.Work.charge_item(culprit)],
-               [requeue: true]
-             ]) do
-          {:ok, [answer]} ->
-            s |> forget(key) |> stop_culprit(worker, core, culprit, answer, "start timeout")
-
-          _failed ->
-            ledger_failed(s, key, nil)
-        end
+        crash_culprit(s, key, worker, core, culprit, known, & &1, "start timeout")
     end
   end
 
   # Runs the compute timeout of ticket `ticket_id` of `worker`. A ticket that is
   # not the worker's running ticket is refused: the timer does nothing.
   @doc false
-  def compute_timeout_event(s, worker, ticket_id) do
+  def compute_timeout_event(s, worker, {ticket_id, known}) do
     key = {:compute_timeout, worker}
 
     case Dispatch.compute_timeout(s.core, worker, ticket_id) do
@@ -46,29 +37,41 @@ defmodule Veridian.Dispatcher.Failures do
 
       {:ok, core, culprit, _requeued} ->
         s = Veridian.Dispatcher.disarm(s, worker)
+        crash_culprit(s, key, worker, core, culprit, known, &{ticket_id, &1}, "timeout")
+    end
+  end
 
-        case ledger_call(s, :crash_bundle, [
-               [Veridian.Dispatcher.Work.charge_item(culprit)],
-               [requeue: true]
-             ]) do
+  # The culprit's crash write, with its key and the next key (D-104). `arg` builds
+  # the retry argument from the next keys.
+  defp crash_culprit(s, key, worker, core, culprit, known, arg, reason) do
+    case Fence.next_keys(s, [culprit], known) do
+      {:ok, next} ->
+        item = Fence.crash_item(culprit, next[culprit.id])
+
+        case ledger_call(s, :crash_bundle, [[item], [requeue: true]]) do
           {:ok, [answer]} ->
-            s |> forget(key) |> stop_culprit(worker, core, culprit, answer, "timeout")
+            s
+            |> forget(key)
+            |> stop_culprit(worker, core, {culprit, next[culprit.id]}, answer, reason)
 
           _failed ->
-            ledger_failed(s, key, ticket_id)
+            ledger_failed(s, key, arg.(next))
         end
+
+      {:error, _} ->
+        ledger_failed(s, key, arg.(known))
     end
   end
 
   # The culprit's answer is applied and the worker is stopped; the bystanders were
   # requeued by the core, without a ledger call.
   @doc false
-  def stop_culprit(s, worker, core, culprit, answer, reason) do
+  def stop_culprit(s, worker, core, {culprit, next}, answer, reason) do
     s = %{s | core: core}
     s = stop_worker_or_alert(s, worker, reason)
 
     s
-    |> Veridian.Dispatcher.Work.apply_answers([{culprit, answer}])
+    |> Veridian.Dispatcher.Work.apply_answers([{culprit, next, answer}])
     |> Veridian.Dispatcher.Work.offer_work()
   end
 
@@ -104,12 +107,12 @@ defmodule Veridian.Dispatcher.Failures do
           |> stop_exited(worker, reason)
 
         s =
-          case charge_exit(s, charged) do
-            {:ok, answers} ->
-              Veridian.Dispatcher.Work.apply_answers(s, Enum.zip(charged, answers))
+          case charge_exit(s, charged, nil) do
+            {:ok, triples} ->
+              Veridian.Dispatcher.Work.apply_answers(s, triples)
 
-            :failed ->
-              s |> park(charged) |> ledger_failed(key, {:charge, charged})
+            {:failed, next} ->
+              s |> park(charged) |> ledger_failed(key, {:charge, charged, next})
           end
 
         then_fun.(s)
@@ -129,19 +132,27 @@ defmodule Veridian.Dispatcher.Failures do
   def unpark(s, charged),
     do: %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, Enum.map(charged, & &1.id))}}
 
+  # The charged tickets' crash write, each with its key and the next key (D-104).
+  # Answers `{:ok, [{ticket, next_key, answer}]}`, or `{:failed, next_keys}` with
+  # the next keys to re-send (`known` when none could be drawn).
   @doc false
-  def charge_exit(_s, []), do: {:ok, []}
+  def charge_exit(_s, [], _known), do: {:ok, []}
 
-  def charge_exit(s, charged) do
-    case ledger_call(s, :crash_bundle, [
-           Enum.map(charged, &Veridian.Dispatcher.Work.charge_item/1),
-           [requeue: true]
-         ]) do
-      {:ok, answers} when is_list(answers) and length(answers) == length(charged) ->
-        {:ok, answers}
+  def charge_exit(s, charged, known) do
+    case Fence.next_keys(s, charged, known) do
+      {:ok, next} ->
+        items = Enum.map(charged, &Fence.crash_item(&1, next[&1.id]))
 
-      _failed ->
-        :failed
+        case ledger_call(s, :crash_bundle, [items, [requeue: true]]) do
+          {:ok, answers} when is_list(answers) and length(answers) == length(charged) ->
+            {:ok, Enum.zip_with(charged, answers, &{&1, next[&1.id], &2})}
+
+          _failed ->
+            {:failed, next}
+        end
+
+      {:error, _} ->
+        {:failed, known}
     end
   end
 
@@ -173,29 +184,40 @@ defmodule Veridian.Dispatcher.Failures do
   # Failure framework -----------------------------------------------------------
 
   @doc false
-  def retry_event(s, {:start_timeout, worker}, nil), do: start_timeout_event(s, worker)
+  # A retry re-sends the keys of the write it repeats (D-104).
+  def retry_event(s, {:start_timeout, worker}, known), do: start_timeout_event(s, worker, known)
 
-  def retry_event(s, {:compute_timeout, worker}, ticket_id),
-    do: compute_timeout_event(s, worker, ticket_id)
+  def retry_event(s, {:compute_timeout, worker}, arg), do: compute_timeout_event(s, worker, arg)
 
-  def retry_event(s, {:commit, worker}, nil), do: Veridian.Dispatcher.Work.commit_event(s, worker)
+  def retry_event(s, {:commit, worker}, known),
+    do: Veridian.Dispatcher.Work.commit_event(s, worker, known)
+
   # A lost worker's charge that failed: the charge alone is written again. The worker
   # is already stopped; its charged tickets are parked until the write succeeds.
-  def retry_event(s, {:exit, _worker} = key, {:charge, charged}) do
-    case charge_exit(s, charged) do
-      {:ok, answers} ->
+  def retry_event(s, {:exit, _worker} = key, {:charge, charged, known}) do
+    case charge_exit(s, charged, known) do
+      {:ok, triples} ->
         s
         |> forget(key)
         |> unpark(charged)
-        |> Veridian.Dispatcher.Work.apply_answers(Enum.zip(charged, answers))
+        |> Veridian.Dispatcher.Work.apply_answers(triples)
         |> Veridian.Dispatcher.Work.offer_work()
 
-      :failed ->
-        ledger_failed(s, key, {:charge, charged})
+      {:failed, next} ->
+        ledger_failed(s, key, {:charge, charged, next})
     end
   end
 
   def retry_event(s, {:release, :held_back}, nil), do: Veridian.Dispatcher.Enqueue.release_held(s)
+
+  def retry_event(s, {:dispatch, _} = key, entries),
+    do:
+      s
+      |> Veridian.Dispatcher.Enqueue.retry_dispatch(key, entries)
+      |> Veridian.Dispatcher.Work.offer_work()
+
+  def retry_event(s, {:follow, _}, ticket),
+    do: s |> Fence.follow(ticket) |> Veridian.Dispatcher.Work.offer_work()
 
   # Records a failed ledger write under `key`, with `arg` to run it again.
   @doc false

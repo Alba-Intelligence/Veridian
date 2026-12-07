@@ -72,8 +72,15 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
 - 3b: persist `dispatched_at`, `recompute_started_at` and a ComputationAttempt
   log (a new Ash resource). Also makes the writes idempotent, which closes the
   double charge after a database timeout that follows a real commit.
-  Work package 1 done (D-104): fencing keys specified (02b, 02c, 02d, 07, 07d)
-  and modelled (`models/ledger_fence.qnt`); no Elixir change yet.
+  Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
+  modelled (`models/ledger_fence.qnt`) and implemented in the ledger and the
+  Dispatcher, so the writes are idempotent. Still to do: the ComputationAttempt
+  log and the persisted start times.
+  Left open by the implementation: (i) a failed enqueue write answers
+  `{:error, reason}` although the Dispatcher then retries it itself; (ii) a node
+  that was computing before D-104 has no key and is written unfenced; (iii) the
+  lost-reply paths of a recomputation have no Dispatcher test of their own;
+  (iv) there is no replay adapter for `ledger_fence`.
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,
   `veridian-julia-test` and `veridian-dialyzer`, and by the end-to-end tests in
@@ -201,8 +208,8 @@ Done:
 Open:
 - Bug g (named so in the work notes; not open question (g) above): double charge
   after a lost commit reply, when the database times out after a commit that
-  really succeeded. Designed (D-104, fencing keys), specified and modelled in
-  `models/ledger_fence.qnt`; not yet implemented (increment 3b).
+  really succeeded. Fixed (D-104, fencing keys; `models/ledger_fence.qnt`,
+  `test/veridian/dispatcher_fence_test.exs`).
 - Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_ledger.qnt`
   as crash-then-cpRestart; with a lost reply, `ledger_fence.lostReplyRestartTest`.
   Implementation waits for 3b.

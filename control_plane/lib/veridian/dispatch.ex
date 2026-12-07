@@ -66,7 +66,8 @@ defmodule Veridian.Dispatch do
           outcome: nil | :succeeded | :rejected,
           result_ref: term(),
           result_hash: term(),
-          rejection_reason: term()
+          rejection_reason: term(),
+          key: integer() | nil
         }
 
   @type worker :: %{
@@ -126,6 +127,7 @@ defmodule Veridian.Dispatch do
   `opts` with `retry: true` accepts a computation past the capacity: the node is
   already computing in the ledger, so a retry must not be refused. A duplicate
   ticket id and a recomputation without payload are refused as before.
+  `key: k` is the ticket's fencing key (D-104), nil by default.
   """
   @spec enqueue(
           t(),
@@ -163,7 +165,8 @@ defmodule Veridian.Dispatch do
           outcome: nil,
           result_ref: nil,
           result_hash: nil,
-          rejection_reason: nil
+          rejection_reason: nil,
+          key: Keyword.get(opts, :key)
         }
 
         {:ok, %{d | tickets: Map.put(d.tickets, id, ticket), seq: d.seq + 1}}

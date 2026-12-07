@@ -28,6 +28,12 @@ defmodule Veridian.DispatcherTest.FlakyLedger do
 
   def recovery_set, do: call(:recovery_set, [], fn -> Ledger.recovery_set() end)
 
+  # Fencing keys and the node read (D-104): passed through, recorded, never forced
+  # unless a test asks.
+  def new_keys(n), do: call(:new_keys, [n], fn -> Ledger.new_keys(n) end)
+
+  def lookup(calc_id), do: call(:lookup, [calc_id], fn -> Ledger.lookup(calc_id) end)
+
   def crash_bundle(items, opts),
     do: call(:crash_bundle, [items, opts], fn -> Ledger.crash_bundle(items, opts) end)
 
@@ -137,8 +143,9 @@ defmodule Veridian.DispatcherTest do
       assert {:ok, [:ok, {:skipped, _}, :ok, :held_back]} =
                Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
 
-      # The ledger call carries only the items with room.
-      assert [[[^a, ^b, ^c]]] = FlakyLedger.calls(:dispatch_each)
+      # The ledger call carries only the items with room, each with its own key (D-104).
+      assert [[[{^a, ka}, {^b, kb}, {^c, kc}]]] = FlakyLedger.calls(:dispatch_each)
+      assert length(Enum.uniq([ka, kb, kc])) == 3
 
       assert db_node(a).status == :computing and db_node(a).attempts == 1
       assert db_node(c).status == :computing and db_node(c).attempts == 1
@@ -150,18 +157,29 @@ defmodule Veridian.DispatcherTest do
       assert [%{calc_id: ^e}] = snap.held_back
     end
 
-    test "a failing ledger answers an error and changes neither the database nor the state" do
+    test "a failing ledger answers an error, queues nothing, and retries the same write" do
       {:ok, _} = FlakyLedger.start_link()
-      %{d: d} = start_dispatcher(ledger: FlakyLedger)
+      %{d: d, clock: c} = start_dispatcher(ledger: FlakyLedger)
       [a, b] = pending_nodes(1, 2)
       before = Dispatcher.snapshot(d)
 
       FlakyLedger.fail_next(:dispatch_each, 1)
       assert {:error, :ledger_down} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
-      assert Dispatcher.snapshot(d) == before
+      # The write may have committed with its reply lost (D-104): nothing is queued,
+      # and the dispatcher retries the same write with the same keys.
+      snap = Dispatcher.snapshot(d)
+      assert snap.core == before.core and snap.held_back == before.held_back
+      assert [{:dispatch, _}] = Map.keys(snap.retries)
       assert db_node(a).status == :pending and db_node(a).attempts == 0
       assert db_node(b).status == :pending and db_node(b).attempts == 0
+
+      ManualClock.advance(c, 1_000)
+      snap = Dispatcher.snapshot(d)
+      assert [sent, sent] = FlakyLedger.calls(:dispatch_each)
+      assert snap.retries == %{} and snap.failures == %{}
+      assert MapSet.new(queued_nodes(snap)) == MapSet.new([a, b])
+      assert db_node(a).attempts == 1 and db_node(b).attempts == 1
     end
   end
 
@@ -336,7 +354,7 @@ defmodule Veridian.DispatcherTest do
                Dispatcher.enqueue(d, [{a, 0, nil}, {b, 0, valid_spec()}])
 
       # Only the accepted item reaches the ledger.
-      assert [[[^b]]] = FlakyLedger.calls(:dispatch_each)
+      assert [[[{^b, _key}]]] = FlakyLedger.calls(:dispatch_each)
       assert db_node(a).status == :pending and db_node(a).attempts == 0
       assert queued_nodes(Dispatcher.snapshot(d)) == [b]
     end
@@ -1097,8 +1115,14 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "skipped answers and on_settled" do
-    test "a node the ledger already settled is skipped: adopted, alerted, not requeued" do
-      %{d: d} = start_dispatcher(bundle_size: 1)
+    # D-104: a node already complete under the ticket's own key is a replay of a
+    # committed write, so it settles like one (it was alerted as skipped before).
+    test "a node already settled under the ticket's key: adopted, settled, not requeued" do
+      me = self()
+
+      %{d: d} =
+        start_dispatcher(bundle_size: 1, on_settled: fn event -> send(me, {:settled, event}) end)
+
       [a] = pending_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
@@ -1116,7 +1140,8 @@ defmodule Veridian.DispatcherTest do
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
 
-      assert_received {:alert, {:ledger_refused, ^a, :node_not_computing}}
+      assert_received {:settled, {^a, :settled}}
+      refute_received {:alert, _}
       snap = Dispatcher.snapshot(d)
       assert snap.core.tickets == %{}
       assert snap.core.workers.w1.lifecycle == :idle
@@ -1366,10 +1391,16 @@ defmodule Veridian.DispatcherTest do
 
   # Test-only: the public enqueue/2 queues computations only. A recomputation is put into
   # the dispatch core directly, as the ledger's rematerialisation would hand it over.
+  # The ticket carries the recomputation's key, as the ledger keeps it (D-104).
   defp inject_recomputation(d, calc, payload) do
+    key = Map.get(Ledger.lookup(calc), :remat_key)
+
     :sys.replace_state(d, fn s ->
       id = s.next_id + 1
-      {:ok, core} = Veridian.Dispatch.enqueue(s.core, id, calc, :recomputation, 0, payload)
+
+      {:ok, core} =
+        Veridian.Dispatch.enqueue(s.core, id, calc, :recomputation, 0, payload, key: key)
+
       %{s | core: core, next_id: id}
     end)
   end

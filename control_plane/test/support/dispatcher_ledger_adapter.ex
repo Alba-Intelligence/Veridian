@@ -548,7 +548,10 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
         items
         |> Enum.zip(answers)
         |> Enum.filter(fn {_item, answer} -> answer in [:requeue, :settled] end)
-        |> Enum.reduce(r, fn {{_purpose, node}, _answer}, acc ->
+        |> Enum.reduce(r, fn {item, _answer}, acc ->
+          # Keyed (D-104) or not, the node is the item's second element.
+          node = elem(item, 1)
+
           %{acc | blamed: Map.update(acc.blamed, node, 1, &(&1 + 1))}
         end)
 
@@ -569,6 +572,8 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.RecordingLedger do
 
   def dispatch_each(ids), do: Ledger.dispatch_each(ids)
   def recovery_set, do: Ledger.recovery_set()
+  def new_keys(n), do: Ledger.new_keys(n)
+  def lookup(calc_id), do: Ledger.lookup(calc_id)
 
   def commit_bundle(items, opts) do
     result = Ledger.commit_bundle(items, opts)
@@ -601,6 +606,8 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
 
   def dispatch_each(ids), do: RecordingLedger.dispatch_each(ids)
   def recovery_set, do: RecordingLedger.recovery_set()
+  def new_keys(n), do: RecordingLedger.new_keys(n)
+  def lookup(calc_id), do: RecordingLedger.lookup(calc_id)
   def commit_bundle(items, opts), do: RecordingLedger.commit_bundle(items, opts)
 
   def crash_bundle(items, _opts) do

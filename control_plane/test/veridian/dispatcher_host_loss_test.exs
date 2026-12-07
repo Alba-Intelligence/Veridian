@@ -209,6 +209,8 @@ defmodule Veridian.DispatcherHostLossTest.FlakyCrashLedger do
   def dispatch_each(calc_ids), do: Ledger.dispatch_each(calc_ids)
   def commit_bundle(items, opts \\ []), do: Ledger.commit_bundle(items, opts)
   def recovery_set, do: Ledger.recovery_set()
+  def new_keys(n), do: Ledger.new_keys(n)
+  def lookup(calc_id), do: Ledger.lookup(calc_id)
 
   def crash_bundle(items, opts \\ []) do
     if Application.get_env(:veridian, :flaky_crash_ledger, false),

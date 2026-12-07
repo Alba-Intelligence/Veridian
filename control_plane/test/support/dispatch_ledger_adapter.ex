@@ -465,6 +465,10 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
 
   def recovery_set, do: Ledger.recovery_set()
 
+  def new_keys(n), do: Ledger.new_keys(n)
+
+  def lookup(calc_id), do: Ledger.lookup(calc_id)
+
   def crash_bundle(items, opts) do
     if Agent.get_and_update(DispatchLedgerAdapter.recorder(), &{&1.fail, %{&1 | fail: false}}) do
       {:error, :simulated_write_failure}
@@ -481,8 +485,9 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
         items
         |> Enum.zip(answers)
         |> Enum.filter(fn {_item, answer} -> answer in [:requeue, :settled] end)
-        |> Enum.reduce(r.blamed, fn {{_purpose, calc}, _answer}, acc ->
-          Map.update(acc, calc, 1, &(&1 + 1))
+        |> Enum.reduce(r.blamed, fn {item, _answer}, acc ->
+          # Keyed (D-104) or not, the node is the item's second element.
+          Map.update(acc, elem(item, 1), 1, &(&1 + 1))
         end)
 
       %{r | blamed: blamed}

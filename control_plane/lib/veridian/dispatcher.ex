@@ -62,9 +62,22 @@ defmodule Veridian.Dispatcher do
   must be killed by its supervisor. A stop the transport refuses is logged and
   alerted as `{:stop_worker_failed, worker, result}`; the state stands.
 
-  Known gap: if a database timeout comes after a commit or a crash that really
-  succeeded, the retry can charge the same node twice. This is accepted until the
-  attempt log (package 3b) makes the writes idempotent.
+  ## Fencing keys (D-104)
+
+  Every ticket carries its node's fencing key, and every ledger write carries the
+  ticket's key (`Veridian.Dispatcher.Fence`). A new computation's key is drawn
+  from the ledger before its dispatch write; a recomputation or a recovered ticket
+  uses the key the ledger keeps for the node. A crash write carries the ticket's
+  key and the next ticket's key, drawn before the write. A database timeout can
+  come after a write that committed, so a failed write is retried with the same
+  keys: the ledger answers `{:replayed, :requeue}` or `{:replayed, :settled}` and
+  the dispatcher acts as the lost reply would have said, charging nothing again.
+  A `{:stale, _}` answer is discarded; a stale commit stops its worker (reason
+  `"stale ticket"`), and the dispatcher follows the ledger (07d
+  TicketFollowsLedger): a node still computing gets a ticket with its current
+  key unless one is open. A failure to draw keys is a ledger failure: nothing is
+  written and the event is retried. A ticket with no key (a node recovered from
+  before D-104) is written unkeyed, as before, and has no fence.
 
   ## Recovery after a restart (open question b)
 
@@ -74,7 +87,7 @@ defmodule Veridian.Dispatcher do
   (`handle_continue/2`). Each computing node is queued again as a computation
   ticket, and each node with a recomputation in flight as a recomputation ticket,
   both with `retry: true`: no ledger write, no attempt counted, capacity not
-  applied. The payload and the priority of each come from `recipe`
+  applied. Each takes the key the ledger keeps for it (one `lookup/1` per node). The payload and the priority of each come from `recipe`
   (`(calc_id, purpose) -> {:ok, spec, priority} | :error`, `:error` by default; the
   ledger keeps no priority, so the recipe restores it). A `:error` answer holds the
   node in `needs_recipe`; any other answer holds it too and is alerted as
@@ -106,6 +119,8 @@ defmodule Veridian.Dispatcher do
           | {:commit, term()}
           | {:exit, term()}
           | {:release, :held_back}
+          | {:dispatch, {:enqueue, integer()}}
+          | {:follow, {:ticket, term()}}
 
   defstruct [
     :core,
@@ -128,6 +143,10 @@ defmodule Veridian.Dispatcher do
     held_back: [],
     # Recovered nodes with no recipe yet: calc_id => purpose.
     needs_recipe: %{},
+    # Their keys, as the ledger keeps them (nil for a node from before D-104).
+    recovered_keys: %{},
+    # First-dispatch keys whose write has no answer yet: calc_id => key (D-104).
+    dispatch_keys: %{},
     armed: %{},
     failures: %{},
     retries: %{},
@@ -261,7 +280,7 @@ defmodule Veridian.Dispatcher do
   def handle_call({:enqueue, items}, _from, s) do
     case Veridian.Dispatcher.Enqueue.enqueue_items(s, items) do
       {:ok, answers, s} -> {:reply, {:ok, answers}, Veridian.Dispatcher.Work.offer_work(s)}
-      {:error, _} = error -> {:reply, error, s}
+      {:error, reason, s} -> {:reply, {:error, reason}, s}
     end
   end
 
@@ -390,11 +409,11 @@ defmodule Veridian.Dispatcher do
 
   defp timer_event(s, :start, worker, nil) do
     s = %{s | armed: Map.delete(s.armed, worker)}
-    Veridian.Dispatcher.Failures.start_timeout_event(s, worker)
+    Veridian.Dispatcher.Failures.start_timeout_event(s, worker, nil)
   end
 
   defp timer_event(s, :compute, worker, ticket_id),
-    do: Veridian.Dispatcher.Failures.compute_timeout_event(s, worker, ticket_id)
+    do: Veridian.Dispatcher.Failures.compute_timeout_event(s, worker, {ticket_id, nil})
 
   # At most one timer per worker: arming again cancels the earlier one.
   @doc false
