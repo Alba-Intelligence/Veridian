@@ -230,6 +230,19 @@ in
     must_pass_tests dispatch_ledger dispatch_ledger --match=hostLostNothingStartedTest
     must_pass_tests dispatch_ledger dispatch_ledger --match=crashThenRestartTest
 
+    # Idempotent ledger writes (spec 07d, 02b; D-104): a write may commit while
+    # its reply is lost; its retry, fenced by the ticket key, charges nothing.
+    # The mutant without the fence charges a ticket twice. Witnesses: a replayed
+    # answer, a discarded late success, every node settles.
+    must_hold ledger_fence ledger_fence safety
+    must_fail ledger_fence ledger_fence_mutant_no_fence chargedOncePerKey
+    must_fail ledger_fence ledger_fence notAllSettled
+    must_fail ledger_fence ledger_fence notReplayed
+    must_fail ledger_fence ledger_fence notStaleDiscarded
+    must_pass_tests ledger_fence ledger_fence
+    must_fail_test ledger_fence ledger_fence_mutant_no_fence lostCrashReplyTest
+    must_fail_test ledger_fence ledger_fence_mutant_no_fence lateSuccessTest
+
     echo "models: all checks as expected"
   '';
 

@@ -15,7 +15,8 @@ Allium only.
 |---|---|---|
 | 07 julia-workers | bundled dispatch, heartbeat loss, ledger commit per bundle | `bundled_dispatch.qnt` (D-055, D-056) |
 | 02 calculation-graph | node completion and invalidation against the ledger | `calc_graph.qnt` (D-061) |
-| 07d job-dispatch, 02b calculation ledger | dispatcher and ledger interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure. Not covered: bug g (double charge after a lost commit reply; lost requeue after a dispatcher crash), which waits for cpRestart, recover and increment 3b; also time, priorities, recycling | `dispatch_ledger.qnt` (D-097) |
+| 07d job-dispatch, 02b calculation ledger | dispatcher and ledger interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure, restart recovery (lost requeue: crash-then-cpRestart). Not covered: time, priorities, recycling | `dispatch_ledger.qnt` (D-097, D-098) |
+| 07d job-dispatch, 02b calculation ledger | idempotent ledger writes: fencing keys, a write committed with its reply lost, retry (replayed), stale writes and the dispatcher following the ledger | `ledger_fence.qnt` (D-104) |
 | 02e shared-layers | declared hub layers, one computation per hub, payloads fetched once per host, dependents on warm hosts | `hub_layers.qnt` (D-077) |
 | 06 batch-scheduling | run cut-off, capacity request, resumption from the ledger | next (D-059) |
 | 20 production-operations | recovery, release freeze window, interrupted-run resume | next with 06 (D-059) |

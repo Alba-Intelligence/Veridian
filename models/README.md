@@ -51,12 +51,28 @@ is queued again, uncharged: attempts unchanged, no start assumed, capacity
 bypassed (as for a retry). Mutant `no_recover` leaves the computing nodes with no
 ticket (`computingHasTicket`). Bug g, a crash committed in the ledger whose
 requeue was lost, is now reachable as crash-then-cpRestart (`crashThenRestartTest`);
-the double charge after a lost commit reply still waits for increment 3b. A
+the double charge after a lost commit reply is modelled in `ledger_fence.qnt`. A
 restart also re-offers held-back nodes, so it is a second release route:
 `notRefusedSettled` is violated by the no_held_back mutant through a restart.
 Fresh nodes wait while older nodes are held back. `notRefusedSettled` (a node was held back
 and all settle) is the witness that shows the held-back gap; `notAllSettled`
 alone is also violated by runs that never hold a node back.
+
+`ledger_fence.qnt` models idempotent ledger writes (D-104, specs 02b, 07d): a
+write may commit while its reply is lost, and the dispatcher retries it. Each
+ticket has a fencing key, unique for ever; the node keeps its current one. A
+write with the current key applies; a retry of a committed write answers
+replayed and changes nothing; any other is stale, and the dispatcher follows the
+ledger. Writes: release (first dispatch), the crash write of a process exit or a
+timeout (it carries the next ticket's key), the commit; each answered, committed
+with the reply lost, or not committed with the reply lost. Also: retry, the drop
+of a timeout retry by progress, one restart. Instance `ledger_fence` is the
+behaviour; `ledger_fence_mutant_no_fence` ignores the keys and must violate
+`chargedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
+Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 nodes, 2
+workers, bundles of one, 2 dispatches per node. Not modelled: bundles of more
+than one, recomputation, rejections, the start write, capacity. No replay
+adapter yet (increment 3b).
 
 Replay: `control_plane/test/veridian/dispatch_ledger_replay_test.exs` drives the
 traces through the real Dispatcher with `Veridian.Test.DispatchLedgerAdapter`

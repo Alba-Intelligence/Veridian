@@ -180,7 +180,11 @@ entity CalculationNode {
     data_class: data/DataClass
     created_at: Timestamp
     attempts: Integer
+    -- When the worker started the current dispatch; persisted (D-104).
     dispatched_at: Timestamp?
+    -- Key of the node's current ticket (D-104, 02b): a ledger write about the
+    -- node takes effect only with this key. Null before the first dispatch.
+    dispatch_key: Integer?
     status: pending | computing | complete | failed
 
     result_hash: String when status = complete

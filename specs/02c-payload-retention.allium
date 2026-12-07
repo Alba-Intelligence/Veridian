@@ -9,6 +9,7 @@ use "./01-bitemporal-data.allium" as data
 use "./02-calculation-graph.allium" as graph
 use "./02d-attempts-and-inspection.allium" as insp
 use "./02b-node-execution.allium" as exec
+use "./07d-job-dispatch.allium" as disp
 
 ------------------------------------------------------------
 -- Entities and Variants
@@ -29,8 +30,11 @@ entity ResultPayload {
     -- the node's own attempts. 0 when no cycle is running.
     recompute_attempts: Integer
     -- When the worker started the current dispatch (D-094); null while it
-    -- queues, waits in its bundle or is reported.
+    -- queues, waits in its bundle or is reported. Persisted (D-104).
     recompute_started_at: Timestamp?
+    -- Key of the current recomputation ticket (D-104), as dispatch_key is for a
+    -- computation (02b): a write about the recomputation takes effect only with it.
+    remat_key: Integer?
 
     transitions tier {
         hot -> cold
@@ -90,7 +94,7 @@ rule RematerialisationDispatched {
 
 rule RematerialisationSucceeds {
     -- model: calc_graph.rematAnswer
-    when: RematerialisationCompleted(worker, payload, result_ref, result_hash)
+    when: RematerialisationCompleted(worker, payload, key, result_ref, result_hash)
     requires: payload.tier = purged
     requires: payload.node.status = complete
     ensures:
@@ -101,10 +105,12 @@ rule RematerialisationSucceeds {
             payload.tier = hot
             payload.tier_since = now
             payload.result_ref = result_ref
-        -- Only the answering worker's own attempt is closed: a late answer from
-        -- a worker given up on (D-063) must not close the retry's attempt.
+        -- Only the answering ticket's own attempt is closed: a late answer from
+        -- a worker given up on (D-063) must not close the retry's attempt. The
+        -- dispatcher passes on no answer of a replaced ticket (07d
+        -- BundleCommitted, D-104).
         for a in payload.node.attempt_log:
-            if a.outcome = running and a.worker = worker.identity:
+            if a.outcome = running and a.key = key:
                 a.ended_at = now
                 a.result_hash = result_hash
                 if result_hash = payload.node.result_hash:
@@ -124,7 +130,7 @@ rule RematerialisationSucceeds {
 
 -- A worker takes the recomputation (D-063): its attempt is opened here.
 rule RecomputationStartsOnWorker {
-    when: RecomputationAssigned(payload, worker, environment)
+    when: RecomputationAssigned(payload, worker, key, environment)
     requires: payload.recomputing
     ensures:
         -- A requeued ticket (07) is assigned again: its earlier attempt ends.
@@ -137,6 +143,7 @@ rule RecomputationStartsOnWorker {
             node: payload.node,
             sequence: payload.node.attempt_log.count + 1,
             purpose: recomputation,
+            key: key,
             worker: worker,
             environment: environment,
             started_at: now,
@@ -170,13 +177,17 @@ rule RecomputationRunReported {
 rule RecomputationCrashes {
     -- model: calc_graph.rematCrash calc_graph.purgedWaiterHasRemat
     -- A lost worker crashes only its culprit; its other tickets are queued again (07d WorkerDies).
-    when: RecomputationCrashed(worker, payload, reason, log_excerpt?)
+    when: RecomputationCrashed(worker, payload, key, next_key, reason, log_excerpt?)
     requires: payload.tier = purged
     requires: payload.recomputing
+    -- Fenced as a computation's crash write (02b ComputationCrashes, D-104).
+    requires: key = payload.remat_key
     ensures:
-        -- worker is null for a timeout: it ends the current dispatch.
+        payload.remat_key = next_key
+        -- Only the attempt of the crashed ticket ends (worker is null for a
+        -- timeout with no ticket, whose key is the payload's own).
         for a in payload.node.attempt_log:
-            if a.outcome = running and (worker = null or a.worker = worker):
+            if a.outcome = running and a.key = key:
                 a.outcome = crashed
                 a.ended_at = now
                 a.reason = reason
@@ -192,6 +203,14 @@ rule RecomputationCrashes {
             for s in payload.node.steps:
                 if s.status = running:
                     s.status = abandoned
+}
+
+-- A recomputation crash write whose key is not current changes nothing:
+-- replayed or stale, as in 02b CrashWriteNotCurrent (D-104).
+rule RecomputationCrashWriteNotCurrent {
+    when: RecomputationCrashed(worker, payload, key, next_key, reason, log_excerpt?)
+    requires: key != payload.remat_key or not payload.recomputing
+    ensures: disp/LedgerWriteNotApplied(node: payload.node, purpose: recomputation)
 }
 
 -- Same as a computation (D-093, 07d RecomputationTimeoutKillsWorker).
@@ -236,8 +255,8 @@ surface WorkerRecomputation {
         payload.node.inputs
 
     provides:
-        RematerialisationCompleted(worker, payload, result_ref, result_hash)
-        RecomputationCrashed(worker, payload, reason, log_excerpt?)
+        RematerialisationCompleted(worker, payload, key, result_ref, result_hash)
+        RecomputationCrashed(worker, payload, key, next_key, reason, log_excerpt?)
 
     contracts:
         demands DeterministicComputation

@@ -240,6 +240,10 @@ entity JobTicket {
     node: graph/CalculationNode
     purpose: computation | recomputation
     payload: ret/ResultPayload? when purpose = recomputation
+    -- Fencing key (D-104): the node's dispatch_key, or the payload's remat_key
+    -- for a recomputation, when the ticket was made. Unique for ever, across
+    -- control-plane restarts; every ledger write about the ticket carries it.
+    key: Integer
     priority: Integer
     enqueued_at: Timestamp
     phase: queued | assigned | reported | finished

@@ -23,8 +23,8 @@
 // builds, memo hits, recycling, several requests, purged payloads. A failed
 // release write (retried by the code) is not modelled; a unit test covers it.
 // The crash committed in the ledger whose requeue was lost (bug g) is reachable
-// as crash-then-cpRestart; the double charge after a lost commit reply still
-// waits for increment 3b.
+// as crash-then-cpRestart; the double charge after a lost commit reply is
+// modelled in ledger_fence.qnt (D-104).
 //
 // Instance `dispatch_ledger` is the behaviour. The `dispatch_ledger_mutant_*`
 // instances are negative controls, not behaviour: each removes one control and

@@ -72,6 +72,8 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
 - 3b: persist `dispatched_at`, `recompute_started_at` and a ComputationAttempt
   log (a new Ash resource). Also makes the writes idempotent, which closes the
   double charge after a database timeout that follows a real commit.
+  Work package 1 done (D-104): fencing keys specified (02b, 02c, 02d, 07, 07d)
+  and modelled (`models/ledger_fence.qnt`); no Elixir change yet.
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,
   `veridian-julia-test` and `veridian-dialyzer`, and by the end-to-end tests in
@@ -152,7 +154,9 @@ Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
   Open: the production recipe (rebuild the spec and priority from the planner,
   with 3b). `Worker.Group` is wired into the Application under `start_group: true` (D-103).
 - (c) Confirmed: `start_timeout` 60 s, `compute_timeout` 600 s.
-- (d) Persist "started" at all: one write per node (against D-044)? TBD.
+- (d) Answered (user, 2026-12-08, D-104): the start is persisted when the node
+  starts (`dispatched_at`, `recompute_started_at`), one write per node, against
+  D-044's per-bundle writes. Default: recovery clears it and assumes no start.
 - (e) Resolved by D-097: the user approved the 07d/02b spec text (queue-room rule).
 - (f) Increment 4 default (D-096): interim result format is canonical-bytes
   files until Arrow.jl is approved, a departure from D-001. Default pending
@@ -197,10 +201,11 @@ Done:
 Open:
 - Bug g (named so in the work notes; not open question (g) above): double charge
   after a lost commit reply, when the database times out after a commit that
-  really succeeded. Waits for cpRestart and recover, and for increment 3b
-  (idempotent writes). Not in the model.
-- Bug g: lost requeue after a dispatcher crash. Waits for cpRestart and recover,
-  and for 3b. Not in the model.
+  really succeeded. Designed (D-104, fencing keys), specified and modelled in
+  `models/ledger_fence.qnt`; not yet implemented (increment 3b).
+- Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_ledger.qnt`
+  as crash-then-cpRestart; with a lost reply, `ledger_fence.lostReplyRestartTest`.
+  Implementation waits for 3b.
 - A failed release write is retried by the code; this is covered by unit tests,
   not by the replay.
 - `held_back` is in memory and is lost on a restart. Belongs to open question (b),

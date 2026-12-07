@@ -45,6 +45,7 @@ rule StepBindsToNode {
                 if not existing.payload.recomputing:
                     existing.payload.recomputing = true
                     existing.payload.recompute_attempts = 1
+                    existing.payload.remat_key = new_dispatch_key()
                     RematerialisationRequested(payload: existing.payload)
             else if existing.status = complete:
                 step.status = done
@@ -66,6 +67,7 @@ rule StepBindsToNode {
                 created_at: now,
                 attempts: 0,
                 dispatched_at: null,
+                dispatch_key: null,
                 status: pending,
                 reproducible: true
             )
@@ -75,22 +77,36 @@ rule StepBindsToNode {
             step.memo_hit = false
 }
 
+-- Fencing keys (D-104). new_dispatch_key() allocates a key never used before,
+-- from a sequence kept in the ledger, so keys stay unique across control-plane
+-- restarts. A black box. Each ticket carries the key of its node
+-- (dispatch_key) or payload (remat_key, 02c). Every ledger write about a ticket
+-- carries the ticket's key and takes effect only when it is the current one; a
+-- crash write also carries the next ticket's key, allocated before the write,
+-- and moves the node to it, also when the node fails. A write may commit while
+-- its reply is lost: the dispatcher retries the same write with the same keys,
+-- and the committed write stands (CrashWriteNotCurrent). The model
+-- ledger_fence.qnt is authoritative for these interleavings.
+
 -- Dispatch to a worker (on creation and on each retry). A new node waits while
--- the queue is full; a retry is never held back for capacity (D-095).
+-- the queue is full; a retry is never held back for capacity (D-095). A first
+-- dispatch takes a new key; a retry keeps the one its crash write set.
 rule DispatchNode {
-    -- model: calc_graph.dispatch dispatch_ledger.enqueue dispatch_ledger.refuseFresh dispatch_ledger.computingHasTicket
+    -- model: calc_graph.dispatch dispatch_ledger.enqueue dispatch_ledger.refuseFresh dispatch_ledger.computingHasTicket ledger_fence.release
     when: node: graph/CalculationNode.status becomes pending
     requires: node.attempts < graph/config.max_attempts
     requires: node.attempts > 0 or disp/queue_has_room()
     ensures:
         node.status = computing
         node.attempts = node.attempts + 1
+        if node.dispatch_key = null:
+            node.dispatch_key = new_dispatch_key()
         ComputationDispatched(node: node)
 }
 
 -- Room freed in the queue wakes one node held back by backpressure (D-095).
 rule HeldBackNodeDispatched {
-    -- model: dispatch_ledger.takeBundle
+    -- model: dispatch_ledger.takeBundle ledger_fence.release
     when: disp/QueueRoomAvailable()
     let node = next_held_back_node()
     requires: node != null
@@ -98,12 +114,15 @@ rule HeldBackNodeDispatched {
     ensures:
         node.status = computing
         node.attempts = node.attempts + 1
+        node.dispatch_key = new_dispatch_key()
         ComputationDispatched(node: node)
 }
 
--- A worker takes the job (07 AssignJob): its attempt is opened here.
+-- A worker takes the job (07 AssignJob): its attempt is opened here and
+-- written to the ledger at once (D-104). An attempt is identified by its ticket
+-- key and worker ref, so a retried write of it changes nothing.
 rule ComputationStartsOnWorker {
-    when: ComputationAssigned(node, worker, environment)
+    when: ComputationAssigned(node, worker, key, environment)
     requires: node.status = computing
     ensures:
         -- A requeued ticket (07) is assigned again: its earlier attempt ends.
@@ -116,6 +135,7 @@ rule ComputationStartsOnWorker {
             node: node,
             sequence: node.attempt_log.count + 1,
             purpose: computation,
+            key: key,
             worker: worker,
             environment: environment,
             started_at: now,
@@ -124,10 +144,13 @@ rule ComputationStartsOnWorker {
 }
 
 -- The compute timeout runs from the worker starting the node (D-094): time in
--- the bounded queue (07) or waiting in a bundle never counts against it.
+-- the bounded queue (07) or waiting in a bundle never counts against it. The
+-- start is persisted when the node starts (D-104), one write per node; a start
+-- of a replaced ticket changes nothing.
 rule ComputationStartsRunning {
-    when: ComputationStarted(node)
+    when: ComputationStarted(node, key)
     requires: node.status = computing
+    requires: key = node.dispatch_key
     ensures: node.dispatched_at = now
 }
 
@@ -139,9 +162,12 @@ rule ComputationRunReported {
 }
 
 rule ComputationSucceeds {
-    -- model: calc_graph.succeed
-    when: ComputationSucceeded(worker, node, result_ref, result_hash)
+    -- model: calc_graph.succeed ledger_fence.report
+    when: ComputationSucceeded(worker, node, key, result_ref, result_hash)
     requires: node.status = computing
+    -- A success of a replaced ticket is stale (D-104): 07d BundleCommitted
+    -- discards it and follows the ledger.
+    requires: key = node.dispatch_key
     ensures:
         node.status = complete
         node.result_hash = result_hash
@@ -158,11 +184,15 @@ rule ComputationSucceeds {
 
 -- Infrastructure failure (crash, OOM kill, lost worker): retry while allowed.
 rule ComputationCrashes {
-    -- model: calc_graph.crash
+    -- model: calc_graph.crash ledger_fence.workerExits ledger_fence.timeout ledger_fence.chargedOncePerKey
     -- A lost worker crashes only its culprit; its other tickets are queued again (07d WorkerDies).
-    when: ComputationCrashed(worker, node, reason, log_excerpt?)
+    when: ComputationCrashed(worker, node, key, next_key, reason, log_excerpt?)
     requires: node.status = computing
+    -- The crash write is fenced (D-104): it charges the ticket whose key is the
+    -- node's, once, and moves the node to the next ticket's key.
+    requires: key = node.dispatch_key
     ensures:
+        node.dispatch_key = next_key
         for a in node.attempt_log:
             if a.outcome = running:
                 a.outcome = crashed
@@ -179,11 +209,24 @@ rule ComputationCrashes {
             node.dispatched_at = null
 }
 
+-- A crash write whose key is not the node's current one changes nothing
+-- (D-104). It is replayed when the node's key is already the write's next key:
+-- the same write committed before and its reply was lost, and the answer is the
+-- one it had. Otherwise it is stale. Either way the dispatcher follows the
+-- ledger (07d TicketFollowsLedger), so a retry never charges a second time.
+rule CrashWriteNotCurrent {
+    -- model: ledger_fence.answerOf ledger_fence.retry ledger_fence.chargedOncePerKey
+    when: ComputationCrashed(worker, node, key, next_key, reason, log_excerpt?)
+    requires: key != node.dispatch_key or node.status != computing
+    ensures: disp/LedgerWriteNotApplied(node: node, purpose: computation)
+}
+
 -- Deterministic rejection (invalid inputs, model error): retrying is futile.
 rule ComputationRejects {
     -- model: calc_graph.reject
-    when: ComputationRejected(worker, node, reason, log_excerpt?)
+    when: ComputationRejected(worker, node, key, reason, log_excerpt?)
     requires: node.status = computing
+    requires: key = node.dispatch_key
     ensures:
         for a in node.attempt_log:
             if a.outcome = running:
@@ -345,9 +388,9 @@ surface WorkerProtocol {
         node.prerequisite_nodes
 
     provides:
-        ComputationSucceeded(worker, node, result_ref, result_hash)
-        ComputationCrashed(worker, node, reason, log_excerpt?)
-        ComputationRejected(worker, node, reason, log_excerpt?)
+        ComputationSucceeded(worker, node, key, result_ref, result_hash)
+        ComputationCrashed(worker, node, key, next_key, reason, log_excerpt?)
+        ComputationRejected(worker, node, key, reason, log_excerpt?)
 
     contracts:
         demands DeterministicComputation

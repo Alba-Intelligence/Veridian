@@ -24,18 +24,25 @@ entity RunEnvironment {
     release: cfg/ConfigurationRelease
     threads: Integer
     -- Version of the fixed reduction order used when a job runs threads (D-030).
+    -- Default (D-104): the worker reports it in an additive field of its ready
+    -- frame; the release comes from the control plane's configuration.
     reduction_order: String
 }
 
 -- One dispatch of a computation or of a recomputation, as it happened (D-064).
 -- Kept for as long as its node and never purged with the payload, so a failed
 -- or purged node can still be inspected and its run repeated. The log excerpt
--- is bounded by config.max_log_excerpt.
+-- is bounded by config.max_log_excerpt. Written to the ledger when the ticket
+-- is assigned (02b, 02c; D-104).
 entity ComputationAttempt {
     node: graph/CalculationNode
     sequence: Integer
     purpose: computation | recomputation
-    worker: data/User
+    -- The ticket's fencing key (D-104). With worker it identifies the attempt,
+    -- so its write is idempotent.
+    key: Integer
+    -- The worker ref, "<host_id>/<n>", never reused (default, D-104).
+    worker: String
     environment: RunEnvironment
     started_at: Timestamp
     ended_at: Timestamp when outcome != running
@@ -84,6 +91,7 @@ rule RerunRequested {
     ensures:
         node.payload.recomputing = true
         node.payload.recompute_attempts = 1
+        node.payload.remat_key = exec/new_dispatch_key()
         exec/RematerialisationRequested(payload: node.payload)
 }
 
@@ -136,6 +144,7 @@ surface NodeInspection {
         for a in node.attempt_log:
             a.sequence
             a.purpose
+            a.key
             a.worker
             a.environment
             a.started_at
