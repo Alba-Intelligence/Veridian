@@ -13,14 +13,16 @@ defmodule Veridian.Architecture.CallGraphTest do
   @port Veridian.Worker.Port
   @transport Veridian.Worker.PortTransport
 
-  @process_modules [@dispatcher, @port]
+  @monitor Veridian.Host.Monitor
+
+  @process_modules [@dispatcher, @port, @monitor]
   # Dispatcher -> Worker.Port goes through the Transport behaviour (a dynamic
   # call, not in the BEAM imports), so it is declared here.
   @declared_edges [{@dispatcher, @port}]
 
   # Dummy arguments after the server, keyed by {function, total arity}.
   @dummies %{
-    {:register_worker, 3} => [:w, :build],
+    {:register_worker, 4} => [:w, :build, "h"],
     {:worker_ready, 2} => [:w],
     {:enqueue, 2} => [[]],
     {:assign, 2} => [:w],
@@ -29,6 +31,7 @@ defmodule Veridian.Architecture.CallGraphTest do
     {:report_rejection, 4} => [:w, 1, "reason"],
     {:worker_exited, 3} => [:w, "exit 1"],
     {:worker_lost, 2} => [:w],
+    {:workers_lost, 4} => ["h", [:w], "reason"],
     {:snapshot, 1} => []
   }
 
@@ -121,6 +124,11 @@ defmodule Veridian.Architecture.CallGraphTest do
 
     test "(c) no synchronous cycle between the Dispatcher and Worker.Port" do
       assert [] == cycles(sync_edges())
+    end
+
+    test "(e) the host monitor makes no call into the Dispatcher except casts" do
+      assert imports(@monitor, @dispatcher) != []
+      assert [] == violations(@monitor)
     end
 
     test "(d) negative control: the bad link calling Dispatcher.enqueue/2 is flagged" do

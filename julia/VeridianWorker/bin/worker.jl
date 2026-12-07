@@ -9,6 +9,16 @@
 #   --startup-file=no --history-file=no --color=no
 # (as the package tests do), so that no startup file or history output can
 # reach stdout either.
+#
+# Parent death (docs/design/worker-wire.md, section 6; D-099): on Linux the kernel
+# sends this process SIGKILL when its parent dies, even while a model spins. The
+# call comes before the package loads, to keep the window before it short. If the
+# parent died before the call, the end of stdin ends the worker (section 6).
+if Sys.islinux()
+    rc = ccall(:prctl, Cint, (Cint, Culong, Culong, Culong, Culong), 1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG, SIGKILL
+    rc == 0 || error("prctl(PR_SET_PDEATHSIG, SIGKILL) failed: ", Libc.strerror(Libc.errno()))
+end
+
 const wire = stdout
 redirect_stdout(stderr)
 using VeridianWorker

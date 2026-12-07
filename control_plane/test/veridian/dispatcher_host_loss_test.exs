@@ -1,0 +1,218 @@
+defmodule Veridian.DispatcherHostLossTest do
+  # Host loss (spec 07b HostLost): every worker of a lost host is handled by
+  # workers_lost/3, and work is offered once, after all of them. Real ledger,
+  # fake transport, manual clock.
+  use Veridian.DataCase, async: false
+
+  alias Veridian.{Dispatcher, Id, Ledger}
+  alias Veridian.Store.Node
+  alias Veridian.Test.{FakeTransport, ManualClock}
+
+  @as_of ~U[2026-11-20 00:00:00.000000Z]
+
+  defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "host-loss-#{n}"))
+
+  defp pending_nodes(from, count) do
+    req = Ecto.UUID.generate()
+    steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
+    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    for i <- from..(from + count - 1), do: calc(i)
+  end
+
+  defp attempts(calc_id),
+    do: Enum.find(Ash.read!(Node), &(&1.calc_digest == calc_id.digest)).attempts
+
+  defp start_dispatcher(opts) do
+    {:ok, clock} = ManualClock.start_link()
+    {:ok, transport} = FakeTransport.start_link()
+
+    defaults = [
+      clock: ManualClock.clock(clock),
+      transport: FakeTransport.transport(transport),
+      mode: :auto,
+      bundle_size: 2,
+      queue_capacity: 10,
+      start_timeout_ms: 1_000,
+      retry_backoff_ms: 1_000,
+      retry_backoff_max_ms: 8_000,
+      alert_after: 3,
+      alert: fn _event -> :ok end
+    ]
+
+    {:ok, d} = Dispatcher.start_link(Keyword.merge(defaults, opts))
+    %{d: d, transport: transport, clock: clock}
+  end
+
+  # A worker that is registered and ready, so an idle worker is offered work.
+  defp ready(d, worker) do
+    assert :ok = Dispatcher.register_worker(d, worker, :build)
+    assert :ok = Dispatcher.worker_ready(d, worker)
+    _ = Dispatcher.snapshot(d)
+  end
+
+  defp phase(snap, id), do: Map.fetch!(snap.core.tickets, id).phase
+
+  test "a host loss charges the started ticket only and offers nothing to a lost idle sibling" do
+    %{d: d, transport: t} = start_dispatcher([])
+    [a, b] = pending_nodes(1, 2)
+    assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+
+    ready(d, :w1)
+    assert [{:w1, [%{ticket_id: ta}, %{ticket_id: tb}]}] = FakeTransport.sent(t)
+    ready(d, :w2)
+    sent_before = FakeTransport.sent(t)
+
+    Dispatcher.report_started(d, :w1, ta)
+    _ = Dispatcher.snapshot(d)
+    attempts_before = {attempts(a), attempts(b)}
+
+    Dispatcher.workers_lost(d, "H", [:w1, :w2], "heartbeat lost")
+    snap = Dispatcher.snapshot(d)
+
+    assert FakeTransport.sent(t) == sent_before
+    assert {attempts(a), attempts(b)} == {elem(attempts_before, 0) + 1, elem(attempts_before, 1)}
+    assert phase(snap, tb) == :queued
+    refute Map.has_key?(snap.core.tickets, ta)
+    assert FakeTransport.stopped(t) == [{:w1, "heartbeat lost"}, {:w2, "heartbeat lost"}]
+    assert snap.core.workers.w1.lifecycle == :stopped
+    assert snap.core.workers.w2.lifecycle == :stopped
+  end
+
+  test "a lost host with a started ticket on one worker and a bundle on another charges one ticket" do
+    %{d: d, transport: t} = start_dispatcher([])
+    [a, b, c, e] = pending_nodes(1, 4)
+    assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
+
+    ready(d, :w1)
+    ready(d, :w2)
+
+    assert [{:w1, [%{ticket_id: ta}, _]}, {:w2, [%{ticket_id: tc}, %{ticket_id: te}]}] =
+             FakeTransport.sent(t)
+
+    Dispatcher.report_started(d, :w1, ta)
+    _ = Dispatcher.snapshot(d)
+    before = Enum.map([a, b, c, e], &attempts/1)
+
+    Dispatcher.workers_lost(d, "H", [:w1, :w2], "heartbeat lost")
+    snap = Dispatcher.snapshot(d)
+
+    # Only the started ticket is charged; a worker with nothing started charges nobody.
+    assert Enum.map([a, b, c, e], &attempts/1) == [Enum.at(before, 0) + 1 | tl(before)]
+    assert phase(snap, tc) == :queued
+    assert phase(snap, te) == :queued
+    assert length(FakeTransport.sent(t)) == 2
+  end
+
+  test "work is offered once, after every lost worker: a surviving idle worker gets the requeued tickets" do
+    %{d: d, transport: t} = start_dispatcher([])
+    [a, b, c, e] = pending_nodes(1, 4)
+    assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
+
+    ready(d, :w1)
+    ready(d, :w2)
+    assert [{:w1, [%{ticket_id: ta}, _]}, {:w2, _}] = FakeTransport.sent(t)
+    ready(d, :w3)
+    Dispatcher.report_started(d, :w1, ta)
+    _ = Dispatcher.snapshot(d)
+
+    Dispatcher.workers_lost(d, "H", [:w1, :w2], "heartbeat lost")
+    _ = Dispatcher.snapshot(d)
+
+    sent_to_w3 = for {:w3, jobs} <- FakeTransport.sent(t), do: jobs
+    assert [jobs] = sent_to_w3
+    assert length(jobs) == 2
+    assert FakeTransport.stopped(t) == [{:w1, "heartbeat lost"}, {:w2, "heartbeat lost"}]
+  end
+
+  test "a worker that registers after its host was lost is refused, stopped and never given work" do
+    %{d: d, transport: t} = start_dispatcher([])
+    [a] = pending_nodes(1, 1)
+
+    Dispatcher.workers_lost(d, "H", [], "heartbeat lost")
+    assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
+    assert :ok = Dispatcher.worker_ready(d, "H/1")
+    assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+
+    snap = Dispatcher.snapshot(d)
+    refute Map.has_key?(snap.core.workers, "H/1")
+    assert FakeTransport.stopped(t) == [{"H/1", "host lost"}]
+    assert FakeTransport.sent(t) == []
+  end
+
+  test "a loss that names only the host finds that host's registered workers" do
+    %{d: d, transport: t} = start_dispatcher([])
+    [a] = pending_nodes(1, 1)
+    assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+
+    assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
+    assert :ok = Dispatcher.worker_ready(d, "H/1")
+    _ = Dispatcher.snapshot(d)
+    assert [{"H/1", [%{ticket_id: ta}]}] = FakeTransport.sent(t)
+    Dispatcher.report_started(d, "H/1", ta)
+    _ = Dispatcher.snapshot(d)
+    attempts_before = attempts(a)
+
+    Dispatcher.workers_lost(d, "H", [], "heartbeat lost")
+    snap = Dispatcher.snapshot(d)
+
+    assert snap.core.workers["H/1"].lifecycle == :stopped
+    assert FakeTransport.stopped(t) == [{"H/1", "heartbeat lost"}]
+    assert attempts(a) == attempts_before + 1
+    refute Map.has_key?(snap.core.tickets, ta)
+  end
+
+  test "a lost worker is stopped at once even when its charge fails; only the charge is retried" do
+    Application.put_env(:veridian, :flaky_crash_ledger, true)
+    on_exit(fn -> Application.delete_env(:veridian, :flaky_crash_ledger) end)
+
+    ledger = Veridian.DispatcherHostLossTest.FlakyCrashLedger
+    %{d: d, transport: t, clock: clock} = start_dispatcher(ledger: ledger)
+    [a, b] = pending_nodes(1, 2)
+    assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+    assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
+    assert :ok = Dispatcher.worker_ready(d, "H/1")
+    _ = Dispatcher.snapshot(d)
+    assert [{"H/1", [%{ticket_id: ta}, %{ticket_id: tb}]}] = FakeTransport.sent(t)
+    Dispatcher.report_started(d, "H/1", ta)
+    _ = Dispatcher.snapshot(d)
+    attempts_before = attempts(a)
+
+    Dispatcher.workers_lost(d, "H", [], "heartbeat lost")
+    snap = Dispatcher.snapshot(d)
+
+    # Stopped and fenced at once: its reports are ignored and it gets no work.
+    assert snap.core.workers["H/1"].lifecycle == :stopped
+    assert FakeTransport.stopped(t) == [{"H/1", "heartbeat lost"}]
+    assert snap.failures == %{{:exit, "H/1"} => 1}
+
+    Dispatcher.report_success(d, "H/1", tb, "result-ref", "result-hash")
+    assert [{"H/1", _}] = FakeTransport.sent(t)
+    assert phase(Dispatcher.snapshot(d), tb) == :queued
+
+    # The charge alone is retried, with what the worker held at the loss.
+    Application.delete_env(:veridian, :flaky_crash_ledger)
+    :ok = ManualClock.advance(clock, 1_000)
+    snap = Dispatcher.snapshot(d)
+    assert snap.failures == %{}
+    assert attempts(a) == attempts_before + 1
+    refute Map.has_key?(snap.core.tickets, ta)
+    assert [{"H/1", _}] = FakeTransport.sent(t)
+  end
+end
+
+defmodule Veridian.DispatcherHostLossTest.FlakyCrashLedger do
+  # The real ledger, except that crash_bundle fails while :flaky_crash_ledger is set.
+  @moduledoc false
+  alias Veridian.Ledger
+
+  def dispatch_each(calc_ids), do: Ledger.dispatch_each(calc_ids)
+  def commit_bundle(items, opts \\ []), do: Ledger.commit_bundle(items, opts)
+  def recovery_set, do: Ledger.recovery_set()
+
+  def crash_bundle(items, opts \\ []) do
+    if Application.get_env(:veridian, :flaky_crash_ledger, false),
+      do: {:error, :database_timeout},
+      else: Ledger.crash_bundle(items, opts)
+  end
+end

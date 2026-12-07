@@ -714,6 +714,27 @@ defmodule Veridian.Ledger do
     end
   end
 
+  @doc """
+  The nodes a restarted dispatcher must requeue (recovery after a control-plane
+  restart): the nodes `computing`, and the nodes with a recomputation in flight
+  (`remat_in_flight > 0`). Read only: nothing is written and no attempt is counted.
+  Each list is sorted by digest.
+  """
+  @spec recovery_set() :: %{computing: [Id.t()], recomputing: [Id.t()]}
+  def recovery_set do
+    %{
+      computing: recovery_ids(Node |> Ash.Query.filter(status == :computing)),
+      recomputing: recovery_ids(Node |> Ash.Query.filter(remat_in_flight > 0))
+    }
+  end
+
+  defp recovery_ids(query) do
+    query
+    |> Ash.Query.sort(calc_digest: :asc)
+    |> Ash.read!()
+    |> Enum.map(&node_key/1)
+  end
+
   # Internals --------------------------------------------------------------------
 
   defp max_attempts, do: Application.get_env(:veridian, :max_attempts, 3)

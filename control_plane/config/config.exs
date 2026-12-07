@@ -7,12 +7,30 @@ config :veridian,
 # Counts unicode codepoints, as SQL data layers do (Ash's recommended setting).
 config :ash, default_string_length_count: :codepoints
 
+# Read by Veridian.Worker.Config (the test defaults apply in the test environment).
+config :veridian, env: config_env()
+
+# The control plane's local host and its Dispatcher group (Veridian.Application).
+# start_group: false keeps the worker registry and DynamicSupervisor only (the test
+# environment's default); true starts the group, the monitor and the local host
+# agent, which needs a configured Repo. Values are the defaults the application uses.
+config :veridian, :control_plane,
+  start_group: false,
+  max_workers: 4,
+  heartbeat_interval: 1_000,
+  heartbeat_timeout: 5_000
+
 # The Julia workers (Veridian.Worker.Port, docs/design/worker-wire.md), launched as
 #   julia --startup-file=no --history-file=no --color=no --project=<project> <project>/bin/worker.jl
 # with the environment VERIDIAN_BUILD, VERIDIAN_RESULT_DIR (absolute),
-# JULIA_NUM_THREADS, and VERIDIAN_TEST_MODELS when test_models is true.
+# JULIA_NUM_THREADS, and VERIDIAN_TEST_MODELS when test_models is true. Their stderr
+# goes to a file in log_dir (VERIDIAN_WORKER_LOG_DIR, absolute).
 #   julia:            the julia executable (a name on PATH, or a path)
-#   project:          the VeridianWorker package directory
+#   julia_project:    the VeridianWorker package directory (VERIDIAN_JULIA_PROJECT).
+#                     No default here: a path set at compile time is the build
+#                     machine's. dev.exs sets it for development; the test
+#                     environment's default comes from Veridian.Worker.Config;
+#                     a release sets it at run time (config/runtime.exs).
 #   threads:          threads per worker (JULIA_NUM_THREADS)
 #   ready_timeout_ms: how long a worker may take to send `ready` (2 minutes)
 #   build:            the build identifier the worker must report; REQUIRED
@@ -23,11 +41,11 @@ config :ash, default_string_length_count: :codepoints
 # A launch without `build` or `result_dir` raises, naming the missing key.
 config :veridian, :worker,
   julia: "julia",
-  project: Path.expand("../../julia/VeridianWorker", __DIR__),
   threads: 1,
   ready_timeout_ms: 120_000,
   test_models: false
 
-# Only the test environment has a database configuration so far.
+# Environment-specific settings: config/<env>.exs, when that file exists (dev.exs
+# sets the development julia_project; test.exs sets the test database).
 env_config = Path.join(__DIR__, "#{config_env()}.exs")
 if File.exists?(env_config), do: import_config(env_config)

@@ -5,7 +5,9 @@ defmodule Veridian.Worker.JuliaE2ETest do
   Dispatcher on the database (docs/design/worker-wire.md).
 
   Each test starts its own worker, with a fresh result directory, and stops its
-  OS processes in `on_exit`. Every wait is a bounded poll.
+  OS processes in `on_exit`. Every wait is a bounded poll. The helpers are in
+  `Veridian.Test.JuliaE2E` (test/support), shared with
+  `Veridian.Worker.JuliaE2EFailuresTest`.
 
   Run these through `veridian-test`, not a bare `mix test`: after the Julia sources
   change, each worker precompiles the VeridianWorker package while it boots, which
@@ -19,186 +21,16 @@ defmodule Veridian.Worker.JuliaE2ETest do
   # timeout sits above those bounds so that a failing poll reports its state.
   @moduletag timeout: 300_000
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.Store.Node
+  import Veridian.Test.JuliaE2E
+
+  alias Veridian.Dispatcher
+  alias Veridian.Id
   alias Veridian.Worker.{Port, PortTransport}
 
-  @as_of ~U[2026-11-20 00:00:00.000000Z]
-  @registry Veridian.Worker.Registry
-  @handle %{registry: @registry}
   @long 60_000
-  @ready 120_000
 
-  # Helpers: identifiers, pending nodes, job recipes ----------------------------
-
-  defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "e2e-#{n}"))
-
-  defp model(name), do: Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, name))
-
-  # Creates pending nodes `from..from+count-1`, each bound to its own calc id.
-  defp pending_nodes(from, count) do
-    req = Ecto.UUID.generate()
-    steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
-    for i <- from..(from + count - 1), do: calc(i)
-  end
-
-  defp db_node(calc_id), do: Enum.find(Ash.read!(Node), &(&1.calc_digest == calc_id.digest))
-
-  defp spec(model_name, inputs \\ []) do
-    %{model: model(model_name), as_of: @as_of, inputs: inputs, prerequisites: []}
-  end
-
-  # An input is a real file under the test's directory, with its content id.
-  defp input_file(dir, name, bytes) do
-    path = Path.join(dir, name)
-    File.write!(path, bytes)
-
-    %{
-      name: name,
-      content_id: Id.new!(:content, :sha256_v1, :crypto.hash(:sha256, bytes)),
-      ref: "file://" <> path
-    }
-  end
-
-  defp result_path(result_dir, node) do
-    hex = Base.encode16(node.result_digest, case: :lower)
-    Path.join([result_dir, "sha256_v1", hex])
-  end
-
-  # Polling (bounded): `fun` is tried every 50 ms until it holds or `timeout_ms` passes.
-  defp poll(fun, timeout_ms \\ @long) do
-    deadline = System.monotonic_time(:millisecond) + timeout_ms
-    poll_until(fun, deadline)
-  end
-
-  defp poll_until(fun, deadline) do
-    cond do
-      fun.() ->
-        true
-
-      System.monotonic_time(:millisecond) >= deadline ->
-        false
-
-      true ->
-        Process.sleep(50)
-        poll_until(fun, deadline)
-    end
-  end
-
-  # The state of the Dispatcher's core, and of one worker in it.
-  defp core(d), do: Dispatcher.snapshot(d).core
-
-  defp lifecycle(d, ref) do
-    case core(d).workers[ref] do
-      %{lifecycle: lifecycle} -> lifecycle
-      nil -> nil
-    end
-  end
-
-  defp no_tickets?(d), do: map_size(core(d).tickets) == 0
-
-  defp queued_tickets(d),
-    do: core(d).tickets |> Map.values() |> Enum.count(&(&1.phase == :queued))
-
-  defp os_alive?(os_pid), do: File.dir?("/proc/#{os_pid}")
-
-  # Setup and wiring ------------------------------------------------------------
-
-  # Each test gets its own result directory. The worker launch is the default one
-  # (config :veridian, :worker), so the directory is set in that configuration for
-  # the duration of the test.
   setup do
-    dir = Path.join(System.tmp_dir!(), "veridian-e2e-#{System.unique_integer([:positive])}")
-    result_dir = Path.join(dir, "results")
-    File.mkdir_p!(result_dir)
-
-    previous = Application.get_env(:veridian, :worker)
-    Application.put_env(:veridian, :worker, Keyword.put(previous, :result_dir, result_dir))
-
-    on_exit(fn ->
-      Application.put_env(:veridian, :worker, previous)
-      File.rm_rf!(dir)
-    end)
-
-    {:ok, dir: dir, result_dir: result_dir}
-  end
-
-  # A Dispatcher with the real transport. The Ports report to a proxy process that
-  # records every cast it forwards (as `{:wire, message}` to the test) and passes it
-  # on to the Dispatcher, so the test sees each worker event as it is reported.
-  defp start_dispatcher(opts) do
-    test = self()
-
-    {:ok, d} =
-      Dispatcher.start_link(
-        Keyword.merge(
-          [
-            mode: :auto,
-            bundle_size: 3,
-            queue_capacity: 10,
-            transport: {PortTransport, @handle},
-            validate_spec: &Veridian.Worker.Wire.validate_spec/1,
-            on_settled: fn event -> send(test, {:settled, event}) end
-          ],
-          opts
-        )
-      )
-
-    proxy = spawn_link(fn -> proxy_loop(d, test) end)
-    {d, proxy}
-  end
-
-  defp proxy_loop(dispatcher, test) do
-    receive do
-      {:"$gen_cast", message} ->
-        send(test, {:wire, message})
-        GenServer.cast(dispatcher, message)
-        proxy_loop(dispatcher, test)
-    end
-  end
-
-  # Starts a real Julia worker and stops its OS process when the test ends.
-  defp start_julia_worker(proxy, ref, opts \\ []) do
-    {:ok, pid} =
-      Port.start_worker(
-        Keyword.merge(
-          [worker_ref: ref, dispatcher: proxy, worker_start_timeout_ms: @ready],
-          opts
-        )
-      )
-
-    on_exit(fn ->
-      case Registry.lookup(@registry, ref) do
-        [{pid, _}] -> Port.stop(pid, "test end", 0)
-        [] -> :ok
-      end
-    end)
-
-    pid
-  end
-
-  defp new_ref(tag), do: {tag, System.unique_integer([:positive])}
-
-  # The result refs the Port reported for a worker, from the mailbox (no waiting:
-  # the proxy forwards each report before the Dispatcher can settle it).
-  defp reported_results(ref) do
-    receive do
-      {:wire, {:report_success, ^ref, _ticket, result_ref, _hash}} ->
-        [result_ref | reported_results(ref)]
-    after
-      0 -> []
-    end
-  end
-
-  # Starts a worker and waits for its `ready` to reach the Dispatcher (the proxy
-  # forwards the cast). The Dispatcher may hand it work at once, so the test does not
-  # wait for the idle state: a worker can crash before anyone looks.
-  defp ready_worker(proxy, ref) do
-    pid = start_julia_worker(proxy, ref)
-    assert_receive {:wire, {:worker_ready, ^ref}}, @ready
-    pid
+    worker_dirs()
   end
 
   # Tests -----------------------------------------------------------------------
@@ -338,7 +170,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert db_node(a).status == :complete and db_node(b).status == :complete
     assert File.regular?(result_path(result_dir, db_node(a)))
 
-    assert :ok = PortTransport.stop_worker(@handle, ref, "recycled")
+    assert :ok = PortTransport.stop_worker(handle(), ref, "recycled")
 
     assert_receive {:wire, {:worker_exited, ^ref, "exit 0"}}, @long
     assert_receive {:DOWN, ^mon, :process, ^pid, :normal}, @long
@@ -356,7 +188,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
 
     # The worker reports its real build in `ready`, which is refused: one terminal
     # event, and the process is killed and reaped.
-    assert_receive {:wire, {:worker_exited, ^ref, "build mismatch"}}, @ready
+    assert_receive {:wire, {:worker_exited, ^ref, "build mismatch"}}, ready()
     refute_receive {:wire, {:worker_exited, ^ref, _}}, 500
 
     # No bundle was ever sent: the ticket is still queued, the node is untouched by
@@ -424,5 +256,28 @@ defmodule Veridian.Worker.JuliaE2ETest do
 
     assert db_node(k).attempts == 2
     assert Process.alive?(d)
+  end
+
+  test "stderr goes to the log file: a job's print is in the tail, and the OS process is the worker",
+       %{dir: dir} do
+    [p] = pending_nodes(80, 1)
+    input = input_file(dir, "print-tail.bin", "print-tail-bytes")
+    # No recycle after the job: a clean recycle removes the stderr file, by design.
+    {d, proxy} = start_dispatcher(bundle_size: 1, max_jobs_per_worker: 10)
+    ref = new_ref(:stderr_tail)
+    pid = ready_worker(proxy, ref)
+
+    # The default launch execs the worker through the stderr wrapper: same pid.
+    assert {:ok, cmdline} = File.read("/proc/#{Port.os_pid(pid)}/cmdline")
+    assert cmdline =~ "worker.jl"
+
+    assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{p, 0, spec("test:print", [input])}])
+    assert_receive {:settled, {^p, :settled}}, @long
+
+    file = Veridian.Worker.StderrLog.path(Path.join(dir, "logs"), ref)
+    tail = Port.log_tail(pid)
+
+    assert to_string(tail) =~ "printed by test:print",
+           "tail #{inspect(tail)}; file #{file}: #{inspect(File.read(file))}"
   end
 end

@@ -26,6 +26,8 @@ defmodule Veridian.DispatcherTest.FlakyLedger do
 
   def dispatch_each(ids), do: call(:dispatch_each, [ids], fn -> Ledger.dispatch_each(ids) end)
 
+  def recovery_set, do: call(:recovery_set, [], fn -> Ledger.recovery_set() end)
+
   def crash_bundle(items, opts),
     do: call(:crash_bundle, [items, opts], fn -> Ledger.crash_bundle(items, opts) end)
 
@@ -586,7 +588,7 @@ defmodule Veridian.DispatcherTest do
 
       # Test-only state change: the worker is stopped while the retry waits.
       :sys.replace_state(d, fn s ->
-        {:ok, core, _lost} = Veridian.Dispatch.worker_gone(s.core, :w1, "test")
+        {:ok, core, _charged} = Veridian.Dispatch.worker_gone(s.core, :w1, "test", :lost)
         %{s | core: core}
       end)
 
@@ -840,7 +842,7 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "worker exit" do
-    test "worker_exited charges and requeues every held ticket and stops the worker" do
+    test "worker_exited charges only the next ticket due when nothing runs; the reported one is requeued uncharged" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -849,7 +851,8 @@ defmodule Veridian.DispatcherTest do
       _ = Dispatcher.snapshot(d)
       assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
 
-      # ta is reported, tb is only assigned: both are held and both are charged.
+      # ta is reported (a bystander, uncharged), tb is only assigned and nothing is
+      # running: tb is the ticket due next, so it is the one charged.
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
@@ -858,15 +861,58 @@ defmodule Veridian.DispatcherTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_node(a).status == :computing and db_node(a).attempts == 1
       assert db_node(b).status == :computing and db_node(b).attempts == 2
-      refute Map.has_key?(snap.core.tickets, ta)
+      # The bystander keeps its ticket and is queued; the charged ticket is replaced.
+      assert %{phase: :queued, node: ^a} = Map.fetch!(snap.core.tickets, ta)
       refute Map.has_key?(snap.core.tickets, tb)
       queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.node
       assert Enum.sort(queued) == Enum.sort([a, b])
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
+    end
+
+    test "a process exit charges the running ticket only and requeues the others uncharged" do
+      %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+      Dispatcher.worker_exited(d, :w1, "killed")
+      _ = Dispatcher.snapshot(d)
+
+      snap = Dispatcher.snapshot(d)
+      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_node(b).status == :computing and db_node(b).attempts == 1
+      refute Map.has_key?(snap.core.tickets, ta)
+      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      assert FakeTransport.stopped(t) == [{:w1, "killed"}]
+    end
+
+    test "a process exit with nothing started charges the ticket due next and no other" do
+      %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+
+      Dispatcher.worker_exited(d, :w1, "killed")
+      _ = Dispatcher.snapshot(d)
+
+      snap = Dispatcher.snapshot(d)
+      assert db_node(a).attempts == 2
+      assert db_node(b).attempts == 1
+      refute Map.has_key?(snap.core.tickets, ta)
+      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
     test "a node at its last attempt fails with no ticket when its worker exits" do
@@ -894,21 +940,46 @@ defmodule Veridian.DispatcherTest do
       assert FakeTransport.stopped(t) == [{:w1, "killed"}, {:w2, "killed"}]
     end
 
-    test "worker_lost behaves as worker_exited, with reason lost" do
+    test "a host loss with nothing started charges nobody and makes no ledger call" do
+      {:ok, _} = FlakyLedger.start_link()
+      %{d: d, transport: t} = start_dispatcher(ledger: FlakyLedger, bundle_size: 2)
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+
+      Dispatcher.worker_lost(d, :w1)
+      _ = Dispatcher.snapshot(d)
+
+      snap = Dispatcher.snapshot(d)
+      assert db_node(a).attempts == 1 and db_node(b).attempts == 1
+      assert Enum.sort(queued_ids(snap)) == Enum.sort([ta, tb])
+      assert FlakyLedger.calls(:crash_bundle) == []
+      assert FakeTransport.stopped(t) == [{:w1, "lost"}]
+      assert snap.core.workers.w1.lifecycle == :stopped
+    end
+
+    test "a host loss with a running ticket charges that ticket only" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
       _ = Dispatcher.snapshot(d)
-      assert {:ok, [_, _]} = Dispatcher.assign(d, :w1)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
 
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
       Dispatcher.worker_lost(d, :w1)
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).attempts == 2 and db_node(b).attempts == 2
-      assert length(queued_ids(snap)) == 2
+      assert db_node(a).attempts == 2
+      assert db_node(b).attempts == 1
+      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      refute Map.has_key?(snap.core.tickets, ta)
       assert FakeTransport.stopped(t) == [{:w1, "lost"}]
     end
 
@@ -1234,7 +1305,7 @@ defmodule Veridian.DispatcherTest do
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
-    test "a worker exit while a commit retry is pending crashes the reported tickets and drops the retry" do
+    test "a worker exit while a commit retry is pending requeues the reported tickets uncharged and drops the retry" do
       {:ok, _} = FlakyLedger.start_link()
 
       %{d: d, clock: c, transport: t} =
@@ -1276,9 +1347,11 @@ defmodule Veridian.DispatcherTest do
       Dispatcher.worker_exited(d, :w1, "killed")
       snap = Dispatcher.snapshot(d)
 
+      # Nothing of w1 is running or assigned, so the exit charges nobody: a and b
+      # are reported bystanders, requeued uncharged.
       assert snap.failures == %{}
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
-      assert db_node(b).status == :computing and db_node(b).attempts == 2
+      assert db_node(a).status == :computing and db_node(a).attempts == 1
+      assert db_node(b).status == :computing and db_node(b).attempts == 1
       assert db_node(x).status == :computing and db_node(x).attempts == 2
       assert db_node(y).status == :computing and db_node(y).attempts == 1
       assert Enum.sort(Enum.map(queued_tickets(snap), & &1.node)) == Enum.sort([a, b, x, y])
@@ -1342,5 +1415,198 @@ defmodule Veridian.DispatcherTest do
 
   defp queued_ids(snap) do
     for {id, t} <- snap.core.tickets, t.phase == :queued, do: id
+  end
+
+  # Nodes `from..` bound and dispatched: computing, one attempt each.
+  defp computing_nodes(from, count) do
+    calcs = pending_nodes(from, count)
+    Enum.each(calcs, fn c -> {:ok, _} = Ledger.dispatch(c) end)
+    calcs
+  end
+
+  # A complete node whose payload is purged and recomputed: one recomputation in flight.
+  defp recomputing_node(n) do
+    a = calc(n)
+    req = Ecto.UUID.generate()
+    step = Ecto.UUID.generate()
+    {:ok, :ok} = Ledger.submit(req, %{step => []})
+    {:ok, :created} = Ledger.bind(step, a, @as_of)
+    {:ok, _} = Ledger.dispatch(a)
+    {:ok, _} = Ledger.succeed(a, result_for(a))
+    {:ok, _} = Ledger.step_done(step)
+    {:ok, _} = Ledger.cool(a)
+    {:ok, _} = Ledger.purge(a)
+    {:ok, _} = Ledger.rerun(a)
+    a
+  end
+
+  defp recipe, do: fn _calc, _purpose -> {:ok, valid_spec(), 0} end
+
+  describe "recovery after a restart (open question b)" do
+    test "a restart requeues the computing nodes uncharged, with no ledger write; a worker takes them" do
+      {:ok, _} = FlakyLedger.start_link()
+      [a, b] = computing_nodes(90, 2)
+
+      %{d: d, transport: t} =
+        start_dispatcher(ledger: FlakyLedger, recover: true, recipe: recipe())
+
+      snap = Dispatcher.snapshot(d)
+      assert MapSet.new(queued_nodes(snap)) == MapSet.new([a, b])
+      assert snap.needs_recipe == %{}
+
+      assert FlakyLedger.calls(:recovery_set) == [[]]
+      assert FlakyLedger.calls(:dispatch_each) == []
+      assert FlakyLedger.calls(:crash_bundle) == []
+      assert FlakyLedger.calls(:commit_bundle) == []
+
+      assert db_node(a).status == :computing and db_node(a).attempts == 1
+      assert db_node(b).status == :computing and db_node(b).attempts == 1
+
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      assert {:ok, [_, _]} = Dispatcher.assign(d, :w1)
+      assert [{:w1, jobs}] = FakeTransport.sent(t)
+      assert MapSet.new(Enum.map(jobs, & &1.calc_id)) == MapSet.new([a, b])
+      assert db_node(a).attempts == 1 and db_node(b).attempts == 1
+    end
+
+    test "a node without a recipe waits in needs_recipe; enqueue with its spec queues it as a retry" do
+      {:ok, _} = FlakyLedger.start_link()
+      [a, b] = computing_nodes(100, 2)
+      %{d: d} = start_dispatcher(ledger: FlakyLedger, recover: true)
+
+      snap = Dispatcher.snapshot(d)
+      assert snap.core.tickets == %{}
+      assert snap.needs_recipe == %{a => :computation, b => :computation}
+
+      # The enqueue is answered without the ledger: the node is already computing.
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, valid_spec()}])
+      snap = Dispatcher.snapshot(d)
+      assert queued_nodes(snap) == [a]
+      assert snap.needs_recipe == %{b => :computation}
+      assert FlakyLedger.calls(:dispatch_each) == []
+      assert FlakyLedger.calls(:commit_bundle) == []
+      assert FlakyLedger.calls(:crash_bundle) == []
+
+      assert db_node(a).status == :computing and db_node(a).attempts == 1
+      assert db_node(b).status == :computing and db_node(b).attempts == 1
+    end
+
+    test "pending, complete and failed nodes are not requeued" do
+      {:ok, _} = FlakyLedger.start_link()
+      [pending] = pending_nodes(110, 1)
+      [done] = computing_nodes(111, 1)
+      {:ok, _} = Ledger.succeed(done, result_for(done))
+      [failed] = computing_nodes(112, 1)
+      {:ok, _} = Ledger.reject(failed)
+      [running] = computing_nodes(113, 1)
+
+      %{d: d} = start_dispatcher(ledger: FlakyLedger, recover: true, recipe: recipe())
+
+      snap = Dispatcher.snapshot(d)
+      assert queued_nodes(snap) == [running]
+      assert snap.needs_recipe == %{}
+      assert db_node(pending).status == :pending
+      assert db_node(done).status == :complete
+      assert db_node(failed).status == :failed
+    end
+
+    test "ticket ids after a restart are greater than the ids before it" do
+      [a] = pending_nodes(120, 1)
+      %{d: d1} = start_dispatcher()
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d1, [{a, 0}])
+      before = Map.keys(Dispatcher.snapshot(d1).core.tickets)
+      GenServer.stop(d1)
+
+      %{d: d2} = start_dispatcher(recover: true, recipe: recipe())
+      [recovered] = Map.keys(Dispatcher.snapshot(d2).core.tickets)
+      assert recovered > Enum.max(before)
+
+      [b] = pending_nodes(121, 1)
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d2, [{b, 0}])
+
+      fresh =
+        Dispatcher.snapshot(d2).core.tickets |> Map.keys() |> Enum.reject(&(&1 == recovered))
+
+      assert [newest] = fresh
+      assert newest > recovered
+    end
+
+    test "recovery queues by the recipe's priority, not by the digest order of the nodes" do
+      {:ok, _} = FlakyLedger.start_link()
+      [a, b] = computing_nodes(160, 2)
+      [lo, hi] = Enum.sort_by([a, b], & &1.digest)
+      recipe = fn calc, _purpose -> {:ok, valid_spec(), if(calc == hi, do: 5, else: 1)} end
+
+      %{d: d, transport: t} =
+        start_dispatcher(ledger: FlakyLedger, recover: true, recipe: recipe, bundle_size: 1)
+
+      snap = Dispatcher.snapshot(d)
+      priorities = for {_id, tk} <- snap.core.tickets, into: %{}, do: {tk.node, tk.priority}
+      assert priorities == %{hi => 5, lo => 1}
+
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      assert {:ok, [_]} = Dispatcher.assign(d, :w1)
+      assert [{:w1, [job]}] = FakeTransport.sent(t)
+      assert job.calc_id == hi
+    end
+
+    test "a malformed recipe answer is held in needs_recipe and alerted; a later enqueue still attaches" do
+      {:ok, _} = FlakyLedger.start_link()
+      [a, b] = computing_nodes(170, 2)
+      recipe = fn calc, _purpose -> if calc == a, do: :bogus, else: {:ok, valid_spec(), 0} end
+      %{d: d} = start_dispatcher(ledger: FlakyLedger, recover: true, recipe: recipe)
+
+      snap = Dispatcher.snapshot(d)
+      assert queued_nodes(snap) == [b]
+      assert snap.needs_recipe == %{a => :computation}
+      assert_received {:alert, {:bad_recipe, ^a, :bogus}}
+
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, valid_spec()}])
+      snap = Dispatcher.snapshot(d)
+      assert MapSet.new(queued_nodes(snap)) == MapSet.new([a, b])
+      assert snap.needs_recipe == %{}
+      assert FlakyLedger.calls(:dispatch_each) == []
+    end
+
+    test "recover: false (the default) requeues nothing and asks the ledger nothing" do
+      {:ok, _} = FlakyLedger.start_link()
+      [_a] = computing_nodes(130, 1)
+      %{d: d} = start_dispatcher(ledger: FlakyLedger)
+
+      snap = Dispatcher.snapshot(d)
+      assert snap.core.tickets == %{}
+      assert snap.needs_recipe == %{}
+      assert FlakyLedger.calls(:recovery_set) == []
+    end
+
+    test "a recomputation in flight is requeued as a recomputation, and its answer commits" do
+      {:ok, _} = FlakyLedger.start_link()
+      a = recomputing_node(140)
+
+      %{d: d, transport: t} =
+        start_dispatcher(ledger: FlakyLedger, recover: true, recipe: recipe())
+
+      snap = Dispatcher.snapshot(d)
+      assert [ticket] = Map.values(snap.core.tickets)
+      assert ticket.purpose == :recomputation and ticket.node == a
+      assert ticket.payload == valid_spec()
+      assert db_node(a).remat_in_flight == 1
+
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      assert {:ok, [tid]} = Dispatcher.assign(d, :w1)
+      assert [{:w1, [%{purpose: :recomputation}]}] = FakeTransport.sent(t)
+
+      Dispatcher.report_started(d, :w1, tid)
+      Dispatcher.report_success(d, :w1, tid, :ref, result_for(a))
+      _ = Dispatcher.snapshot(d)
+
+      # The same result hash: the recomputation answers "same", the flight ends.
+      assert db_node(a).remat_in_flight == 0
+      assert db_node(a).status == :complete
+      assert length(FlakyLedger.calls(:commit_bundle)) == 1
+    end
   end
 end

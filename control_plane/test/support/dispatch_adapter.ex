@@ -181,27 +181,25 @@ defmodule Veridian.Test.DispatchAdapter do
     end
   end
 
+  # The process exits and the control plane learns of it at once (WorkerExited).
+  # The fake worker side is cleared; the core charges the culprit.
   def apply_action!(s, "procDies", %{w: w}) do
-    if not s.alive[w], do: raise("procDies(#{w}) of a dead process")
+    if not (s.alive[w] and live?(s, w)), do: raise("procDies(#{w}) is not enabled")
 
-    %{
+    s = %{
       s
       | alive: Map.put(s.alive, w, false),
         held: Map.put(s.held, w, MapSet.new()),
         run: Map.put(s.run, w, -1)
     }
+
+    gone(s, w, "exit", :exit)
   end
 
-  # Heartbeat timeout: the code declares the worker stopped and hands back its
-  # tickets (assigned and reported). The fake worker side is left as it is.
+  # Heartbeat timeout: the code declares the worker lost (the process may still
+  # run). The fake worker side is left as it is.
   def apply_action!(s, "declareLost", %{w: w}) do
-    case Dispatch.worker_gone(s.d, w, "lost") do
-      {:ok, d, tickets} ->
-        Enum.reduce(tickets, %{s | d: d}, fn t, acc -> lose(acc, t.node) end)
-
-      {:error, reason} ->
-        raise "declareLost(#{w}) refused: #{inspect(reason)}"
-    end
+    gone(s, w, "lost", :lost)
   end
 
   # A charged ticket: one attempt and one blame for its node (ghost `blamed`).
@@ -215,6 +213,29 @@ defmodule Veridian.Test.DispatchAdapter do
       id = s.next_id
       {:ok, d} = Dispatch.enqueue(s.d, id, n, :computation, -n)
       %{s | d: d, next_id: id + 1, graph: Map.put(s.graph, n, g)}
+    end
+  end
+
+  # A process exit or a host loss: the core charges the culprit only and requeues
+  # the worker's other assigned and reported tickets in place, uncharged (D-094).
+  # Those nodes lose their worker in the graph, as the model's nodeWorker does.
+  defp gone(s, w, reason, mode) do
+    held =
+      for {_id, t} <- s.d.tickets,
+          t.worker == w and t.phase in [:assigned, :reported],
+          do: t.node
+
+    case Dispatch.worker_gone(s.d, w, reason, mode) do
+      {:ok, d, charged} ->
+        graph =
+          Enum.reduce(held, s.graph, fn n, g ->
+            Map.update!(g, n, &%{&1 | worker: ""})
+          end)
+
+        Enum.reduce(charged, %{s | d: d, graph: graph}, fn t, acc -> lose(acc, t.node) end)
+
+      {:error, error} ->
+        raise "#{reason} of #{w} refused: #{inspect(error)}"
     end
   end
 
@@ -268,16 +289,22 @@ defmodule Veridian.Test.DispatchAdapter do
   @doc "Every action with arguments, for traces without action names."
   @spec candidates() :: [{String.t(), map()}]
   def candidates do
+    # A timeout and a host loss that charge the same running ticket leave the same
+    # state, so the inference cannot tell them apart: the timeouts come first, so a
+    # timeout is named as one (the state is the same whichever name is given).
+    timeouts =
+      for a <- ~w(computeTimeout startTimeout), w <- @workers, n <- @nodes, do: {a, %{w: w, n: n}}
+
     per_worker =
       for a <- ~w(takeBundle commitBundle procDies declareLost), w <- @workers, do: {a, %{w: w}}
 
     per_node =
-      for a <- ~w(workerFinishes receive workerStarts receiveStarted computeTimeout startTimeout),
+      for a <- ~w(workerFinishes receive workerStarts receiveStarted),
           w <- @workers,
           n <- @nodes,
           do: {a, %{w: w, n: n}}
 
-    per_worker ++ per_node
+    timeouts ++ per_worker ++ per_node
   end
 
   @doc "The model's variables, projected from the real state, in the shape of a decoded ITF state."

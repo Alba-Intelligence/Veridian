@@ -234,9 +234,10 @@ rule HostDownReported {
     ensures: HostLostDeclared(host: host, reason: "host down reported")
 }
 
--- Host crash or network partition: every job on it is treated as crashed
--- (the graph retries elsewhere, node by node); nothing outside that host is
--- affected.
+-- Host crash or network partition: each worker on it loses its running ticket,
+-- the one charged (the graph retries elsewhere, node by node); a worker that has
+-- started nothing charges nobody. Its other tickets are queued again (07d
+-- WorkerDies). Nothing outside that host is affected.
 rule HostLost {
     -- model: bundled_dispatch.declareLost
     when: HostLostDeclared(host, reason)
@@ -245,7 +246,17 @@ rule HostLost {
         host.presence = gone
         host.left_at = now
         for w in host.live_workers:
-            disp/WorkerGone(worker: w, reason: reason)
+            disp/WorkerGone(worker: w, reason: reason, culprit: running(w))
+}
+
+-- A host declared lost may still be alive (a false alarm). It never returns as
+-- that host (D-102): its supervisor is ordered to kill all its workers and may
+-- join again as a new host. WorkerStarts (07) already refuses a worker spawned
+-- on a host that is not serving.
+rule LostHostFenced {
+    when: HostHeartbeat(supervisor, host)
+    requires: host.presence = gone
+    ensures: HostFenceOrdered(supervisor: supervisor, host: host)
 }
 
 ------------------------------------------------------------
@@ -282,6 +293,7 @@ surface Supervision {
         QueuePressureObserved(supervisor, queued, capacity)
         IdleCapacityObserved(supervisor, host)
         disp/WorkerExited(supervisor, worker, reason)
+        disp/ControlPlaneStarted()
         WorkerOverMemory(supervisor, worker, rss_mb)
 
     contracts:

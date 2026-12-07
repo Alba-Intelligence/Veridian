@@ -21,7 +21,7 @@ defmodule Veridian.DispatcherReplayTest do
 
   test "the fixtures are present" do
     assert length(@random_traces) == 20, "run veridian-traces"
-    assert length(@scenarios) == 3, "run veridian-traces"
+    assert length(@scenarios) == 7, "run veridian-traces"
     assert length(Traces.dispatch_mutant_traces()) == 1, "run veridian-traces"
   end
 

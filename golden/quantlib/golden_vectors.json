@@ -1,0 +1,1409 @@
+{
+  "generator": "QuantLib C++ via nixpkgs",
+  "quantlib_version": "1.44",
+  "decision": "D-049",
+  "status": "for review; not accepted as golden until the user signs off",
+  "as_of": "2026-11-16",
+  "cases": [
+  {
+    "id": "irs_5y_flat_near_par",
+    "spec": "09-irs-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["single-curve: the overnight index forecasts on the discount curve", "both legs annual, Actual/360, Following, no payment lag, no lookback", "overnight leg compounded in arrears (QuantLib default)", "cashflows paying on as_of are included"],
+    "inputs": {
+      "direction": "payer (pays fixed)",
+      "notional": 10000000,
+      "fixed_rate": 0.0304,
+      "start": "2026-11-16",
+      "end": "2031-11-17",
+      "curve": {
+      "name": "flat_3pct",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.029999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.029999999999999999
+      }
+    ]
+    }
+    },
+    "expected": {
+      "npv": -16833.634872982977,
+      "fair_rate": 0.030037362612760226,
+      "fixed_leg_npv": -1411168.6167657117,
+      "overnight_leg_npv": 1394334.9818927287,
+      "fixed_leg_bps": -4642.0020288345713,
+      "fixed_cashflows": [
+        {
+          "accrual_start": "2026-11-16",
+          "accrual_end": "2026-11-17",
+          "payment_date": "2026-11-17",
+          "year_fraction": 0.0027777777777777779,
+          "amount": 844.44444444553574,
+          "discount_factor": 0.99991781159682991,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "payment_date": "2027-11-17",
+          "year_fraction": 1.0138888888888888,
+          "amount": 308222.22222222306,
+          "discount_factor": 0.97036577417974235,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "payment_date": "2028-11-17",
+          "year_fraction": 1.0166666666666666,
+          "amount": 309066.6666666664,
+          "discount_factor": 0.94160973569945072,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "payment_date": "2029-11-19",
+          "year_fraction": 1.0194444444444444,
+          "amount": 309911.11111111194,
+          "discount_factor": 0.91363076413156663,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0111111111111111,
+          "amount": 307377.77777777752,
+          "discount_factor": 0.88670177096663316,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "amount": 307377.77777777752,
+          "discount_factor": 0.86056650181072691,
+          "occurred": false
+        }
+      ],
+      "overnight_cashflows": [
+        {
+          "accrual_start": "2026-11-16",
+          "accrual_end": "2026-11-17",
+          "payment_date": "2026-11-17",
+          "year_fraction": 0.0027777777777777779,
+          "rate": 0.029590257117213525,
+          "discount_factor": 0.99991781159682991
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "payment_date": "2027-11-17",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.0300373485568932,
+          "discount_factor": 0.97036577417974235
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "payment_date": "2028-11-17",
+          "year_fraction": 1.0166666666666666,
+          "rate": 0.030038589174517218,
+          "discount_factor": 0.94160973569945072
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "payment_date": "2029-11-19",
+          "year_fraction": 1.0194444444444444,
+          "rate": 0.030039829860292192,
+          "discount_factor": 0.91363076413156663
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.030036108007416126,
+          "discount_factor": 0.88670177096663316
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.030036108007416126,
+          "discount_factor": 0.86056650181072691
+        }
+      ]
+    }
+  },
+  {
+    "id": "irs_5y_term_off_market",
+    "spec": "09-irs-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["single-curve: the overnight index forecasts on the discount curve", "both legs annual, Actual/360, Following, no payment lag, no lookback", "overnight leg compounded in arrears (QuantLib default)", "cashflows paying on as_of are included"],
+    "inputs": {
+      "direction": "payer (pays fixed)",
+      "notional": 10000000,
+      "fixed_rate": 0.035000000000000003,
+      "start": "2026-11-16",
+      "end": "2031-11-17",
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "npv": -99272.409099637764,
+      "fair_rate": 0.032857696528945331,
+      "fixed_leg_npv": -1621868.4072694783,
+      "overnight_leg_npv": 1522595.9981698405,
+      "fixed_leg_bps": -4633.909735055654,
+      "fixed_cashflows": [
+        {
+          "accrual_start": "2026-11-16",
+          "accrual_end": "2026-11-17",
+          "payment_date": "2026-11-17",
+          "year_fraction": 0.0027777777777777779,
+          "amount": 972.22222222193011,
+          "discount_factor": 0.99993150919491736,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "payment_date": "2027-11-17",
+          "year_fraction": 1.0138888888888888,
+          "amount": 354861.11111111107,
+          "discount_factor": 0.9752350966033807,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "payment_date": "2028-11-17",
+          "year_fraction": 1.0166666666666666,
+          "amount": 355833.33333333302,
+          "discount_factor": 0.94538542854900287,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "payment_date": "2029-11-19",
+          "year_fraction": 1.0194444444444444,
+          "amount": 356805.55555555492,
+          "discount_factor": 0.91451469368730431,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0111111111111111,
+          "amount": 353888.88888888917,
+          "discount_factor": 0.88195411470278362,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "amount": 353888.88888888917,
+          "discount_factor": 0.84774040018301589,
+          "occurred": false
+        }
+      ],
+      "overnight_cashflows": [
+        {
+          "accrual_start": "2026-11-16",
+          "accrual_end": "2026-11-17",
+          "payment_date": "2026-11-17",
+          "year_fraction": 0.0027777777777777779,
+          "rate": 0.024658378701953865,
+          "discount_factor": 0.99993150919491736
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "payment_date": "2027-11-17",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.024976649891468101,
+          "discount_factor": 0.9752350966033807
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "payment_date": "2028-11-17",
+          "year_fraction": 1.0166666666666666,
+          "rate": 0.031056464746740526,
+          "discount_factor": 0.94538542854900287
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "payment_date": "2029-11-19",
+          "year_fraction": 1.0194444444444444,
+          "rate": 0.033112556817702483,
+          "discount_factor": 0.91451469368730431
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.036512977134987891,
+          "discount_factor": 0.88195411470278362
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.039915214171260475,
+          "discount_factor": 0.84774040018301589
+        }
+      ]
+    }
+  },
+  {
+    "id": "irs_5y_seasoned_with_fixings",
+    "spec": "09-irs-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["single-curve: the overnight index forecasts on the discount curve", "both legs annual, Actual/360, Following, no payment lag, no lookback", "overnight leg compounded in arrears (QuantLib default)", "cashflows paying on as_of are included", "constant past fixing of 3.1% on every valid SOFR fixing date; the index calendar is SOFR's, the swap schedule is TARGET"],
+    "inputs": {
+      "direction": "payer (pays fixed)",
+      "notional": 10000000,
+      "fixed_rate": 0.032000000000000001,
+      "start": "2026-05-18",
+      "end": "2031-05-19",
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "npv": -268.29730400023982,
+      "fair_rate": 0.031994302817517445,
+      "fixed_leg_npv": -1506975.3784949284,
+      "overnight_leg_npv": 1506707.0811909281,
+      "fixed_leg_bps": -4709.2980577966518,
+      "fixed_cashflows": [
+        {
+          "accrual_start": "2026-05-18",
+          "accrual_end": "2026-05-19",
+          "payment_date": "2026-05-19",
+          "year_fraction": 0.0027777777777777779,
+          "amount": 888.88888888805081,
+          "discount_factor": null,
+          "occurred": true
+        },
+        {
+          "accrual_start": "2026-05-19",
+          "accrual_end": "2027-05-19",
+          "payment_date": "2027-05-19",
+          "year_fraction": 1.0138888888888888,
+          "amount": 324444.44444444496,
+          "discount_factor": 0.98747634223321412,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2027-05-19",
+          "accrual_end": "2028-05-19",
+          "payment_date": "2028-05-19",
+          "year_fraction": 1.0166666666666666,
+          "amount": 325333.33333333302,
+          "discount_factor": 0.96083151371843034,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2028-05-19",
+          "accrual_end": "2029-05-21",
+          "payment_date": "2029-05-21",
+          "year_fraction": 1.0194444444444444,
+          "amount": 326222.2222222233,
+          "discount_factor": 0.93008712232955748,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2029-05-21",
+          "accrual_end": "2030-05-20",
+          "payment_date": "2030-05-20",
+          "year_fraction": 1.0111111111111111,
+          "amount": 323555.55555555469,
+          "discount_factor": 0.89845874650581969,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2030-05-20",
+          "accrual_end": "2031-05-19",
+          "payment_date": "2031-05-19",
+          "year_fraction": 1.0111111111111111,
+          "amount": 323555.55555555469,
+          "discount_factor": 0.86503611057049445,
+          "occurred": false
+        }
+      ],
+      "overnight_cashflows": [
+        {
+          "accrual_start": "2026-05-18",
+          "accrual_end": "2026-05-19",
+          "payment_date": "2026-05-19",
+          "year_fraction": 0.0027777777777777779,
+          "rate": 0.030999999999963279,
+          "discount_factor": null
+        },
+        {
+          "accrual_start": "2026-05-19",
+          "accrual_end": "2027-05-19",
+          "payment_date": "2027-05-19",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.028196885748003459,
+          "discount_factor": 0.98747634223321412
+        },
+        {
+          "accrual_start": "2027-05-19",
+          "accrual_end": "2028-05-19",
+          "payment_date": "2028-05-19",
+          "year_fraction": 1.0166666666666666,
+          "rate": 0.027276403482961301,
+          "discount_factor": 0.96083151371843034
+        },
+        {
+          "accrual_start": "2028-05-19",
+          "accrual_end": "2029-05-21",
+          "payment_date": "2029-05-21",
+          "year_fraction": 1.0194444444444444,
+          "rate": 0.032424904484206665,
+          "discount_factor": 0.93008712232955748
+        },
+        {
+          "accrual_start": "2029-05-21",
+          "accrual_end": "2030-05-20",
+          "payment_date": "2030-05-20",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.034816079620683553,
+          "discount_factor": 0.89845874650581969
+        },
+        {
+          "accrual_start": "2030-05-20",
+          "accrual_end": "2031-05-19",
+          "payment_date": "2031-05-19",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.038212687098056655,
+          "discount_factor": 0.86503611057049445
+        }
+      ]
+    }
+  },
+  {
+    "id": "bond_5y_annual_risk_free",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["cashflows paying on as_of are included", "yield: compounded at the coupon frequency on the bond day count, from the clean price (convention and edition are an open question in spec 17)", "survival-weighted PV multiplies each cashflow by DF times survival; no recovery value on default is added (spec 17 leaves recovery to the credit curve object for spec 11)", "flat hazard rate, Actual/365 Fixed"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.040000000000000001,
+      "frequency": "annual",
+      "issue": "2025-11-17",
+      "maturity": "2031-11-17",
+      "day_count": "Actual/Actual ISMA",
+      "business_day": "Following, TARGET",
+      "settlement_days": 0,
+      "hazard_rate_flat": 0,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "risk_free_dirty_pv_per_100": 107.03308498998322,
+      "risk_free_clean_price_per_100": 103.04404389409282,
+      "accrued_per_100": 3.9890410958903999,
+      "yield_compounded_at_coupon_frequency": 0.033293544654165785,
+      "cashflows": [
+        {
+          "accrual_start": "2025-11-17",
+          "accrual_end": "2026-11-17",
+          "year_fraction": 1,
+          "payment_date": "2026-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.99993150919491736
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "year_fraction": 1,
+          "payment_date": "2027-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.9752350966033807
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "year_fraction": 1,
+          "payment_date": "2028-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.94538542854900287
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "year_fraction": 1,
+          "payment_date": "2029-11-19",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.91451469368730431
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "year_fraction": 1,
+          "payment_date": "2030-11-18",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.88195411470278362
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "year_fraction": 1,
+          "payment_date": "2031-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.84774040018301589
+        },
+        {
+          "payment_date": "2031-11-17",
+          "kind": "redemption",
+          "amount": 100,
+          "discount_factor": 0.84774040018301589
+        }
+      ]
+    }
+  },
+  {
+    "id": "bond_5y_annual_zero_hazard_property",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["cashflows paying on as_of are included", "yield: compounded at the coupon frequency on the bond day count, from the clean price (convention and edition are an open question in spec 17)", "survival-weighted PV multiplies each cashflow by DF times survival; no recovery value on default is added (spec 17 leaves recovery to the credit curve object for spec 11)", "flat hazard rate, Actual/365 Fixed"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.040000000000000001,
+      "frequency": "annual",
+      "issue": "2025-11-17",
+      "maturity": "2031-11-17",
+      "day_count": "Actual/Actual ISMA",
+      "business_day": "Following, TARGET",
+      "settlement_days": 0,
+      "hazard_rate_flat": 0,
+      "curve": {
+      "name": "flat_3pct",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.029999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.029999999999999999
+      }
+    ]
+    }
+    },
+    "expected": {
+      "risk_free_dirty_pv_per_100": 108.34781961461252,
+      "risk_free_clean_price_per_100": 104.35877851872213,
+      "accrued_per_100": 3.9890410958903999,
+      "yield_compounded_at_coupon_frequency": 0.030474000260133759,
+      "cashflows": [
+        {
+          "accrual_start": "2025-11-17",
+          "accrual_end": "2026-11-17",
+          "year_fraction": 1,
+          "payment_date": "2026-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.99991781159682991
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "year_fraction": 1,
+          "payment_date": "2027-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.97036577417974235
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "year_fraction": 1,
+          "payment_date": "2028-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.94160973569945072
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "year_fraction": 1,
+          "payment_date": "2029-11-19",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.91363076413156663
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "year_fraction": 1,
+          "payment_date": "2030-11-18",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.88670177096663316
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "year_fraction": 1,
+          "payment_date": "2031-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.86056650181072691
+        },
+        {
+          "payment_date": "2031-11-17",
+          "kind": "redemption",
+          "amount": 100,
+          "discount_factor": 0.86056650181072691
+        }
+      ]
+    }
+  },
+  {
+    "id": "bond_5y_annual_credit_2pct",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["cashflows paying on as_of are included", "yield: compounded at the coupon frequency on the bond day count, from the clean price (convention and edition are an open question in spec 17)", "survival-weighted PV multiplies each cashflow by DF times survival; no recovery value on default is added (spec 17 leaves recovery to the credit curve object for spec 11)", "flat hazard rate, Actual/365 Fixed"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.040000000000000001,
+      "frequency": "annual",
+      "issue": "2025-11-17",
+      "maturity": "2031-11-17",
+      "day_count": "Actual/Actual ISMA",
+      "business_day": "Following, TARGET",
+      "settlement_days": 0,
+      "hazard_rate_flat": 0.02,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "risk_free_dirty_pv_per_100": 107.03308498998322,
+      "risk_free_clean_price_per_100": 103.04404389409282,
+      "accrued_per_100": 3.9890410958903999,
+      "yield_compounded_at_coupon_frequency": 0.033293544654165785,
+      "survival_weighted_dirty_pv_per_100": 97.922436376534733,
+      "survival_weighted_clean_per_100": 93.933395280644334,
+      "cashflows": [
+        {
+          "accrual_start": "2025-11-17",
+          "accrual_end": "2026-11-17",
+          "year_fraction": 1,
+          "payment_date": "2026-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.99993150919491736,
+          "survival_probability": 0.99994520698064437
+        },
+        {
+          "accrual_start": "2026-11-17",
+          "accrual_end": "2027-11-17",
+          "year_fraction": 1,
+          "payment_date": "2027-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.9752350966033807,
+          "survival_probability": 0.98014496526187644
+        },
+        {
+          "accrual_start": "2027-11-17",
+          "accrual_end": "2028-11-17",
+          "year_fraction": 1,
+          "payment_date": "2028-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.94538542854900287,
+          "survival_probability": 0.96068415292820497
+        },
+        {
+          "accrual_start": "2028-11-17",
+          "accrual_end": "2029-11-19",
+          "year_fraction": 1,
+          "payment_date": "2029-11-19",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.91451469368730431,
+          "survival_probability": 0.94155814205897703
+        },
+        {
+          "accrual_start": "2029-11-19",
+          "accrual_end": "2030-11-18",
+          "year_fraction": 1,
+          "payment_date": "2030-11-18",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.88195411470278362,
+          "survival_probability": 0.92296461370532601
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "year_fraction": 1,
+          "payment_date": "2031-11-17",
+          "kind": "coupon",
+          "amount": 4.0000000000000036,
+          "discount_factor": 0.84774040018301589,
+          "survival_probability": 0.90473826320421002
+        },
+        {
+          "payment_date": "2031-11-17",
+          "kind": "redemption",
+          "amount": 100,
+          "discount_factor": 0.84774040018301589,
+          "survival_probability": 0.90473826320421002
+        }
+      ]
+    }
+  },
+  {
+    "id": "bond_3y_semiannual_credit_1pct",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["cashflows paying on as_of are included", "yield: compounded at the coupon frequency on the bond day count, from the clean price (convention and edition are an open question in spec 17)", "survival-weighted PV multiplies each cashflow by DF times survival; no recovery value on default is added (spec 17 leaves recovery to the credit curve object for spec 11)", "flat hazard rate, Actual/365 Fixed"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.035000000000000003,
+      "frequency": "semiannual",
+      "issue": "2025-11-17",
+      "maturity": "2029-11-16",
+      "day_count": "Actual/Actual ISMA",
+      "business_day": "Following, TARGET",
+      "settlement_days": 0,
+      "hazard_rate_flat": 0.01,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "risk_free_dirty_pv_per_100": 101.47834807018937,
+      "risk_free_clean_price_per_100": 101.47834807018937,
+      "accrued_per_100": 0,
+      "yield_compounded_at_coupon_frequency": 0.029811914708682431,
+      "survival_weighted_dirty_pv_per_100": 98.601404049172345,
+      "survival_weighted_clean_per_100": 98.601404049172345,
+      "cashflows": [
+        {
+          "accrual_start": "2025-11-17",
+          "accrual_end": "2026-05-18",
+          "year_fraction": 0.50273224043715847,
+          "payment_date": "2026-05-18",
+          "kind": "coupon",
+          "amount": 1.759562841530049,
+          "discount_factor": null,
+          "survival_probability": null
+        },
+        {
+          "accrual_start": "2026-05-18",
+          "accrual_end": "2026-11-16",
+          "year_fraction": 0.5,
+          "payment_date": "2026-11-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 1,
+          "survival_probability": 1
+        },
+        {
+          "accrual_start": "2026-11-16",
+          "accrual_end": "2027-05-17",
+          "year_fraction": 0.5,
+          "payment_date": "2027-05-17",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.98761162223056864,
+          "survival_probability": 0.99502610959397519
+        },
+        {
+          "accrual_start": "2027-05-17",
+          "accrual_end": "2027-11-16",
+          "year_fraction": 0.5,
+          "payment_date": "2027-11-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.97530991202833262,
+          "survival_probability": 0.99004983374916811
+        },
+        {
+          "accrual_start": "2027-11-16",
+          "accrual_end": "2028-05-16",
+          "year_fraction": 0.5,
+          "payment_date": "2028-05-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.96107635951465453,
+          "survival_probability": 0.98512543437959654
+        },
+        {
+          "accrual_start": "2028-05-16",
+          "accrual_end": "2028-11-16",
+          "year_fraction": 0.5,
+          "payment_date": "2028-11-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.9454666041634161,
+          "survival_probability": 0.98017181891645255
+        },
+        {
+          "accrual_start": "2028-11-16",
+          "accrual_end": "2029-05-16",
+          "year_fraction": 0.5,
+          "payment_date": "2029-05-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.93050778402198231,
+          "survival_probability": 0.97532327252959661
+        },
+        {
+          "accrual_start": "2029-05-16",
+          "accrual_end": "2029-11-16",
+          "year_fraction": 0.5,
+          "payment_date": "2029-11-16",
+          "kind": "coupon",
+          "amount": 1.7500000000000071,
+          "discount_factor": 0.91477539633180505,
+          "survival_probability": 0.97041894636385351
+        },
+        {
+          "payment_date": "2029-11-16",
+          "kind": "redemption",
+          "amount": 100,
+          "discount_factor": 0.91477539633180505,
+          "survival_probability": 0.97041894636385351
+        }
+      ]
+    }
+  },
+  {
+    "id": "callable_5y_bermudan_call_100",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["mean reversion and sigma are given, not calibrated to a swaption cube (spec 17 open question); the Veridian calibration is tested separately", "the lattice is risk-free: QuantLib's engine has no credit curve, so the credit-adjusted callable value has no golden vector; only the zero-credit case compares", "call prices are clean per 100 (QuantLib convention)", "straight-bond PV is the closed discounting on the same curve; the tree engine's own straight value differs by the lattice error, which spec 17 requires to be within tolerance"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.050000000000000003,
+      "frequency": "annual",
+      "issue": "2026-11-16",
+      "maturity": "2031-11-17",
+      "day_count": "30/360 Bond Basis",
+      "call_type": "Bermudan, issuer call",
+      "call_dates": ["2027-11-17", "2028-11-17", "2029-11-19"],
+      "call_price_clean_per_100": 100,
+      "hull_white_mean_reversion": 0.029999999999999999,
+      "hull_white_sigma": 0.01,
+      "lattice_steps": 100,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "callable_dirty_npv_per_100": 102.22380140076383,
+      "callable_clean_price_per_100": 102.22380140076385,
+      "straight_dirty_pv_per_100": 107.61345627556355,
+      "call_option_value_per_100": 5.3896548747997173,
+      "accrued_per_100": 0
+    }
+  },
+  {
+    "id": "callable_5y_bermudan_call_100_steps_400",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["mean reversion and sigma are given, not calibrated to a swaption cube (spec 17 open question); the Veridian calibration is tested separately", "the lattice is risk-free: QuantLib's engine has no credit curve, so the credit-adjusted callable value has no golden vector; only the zero-credit case compares", "call prices are clean per 100 (QuantLib convention)", "straight-bond PV is the closed discounting on the same curve; the tree engine's own straight value differs by the lattice error, which spec 17 requires to be within tolerance"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.050000000000000003,
+      "frequency": "annual",
+      "issue": "2026-11-16",
+      "maturity": "2031-11-17",
+      "day_count": "30/360 Bond Basis",
+      "call_type": "Bermudan, issuer call",
+      "call_dates": ["2027-11-17", "2028-11-17", "2029-11-19"],
+      "call_price_clean_per_100": 100,
+      "hull_white_mean_reversion": 0.029999999999999999,
+      "hull_white_sigma": 0.01,
+      "lattice_steps": 400,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "callable_dirty_npv_per_100": 102.2288028108201,
+      "callable_clean_price_per_100": 102.22880281082011,
+      "straight_dirty_pv_per_100": 107.61345627556355,
+      "call_option_value_per_100": 5.384653464743451,
+      "accrued_per_100": 0
+    }
+  },
+  {
+    "id": "callable_5y_call_far_above_par_worthless",
+    "spec": "17-bond-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["mean reversion and sigma are given, not calibrated to a swaption cube (spec 17 open question); the Veridian calibration is tested separately", "the lattice is risk-free: QuantLib's engine has no credit curve, so the credit-adjusted callable value has no golden vector; only the zero-credit case compares", "call prices are clean per 100 (QuantLib convention)", "straight-bond PV is the closed discounting on the same curve; the tree engine's own straight value differs by the lattice error, which spec 17 requires to be within tolerance"],
+    "inputs": {
+      "face": 100,
+      "coupon": 0.050000000000000003,
+      "frequency": "annual",
+      "issue": "2026-11-16",
+      "maturity": "2031-11-17",
+      "day_count": "30/360 Bond Basis",
+      "call_type": "Bermudan, issuer call",
+      "call_dates": ["2027-11-17", "2028-11-17", "2029-11-19"],
+      "call_price_clean_per_100": 1000,
+      "hull_white_mean_reversion": 0.029999999999999999,
+      "hull_white_sigma": 0.01,
+      "lattice_steps": 100,
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    }
+    },
+    "expected": {
+      "callable_dirty_npv_per_100": 107.61345627556346,
+      "callable_clean_price_per_100": 107.61345627556346,
+      "straight_dirty_pv_per_100": 107.61345627556355,
+      "call_option_value_per_100": 8.5265128291212022e-14,
+      "accrued_per_100": 0
+    }
+  },
+  {
+    "id": "eu_call_atm_no_div",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Black-Scholes-Merton closed form", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "european",
+      "spot": 100,
+      "strike": 100,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 0,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 11.348476825143516,
+      "delta": 0.59677178432052447,
+      "gamma": 0.015485876591701843,
+      "vega": 38.714691479254604,
+      "intrinsic": 0,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "eu_call_otm_no_div",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Black-Scholes-Merton closed form", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "european",
+      "spot": 100,
+      "strike": 110,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 0,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 7.255776345971058,
+      "delta": 0.44581549298709749,
+      "gamma": 0.015810276723293798,
+      "vega": 39.525691808234491,
+      "intrinsic": 0,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "eu_call_itm_yield_2pct",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Black-Scholes-Merton closed form", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "european",
+      "spot": 100,
+      "strike": 90,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0.02,
+      "volatility": 0.25,
+      "lattice_steps": 0,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 15.517514992455826,
+      "delta": 0.70692982768362178,
+      "gamma": 0.013170556559397657,
+      "vega": 32.926391398494118,
+      "intrinsic": 10,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_atm_no_div_steps_801",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Leisen-Reimer binomial lattice with the stated steps", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 100,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 801,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 11.34847606978853,
+      "delta": 0.5967427933717443,
+      "gamma": 0.015495800946100114,
+      "intrinsic": 0,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_atm_no_div_steps_201",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Leisen-Reimer binomial lattice with the stated steps", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 100,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 201,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 11.348464900947747,
+      "delta": 0.59665635824243612,
+      "gamma": 0.015525467728489461,
+      "intrinsic": 0,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_itm_yield_2pct_steps_801",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Leisen-Reimer binomial lattice with the stated steps", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 90,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0.02,
+      "volatility": 0.25,
+      "lattice_steps": 801,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 15.526242197238714,
+      "delta": 0.7077870849442125,
+      "gamma": 0.013268986477124557,
+      "intrinsic": 10,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_itm_yield_2pct_steps_201",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["Leisen-Reimer binomial lattice with the stated steps", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 90,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0.02,
+      "volatility": 0.25,
+      "lattice_steps": 201,
+      "present_value_of_cash_dividends": 0,
+      "cash_dividends": [
+      ]
+    },
+    "expected": {
+      "npv": 15.526102991569008,
+      "delta": 0.70754100732705327,
+      "gamma": 0.013319279527784439,
+      "intrinsic": 10,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "eu_call_cash_divs_escrowed",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["European with cash dividends: escrowed-dividend treatment (spot reduced by the present value of dividends), the treatment chosen in D-054", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "european",
+      "spot": 100,
+      "strike": 95,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 0,
+      "present_value_of_cash_dividends": 1.9702783848562513,
+      "cash_dividends": [
+        {
+          "ex_date": "2027-02-16",
+          "amount": 1
+        },
+        {
+          "ex_date": "2027-08-16",
+          "amount": 1
+        }
+      ]
+    },
+    "expected": {
+      "npv": 12.662286168437674,
+      "delta": 0.64452305586390957,
+      "gamma": 0.015198205612627087,
+      "intrinsic": 5,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_cash_divs_escrowed_lr_steps_801",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["American with cash dividends, escrowed treatment (D-054): Leisen-Reimer lattice started from the spot less the present value of the dividends; this is the reference for spec 18", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 95,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 801,
+      "present_value_of_cash_dividends": 1.9702783848562513,
+      "cash_dividends": [
+        {
+          "ex_date": "2027-02-16",
+          "amount": 1
+        },
+        {
+          "ex_date": "2027-08-16",
+          "amount": 1
+        }
+      ]
+    },
+    "expected": {
+      "npv": 12.662285496866554,
+      "delta": 0.64446597887915213,
+      "gamma": 0.015210603795980613,
+      "intrinsic": 5,
+      "discount_factor": 0.97044553354850815
+    }
+  },
+  {
+    "id": "am_call_cash_divs_spot_dividend_fd_crosscheck",
+    "spec": "18-equity-option-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["American with cash dividends, spot-dividend treatment: finite-difference engine, 400 time and 400 space steps. Not the treatment chosen in D-054; kept as a cross-method check of how much early exercise the escrowed lattice misses", "flat risk-free rate, flat dividend yield, flat volatility", "Actual/365 Fixed year fractions"],
+    "inputs": {
+      "type": "call",
+      "style": "american",
+      "spot": 100,
+      "strike": 95,
+      "expiry": "2027-11-16",
+      "time_to_expiry_years": 1,
+      "risk_free_rate_continuous": 0.029999999999999999,
+      "dividend_yield_continuous": 0,
+      "volatility": 0.25,
+      "lattice_steps": 0,
+      "present_value_of_cash_dividends": 1.9702783848562513,
+      "cash_dividends": [
+        {
+          "ex_date": "2027-02-16",
+          "amount": 1
+        },
+        {
+          "ex_date": "2027-08-16",
+          "amount": 1
+        }
+      ]
+    },
+    "expected": {
+      "npv": 12.80328835958084,
+      "delta": 0.64661030408946696,
+      "gamma": 0.015176118269028314,
+      "intrinsic": 5,
+      "discount_factor": 0.97044553354850815
+    }
+  }
+]
+}

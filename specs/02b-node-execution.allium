@@ -159,6 +159,7 @@ rule ComputationSucceeds {
 -- Infrastructure failure (crash, OOM kill, lost worker): retry while allowed.
 rule ComputationCrashes {
     -- model: calc_graph.crash
+    -- A lost worker crashes only its culprit; its other tickets are queued again (07d WorkerDies).
     when: ComputationCrashed(worker, node, reason, log_excerpt?)
     requires: node.status = computing
     ensures:

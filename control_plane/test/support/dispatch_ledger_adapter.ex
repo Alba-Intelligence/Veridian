@@ -25,7 +25,11 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     * `takeBundleSendFails(w)` -> `FakeTransport.fail_next_send/1`, then assign.
     * `started(w)` -> `report_started` of the ticket the worker starts next.
     * `reportSuccess(w, n)` -> `report_success`.
-    * `loseWorker(w)` -> `worker_lost`.
+    * `workerExits(w)` -> `worker_exited` (the culprit is the dispatcher's).
+    * `hostLost(w)` -> `worker_lost` (the culprit is the dispatcher's).
+    * `cpRestart` -> the dispatcher is stopped and a new one is started with
+      `recover: true` over the same ledger, with a recipe for every node of the
+      set-up; the workers register again. Recovery runs before any message.
     * `timeout(w)` -> `ManualClock.fire/2` of the worker's armed timer.
     * `timeoutWriteFails(w)` -> the next crash write fails, then the timer fires.
     * `retryFires(w)` -> `ManualClock.fire/2` of the latest retry message of `w`.
@@ -176,7 +180,13 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     end
   end
 
-  defp apply_action!(s, "loseWorker", %{w: w}) do
+  defp apply_action!(s, "workerExits", %{w: w}) do
+    Dispatcher.worker_exited(s.d, w, "exit")
+    _ = Dispatcher.snapshot(s.d)
+    s
+  end
+
+  defp apply_action!(s, "hostLost", %{w: w}) do
     Dispatcher.worker_lost(s.d, w)
     _ = Dispatcher.snapshot(s.d)
     s
@@ -203,6 +213,8 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     fire_retry!(s, w)
     s
   end
+
+  defp apply_action!(s, "cpRestart", _picks), do: restart!(s)
 
   defp apply_action!(_s, action, picks),
     do: raise("no mapping for #{action} #{inspect(picks)}")
@@ -335,35 +347,70 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     {:ok, _} =
       Agent.start_link(fn -> %{blamed: %{}, fail: false} end, name: recorder())
 
+    s = start_dispatcher!([])
+    bind_nodes!()
+    register_workers!(s.d)
+    s
+  end
+
+  # A dispatcher over the shared ledger, with its own clock and transport (a
+  # restart gets fresh ones, so no timer of the dead process is pending).
+  defp start_dispatcher!(extra) do
     {:ok, clock} = ManualClock.start_link()
     {:ok, transport} = FakeTransport.start_link()
     test = self()
 
     {:ok, d} =
       Dispatcher.start_link(
-        clock: ManualClock.clock(clock),
-        transport: FakeTransport.transport(transport),
-        ledger: FaultyLedger,
-        mode: :manual,
-        bundle_size: @bundle,
-        queue_capacity: @cap,
-        max_jobs_per_worker: 1_000_000,
-        start_timeout_ms: 1_000,
-        compute_timeout_ms: 5_000,
-        retry_backoff_ms: 1_000,
-        retry_backoff_max_ms: 8_000,
-        alert_after: 3,
-        alert: fn event -> send(test, {:alert, event}) end
+        [
+          clock: ManualClock.clock(clock),
+          transport: FakeTransport.transport(transport),
+          ledger: FaultyLedger,
+          mode: :manual,
+          bundle_size: @bundle,
+          queue_capacity: @cap,
+          max_jobs_per_worker: 1_000_000,
+          start_timeout_ms: 1_000,
+          compute_timeout_ms: 5_000,
+          retry_backoff_ms: 1_000,
+          retry_backoff_max_ms: 8_000,
+          alert_after: 3,
+          alert: fn event -> send(test, {:alert, event}) end
+        ] ++ extra
       )
 
-    bind_nodes!()
+    %{d: d, clock: clock, transport: transport}
+  end
 
+  defp register_workers!(d) do
     Enum.each(@workers, fn w ->
       :ok = Dispatcher.register_worker(d, w, :build)
       :ok = Dispatcher.worker_ready(d, w)
     end)
+  end
 
-    %{d: d, clock: clock, transport: transport}
+  # cpRestart: the control plane is a new process over the same ledger (DB). Its
+  # recovery reads the computing nodes; the recipe covers every node of the set-up,
+  # so none waits for a recipe. The workers are new processes: they register again.
+  defp restart!(s) do
+    Enum.each([s.d, s.clock, s.transport], &stop_pid/1)
+    fresh = start_dispatcher!(recover: true, recipe: &recipe/2)
+    register_workers!(fresh.d)
+    fresh
+  end
+
+  # The priority is the one `enqueue` gives the node (`-n`): the model's lowest id runs first.
+  defp recipe(calc, _purpose) do
+    case node_int(calc) do
+      nil -> :error
+      n -> {:ok, %{node: n}, -n}
+    end
+  end
+
+  defp stop_pid(pid) do
+    GenServer.stop(pid)
+  catch
+    :exit, _ -> :ok
   end
 
   # One request of independent steps, one pending node per step.
@@ -399,7 +446,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
   @doc "Every model action the replay maps."
   def actions,
     do: ~w(enqueue refuseFresh takeBundle takeBundleSendFails started reportSuccess
-         loseWorker timeout timeoutWriteFails retryFires)
+         workerExits hostLost timeout timeoutWriteFails retryFires cpRestart)
 end
 
 defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
@@ -415,6 +462,8 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
   def dispatch_each(ids), do: Ledger.dispatch_each(ids)
 
   def commit_bundle(items, opts), do: Ledger.commit_bundle(items, opts)
+
+  def recovery_set, do: Ledger.recovery_set()
 
   def crash_bundle(items, opts) do
     if Agent.get_and_update(DispatchLedgerAdapter.recorder(), &{&1.fail, %{&1 | fail: false}}) do

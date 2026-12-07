@@ -22,7 +22,7 @@ defmodule Veridian.Dispatch do
       recycled for it.
     * Priority is the caller's integer (higher first), then age. The model
       takes the lowest node id first; the replay gives node n priority -n.
-    * `commit_bundle/2` and `worker_gone/3` return the removed ticket maps, not
+    * `commit_bundle/2` and `worker_gone/4` return the removed ticket maps, not
       only their ids, so the caller can record each outcome.
 
   Ordering the caller must keep: `commit_bundle/2` returns the committed
@@ -45,9 +45,9 @@ defmodule Veridian.Dispatch do
   worker.
 
   Not modelled here: time, build compatibility beyond the `can_run?` callback,
-  memo hits, and retries. `worker_gone/3` hands back the lost tickets and
-  re-enqueues nothing; whether a lost node is retried belongs to the calculation
-  graph.
+  memo hits, and retries. `worker_gone/4` hands back the one charged ticket and
+  requeues the others in place; whether a charged node is retried belongs to the
+  calculation graph.
   """
 
   @type worker_ref :: term()
@@ -415,13 +415,22 @@ defmodule Veridian.Dispatch do
   end
 
   @doc """
-  WorkerDies: the worker is gone (any state but `:stopped`). It becomes
-  `:stopped` with `reason`; its assigned and reported tickets are removed and
-  returned in seq order. Nothing is re-enqueued here.
+  The worker is gone (any state but `:stopped`): a process exit (`mode` `:exit`)
+  or a host loss (`:lost`). It becomes `:stopped` with `reason`. Only the charged
+  ticket leaves the state; it is returned as the only element of `charged` (or
+  none). Every other assigned or reported ticket is requeued in place, with its
+  id, seq, priority and no attempt charged, as in `compute_timeout/3`. Nothing is
+  re-enqueued with a new id here.
+
+  The culprit (D-094):
+
+    * `:lost`: the running ticket, if one started. With nothing started, nobody.
+    * `:exit`: the running ticket, if one started; else the ticket due to start
+      next, the one `next_to_start/2` names.
   """
-  @spec worker_gone(t(), worker_ref(), String.t()) ::
+  @spec worker_gone(t(), worker_ref(), String.t(), :exit | :lost) ::
           {:ok, t(), [ticket()]} | {:error, :unknown_worker | :already_stopped}
-  def worker_gone(d, w, reason) do
+  def worker_gone(d, w, reason, mode) when mode in [:exit, :lost] do
     case Map.fetch(d.workers, w) do
       :error ->
         {:error, :unknown_worker}
@@ -430,19 +439,43 @@ defmodule Veridian.Dispatch do
         {:error, :already_stopped}
 
       {:ok, wk} ->
-        lost =
+        held =
           d.tickets
           |> Map.values()
           |> Enum.filter(&(&1.worker == w and &1.phase in [:assigned, :reported]))
           |> Enum.sort_by(& &1.seq)
 
-        tickets = Map.drop(d.tickets, Enum.map(lost, & &1.id))
+        charged = culprits(held, mode)
+        charged_ids = Enum.map(charged, & &1.id)
+
+        tickets =
+          held
+          |> Enum.reject(&(&1.id in charged_ids))
+          |> Enum.reduce(Map.drop(d.tickets, charged_ids), fn t, acc ->
+            Map.put(acc, t.id, requeue(t))
+          end)
 
         d =
           %{d | tickets: tickets}
           |> put_worker(w, %{wk | lifecycle: :stopped, stop_reason: reason})
 
-        {:ok, d, lost}
+        {:ok, d, charged}
+    end
+  end
+
+  # The charged ticket of a gone worker, from its held tickets in seq order.
+  defp culprits(held, :lost), do: Enum.filter(held, &(&1.phase == :assigned and &1.started))
+
+  defp culprits(held, :exit) do
+    case culprits(held, :lost) do
+      [] ->
+        held
+        |> Enum.filter(&(&1.phase == :assigned))
+        |> Enum.sort_by(&{-&1.priority, &1.seq})
+        |> Enum.take(1)
+
+      running ->
+        running
     end
   end
 

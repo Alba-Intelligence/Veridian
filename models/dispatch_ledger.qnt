@@ -12,16 +12,19 @@
 //
 // What is modelled: the queue with capacity (D-095: a first dispatch is held
 // back when the queue is full, a retry is never held back), bundles of up to
-// BUNDLE tickets, the start and the report of each ticket, worker loss, timeouts
-// that charge the culprit only (D-094), a timeout whose ledger write fails and
-// is retried against the epoch it was decided at, and a bundle the transport
-// could not send.
+// BUNDLE tickets, the start and the report of each ticket, a process exit and a
+// host loss (each charges only its culprit, D-094), timeouts that charge the
+// culprit only, a timeout whose ledger write fails and is retried against the
+// epoch it was decided at, a bundle the transport could not send, and one
+// control-plane restart (cpRestart): the dispatcher's memory is gone, the ledger
+// is kept, and every computing node is queued again uncharged.
 //
 // What is not modelled: time (a timeout may fire at any moment), priorities,
 // builds, memo hits, recycling, several requests, purged payloads. A failed
 // release write (retried by the code) is not modelled; a unit test covers it.
-// The model cannot show a crash committed in the ledger whose requeue was lost
-// (bug g): it waits for cpRestart.
+// The crash committed in the ledger whose requeue was lost (bug g) is reachable
+// as crash-then-cpRestart; the double charge after a lost commit reply still
+// waits for increment 3b.
 //
 // Instance `dispatch_ledger` is the behaviour. The `dispatch_ledger_mutant_*`
 // instances are negative controls, not behaviour: each removes one control and
@@ -44,6 +47,10 @@ module dispatch_ledger_model {
   val SEND_CHARGES = MUTANT == "send_charges"
   // Taking a bundle releases held-back nodes (off in mutant no_held_back).
   val DISPATCH_HELD_BACK = MUTANT != "no_held_back"
+  // A process exit or host loss charges every held ticket (on in mutant charge_all only).
+  val CHARGE_ALL = MUTANT == "charge_all"
+  // A control-plane restart requeues the computing nodes (off in mutant no_recover).
+  val RECOVER = MUTANT != "no_recover"
 
   type LSt = | LPending | LComputing | LComplete | LFailed
   type Phase = | NoTicket | Queued | Assigned | Reported
@@ -65,6 +72,8 @@ module dispatch_ledger_model {
   var retry: str -> int              // -1 none, else the epoch of a timeout whose write failed
   var staleCharge: bool              // ghost: a timeout charged after the worker progressed
   var refused: bool                  // ghost: some first dispatch was held back for capacity
+  var overCharged: bool              // ghost: a stop charged a ticket that is not its culprit
+  var restarts: int                  // control-plane restarts so far (at most one)
 
   // ------------------------------------------------------------
   // Helpers
@@ -82,7 +91,8 @@ module dispatch_ledger_model {
 
   def held(w: str): Set[int] = assigned(w).union(reported(w))
 
-  // The lowest assigned ticket: the one the worker runs next (and the culprit).
+  // The lowest assigned ticket: the one the worker runs next, or is running (the
+  // culprit of a timeout, and of a process exit).
   def culprit(w: str): Set[int] =
     NODES.filter(n => assigned(w).contains(n) and assigned(w).forall(m => n <= m))
 
@@ -109,6 +119,8 @@ module dispatch_ledger_model {
     retry' = WORKERS.mapBy(w => -1),
     staleCharge' = false,
     refused' = false,
+    overCharged' = false,
+    restarts' = 0,
   }
 
   // A first dispatch, with room and no older node held back for capacity
@@ -126,7 +138,8 @@ module dispatch_ledger_model {
     phase' = phase.set(n, if (room) Queued else NoTicket),
     blamed' = blamed, holder' = holder, heldBack' = heldBack, life' = life,
     timer' = timer, running' = running, epoch' = epoch, retry' = retry,
-    staleCharge' = staleCharge, refused' = refused,
+    staleCharge' = staleCharge, refused' = refused, overCharged' = overCharged,
+    restarts' = restarts,
   }
 
   // The queue is full: the first dispatch is answered queue_full and keeps no
@@ -143,6 +156,7 @@ module dispatch_ledger_model {
     ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
     holder' = holder, life' = life, timer' = timer, running' = running,
     epoch' = epoch, retry' = retry, staleCharge' = staleCharge,
+    overCharged' = overCharged, restarts' = restarts,
   }
 
   // An idle worker takes the next bundle. The tickets it takes leave the queue,
@@ -170,7 +184,8 @@ module dispatch_ledger_model {
       heldBack' = heldBack.exclude(released),
       timer' = timer.set(w, TStart),
       blamed' = blamed, running' = running, epoch' = epoch, retry' = retry,
-      staleCharge' = staleCharge, refused' = refused,
+      staleCharge' = staleCharge, refused' = refused, overCharged' = overCharged,
+      restarts' = restarts,
     }
   }
 
@@ -187,7 +202,8 @@ module dispatch_ledger_model {
       if (SEND_CHARGES and nextBundle.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
     ledger' = ledger, blamed' = blamed, phase' = phase, holder' = holder,
     heldBack' = heldBack, running' = running, epoch' = epoch, retry' = retry,
-    staleCharge' = staleCharge, refused' = refused,
+    staleCharge' = staleCharge, refused' = refused, overCharged' = overCharged,
+    restarts' = restarts,
   }
 
   // The worker says its ticket has started; the compute timeout runs from here.
@@ -203,7 +219,8 @@ module dispatch_ledger_model {
     retry' = if (GUARD) retry.set(w, -1) else retry,
     ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
     holder' = holder, heldBack' = heldBack, life' = life,
-    staleCharge' = staleCharge, refused' = refused,
+    staleCharge' = staleCharge, refused' = refused, overCharged' = overCharged,
+    restarts' = restarts,
   }
 
   // The running (lowest assigned) ticket reports its result. When it is the
@@ -232,15 +249,17 @@ module dispatch_ledger_model {
       epoch' = epoch.set(w, epoch.get(w) + 1),
       retry' = if (GUARD) retry.set(w, -1) else retry,
       attempts' = attempts, blamed' = blamed, heldBack' = heldBack,
-      staleCharge' = staleCharge, refused' = refused,
+      staleCharge' = staleCharge, refused' = refused, overCharged' = overCharged,
+      restarts' = restarts,
     }
   }
 
   // The worker stops. The tickets in `charged` are charged: each is requeued
   // with one more attempt (the ledger stays computing), or, at the attempt cap,
-  // failed. The others it holds return to the queue uncharged. The caller sets
-  // retry and staleCharge.
-  action stopAndCharge(w: str, charged: Set[int]): bool = all {
+  // failed. The others it holds return to the queue uncharged. `ruleCulprit` is
+  // the ticket the rule names: charging anything else over-charges (ghost). The
+  // caller sets retry, staleCharge and restarts.
+  action stopAndCharge(w: str, charged: Set[int], ruleCulprit: Set[int]): bool = all {
     life' = life.set(w, Stopped),
     timer' = timer.set(w, TNone),
     running' = running.set(w, false),
@@ -257,15 +276,36 @@ module dispatch_ledger_model {
       else phase.get(n)),
     holder' = NODES.mapBy(n => if (held(w).contains(n)) "" else holder.get(n)),
     heldBack' = heldBack, epoch' = epoch,
+    overCharged' = (overCharged or charged.exists(n => not(ruleCulprit.contains(n)))),
   }
 
-  // The worker process is lost (crash, OOM, heartbeat): every ticket it holds
-  // is charged (WorkerDies).
-  // spec: 07d-job-dispatch#WorkerDies, 07d-job-dispatch#WorkerExitReported
-  action loseWorker(w: str): bool = all {
-    life.get(w) != Stopped,
-    stopAndCharge(w, held(w)),
-    retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+  // A process exit: the worker process is gone and the control plane learns of
+  // it at once. The culprit is the running ticket or, when nothing started, the
+  // ticket due next (the lowest assigned); the other held tickets are requeued
+  // uncharged (D-094).
+  // spec: 07d-job-dispatch#WorkerExitReported
+  action workerExits(w: str): bool = {
+    val charged = if (CHARGE_ALL) held(w) else culprit(w)
+    all {
+      life.get(w) != Stopped,
+      stopAndCharge(w, charged, culprit(w)),
+      retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+      restarts' = restarts,
+    }
+  }
+
+  // A host loss: the heartbeat timed out. The culprit is the running ticket only;
+  // with nothing started nobody is charged, and every held ticket is requeued.
+  // spec: 07d-job-dispatch#WorkerDies
+  action hostLost(w: str): bool = {
+    val rule = culprit(w).filter(n => running.get(w))
+    val charged = if (CHARGE_ALL) held(w) else rule
+    all {
+      life.get(w) != Stopped,
+      stopAndCharge(w, charged, rule),
+      retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+      restarts' = restarts,
+    }
   }
 
   // The running ticket is past its timeout, or nothing started in time: the
@@ -275,8 +315,9 @@ module dispatch_ledger_model {
   // spec: 07d-job-dispatch#WorkerStartTimesOut
   action timeout(w: str): bool = all {
     timer.get(w) != TNone,
-    stopAndCharge(w, culprit(w)),
+    stopAndCharge(w, culprit(w), culprit(w)),
     retry' = retry.set(w, -1), staleCharge' = staleCharge, refused' = refused,
+    restarts' = restarts,
   }
 
   // The ledger write of a timeout fails: nothing is charged; the timeout is
@@ -290,6 +331,7 @@ module dispatch_ledger_model {
     ledger' = ledger, attempts' = attempts, blamed' = blamed, phase' = phase,
     holder' = holder, heldBack' = heldBack, life' = life, running' = running,
     epoch' = epoch, staleCharge' = staleCharge, refused' = refused,
+    overCharged' = overCharged, restarts' = restarts,
   }
 
   // The retry of a timeout whose write failed. Progress since then has cleared
@@ -299,10 +341,36 @@ module dispatch_ledger_model {
   action retryFires(w: str): bool = all {
     retry.get(w) >= 0,
     life.get(w) != Stopped,
-    stopAndCharge(w, culprit(w)),
+    stopAndCharge(w, culprit(w), culprit(w)),
     retry' = retry.set(w, -1),
     staleCharge' = (staleCharge or (epoch.get(w) != retry.get(w))),
     refused' = refused,
+    restarts' = restarts,
+  }
+
+  // The control plane restarts, as one event before any message is taken: the
+  // dispatcher's memory is gone (no ticket, no held-back node, no worker timer,
+  // no retry, no running ticket; every worker is a new process and idle), and the
+  // ledger is kept. Held-back nodes stay pending: the planner offers them again.
+  // With RECOVER every computing node is queued again, uncharged: the ledger and
+  // the attempts are unchanged, and no start is assumed. Recovery bypasses the
+  // capacity check, as a retry does. Without RECOVER (mutant no_recover) the
+  // computing nodes have no ticket.
+  // spec: 07d-job-dispatch#ControlPlaneRecovered
+  action cpRestart = all {
+    restarts < 1,
+    phase' = NODES.mapBy(n =>
+      if (RECOVER and ledger.get(n) == LComputing) Queued else NoTicket),
+    holder' = NODES.mapBy(n => ""),
+    heldBack' = Set(),
+    life' = WORKERS.mapBy(w => Idle),
+    timer' = WORKERS.mapBy(w => TNone),
+    running' = WORKERS.mapBy(w => false),
+    retry' = WORKERS.mapBy(w => -1),
+    restarts' = restarts + 1,
+    ledger' = ledger, attempts' = attempts, blamed' = blamed,
+    epoch' = epoch, staleCharge' = staleCharge, refused' = refused,
+    overCharged' = overCharged,
   }
 
   action step = {
@@ -315,16 +383,19 @@ module dispatch_ledger_model {
       takeBundleSendFails(w),
       started(w),
       reportSuccess(w, n),
-      loseWorker(w),
+      workerExits(w),
+      hostLost(w),
       timeout(w),
       timeoutWriteFails(w),
       retryFires(w),
+      cpRestart,
     }
   }
 
-  // The same actions with rarer faults (a send failure, a lost worker, a
-  // timeout). Random runs of `step` lose both workers before three nodes settle;
-  // the progress witness is checked with this step. Replay traces use `step`.
+  // The same actions with rarer faults (a send failure, a process exit, a host
+  // loss, a timeout, a control-plane restart). Random runs of `step` lose both
+  // workers before three nodes settle; the progress witness is checked with this
+  // step. Replay traces use `step`.
   action deepStep = {
     nondet w = WORKERS.oneOf()
     nondet n = NODES.oneOf()
@@ -337,9 +408,11 @@ module dispatch_ledger_model {
       reportSuccess(w, n),
       retryFires(w),
       all { k == 1, takeBundleSendFails(w) },
-      all { k == 1, loseWorker(w) },
+      all { k == 1, workerExits(w) },
+      all { k == 1, hostLost(w) },
       all { k <= 6, timeout(w) },
       all { k <= 6, timeoutWriteFails(w) },
+      all { k == 1, cpRestart },
     }
   }
 
@@ -361,6 +434,11 @@ module dispatch_ledger_model {
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
   val noStaleCharge = not(staleCharge)
 
+  // A lost or exited worker charges only its culprit; its other tickets are
+  // requeued uncharged.
+  // spec: 07d-job-dispatch#WorkerDies
+  val chargesOnlyCulprit = not(overCharged)
+
   // A worker's timer is armed, or a timeout retry is pending, exactly while it
   // is busy with tickets it has not finished. Which ticket runs is checked by the
   // Dispatcher message-order property test.
@@ -376,8 +454,8 @@ module dispatch_ledger_model {
       (if (ledger.get(n) == LComputing or ledger.get(n) == LComplete) 1 else 0))
 
   val safety = and {
-    computingHasTicket, heldBackPending, noStaleCharge, timerMatchesState,
-    attemptsMatchCharges,
+    computingHasTicket, heldBackPending, noStaleCharge, chargesOnlyCulprit,
+    timerMatchesState, attemptsMatchCharges,
   }
 
   // Progress witness: every node ends Complete or Failed. Meant to be violated:
@@ -386,9 +464,10 @@ module dispatch_ledger_model {
     ledger.get(n) == LComplete or ledger.get(n) == LFailed))
 
   // Progress through a refusal: a node was held back for capacity and every node
-  // settles. The system violates it. The mutant without the release never
+  // settles without a restart (a restart re-offers held nodes through the
+  // planner). The system violates it. The mutant without the release never
   // settles a held-back node, so this holds there: the held-back gap.
-  val notRefusedSettled = not(refused and NODES.forall(n =>
+  val notRefusedSettled = not(refused and restarts == 0 and NODES.forall(n =>
     ledger.get(n) == LComplete or ledger.get(n) == LFailed))
 
   // Scenario: node 1 is refused for capacity while node 0 is queued; taking the
@@ -406,6 +485,46 @@ module dispatch_ledger_model {
       .then(started("w2"))
       .then(reportSuccess("w2", 1))
       .expect(ledger.get(0) == LComplete and ledger.get(1) == LComplete and safety)
+
+  // Scenario: a process exit with a running ticket charges that ticket only. Node
+  // 0 was timed out and requeued; both nodes then sit in one bundle of w2; node 0
+  // runs and w2 exits: node 0 is charged (at its cap, so it fails), node 1 is
+  // requeued uncharged.
+  run exitThenRequeueTest =
+    init
+      .then(enqueue(0))
+      .then(takeBundle("w1"))
+      .then(enqueue(1))
+      .then(timeout("w1"))
+      .then(takeBundle("w2"))
+      .then(started("w2"))
+      .then(workerExits("w2"))
+      .expect(ledger.get(0) == LFailed and phase.get(1) == Queued
+              and attempts.get(1) == 1 and blamed.get(1) == 0 and safety)
+
+  // Scenario: a host loss with nothing started charges nobody; the one ticket
+  // of the bundle goes back to the queue with its attempt intact.
+  run hostLostNothingStartedTest =
+    init
+      .then(enqueue(0))
+      .then(takeBundle("w1"))
+      .then(hostLost("w1"))
+      .expect(ledger.get(0) == LComputing and phase.get(0) == Queued
+              and attempts.get(0) == 1 and blamed.get(0) == 0 and safety)
+
+  // Scenario: a crash is charged and requeued, then the control plane restarts.
+  // The restart queues the computing node again without a charge: the attempt
+  // count is the one the crash left.
+  run crashThenRestartTest =
+    init
+      .then(enqueue(0))
+      .then(takeBundle("w1"))
+      .then(started("w1"))
+      .then(workerExits("w1"))
+      .expect(attempts.get(0) == 2 and blamed.get(0) == 1 and phase.get(0) == Queued)
+      .then(cpRestart)
+      .expect(ledger.get(0) == LComputing and phase.get(0) == Queued
+              and attempts.get(0) == 2 and blamed.get(0) == 1 and safety)
 }
 
 // The behaviour is MUTANT "none": capacity 1, two workers, bundles of two, two
@@ -428,4 +547,12 @@ module dispatch_ledger_mutant_send_charges {
 
 module dispatch_ledger_mutant_no_held_back {
   import dispatch_ledger_model(MUTANT = "no_held_back").*
+}
+
+module dispatch_ledger_mutant_charge_all {
+  import dispatch_ledger_model(MUTANT = "charge_all").*
+}
+
+module dispatch_ledger_mutant_no_recover {
+  import dispatch_ledger_model(MUTANT = "no_recover").*
 }

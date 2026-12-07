@@ -70,6 +70,10 @@ is expected to be violated (a recorded finding) and stops being violated also
 fails the gate: the finding must be closed in the spec, the model and
 the README together.
 
+A scenario run passes only when at least one scenario ran and none failed. A
+negative-control scenario passes only on a failed assertion (QNT508), not on
+any other error.
+
 ## 5. Limits, stated plainly
 
 - The models are checked by random simulation (default 20000 runs per check),

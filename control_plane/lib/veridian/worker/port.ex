@@ -32,6 +32,14 @@ defmodule Veridian.Worker.Port do
   supervisor shuts it down, `terminate/2` kills the OS process if its port is still
   open. A kill is sent only while the port is open, so a pid that the system has
   reused is never killed.
+
+  ## Stderr
+
+  The worker's stderr is appended to its file (`Veridian.Worker.StderrLog`). A
+  shell execs the worker with the file as stderr, so the worker keeps the pid of
+  the launch. At a terminal event the tail of the file is logged with the worker's
+  reference. After a clean recycle (a `stop` with reason "recycled", then exit 0)
+  the file is removed; otherwise it is kept. `log_tail/1` returns the tail.
   """
 
   use GenServer, restart: :temporary
@@ -39,13 +47,14 @@ defmodule Veridian.Worker.Port do
   require Logger
 
   alias Veridian.{Dispatcher, Id}
-  alias Veridian.Worker.Wire
+  alias Veridian.Worker.{Config, StderrLog, Wire}
 
   @registry Veridian.Worker.Registry
   @supervisor Veridian.Worker.Supervisor
-  @project Path.expand("../../../../julia/VeridianWorker", __DIR__)
   @default_ready_timeout_ms 120_000
   @default_send_timeout_ms 5_000
+  # Appends stderr to the file $1, then execs the worker with the other arguments.
+  @stderr_wrapper ~S(f=$1; shift; exec "$@" 2>>"$f")
 
   # API -------------------------------------------------------------------------
 
@@ -61,12 +70,19 @@ defmodule Veridian.Worker.Port do
     * `:worker_ref` (required), `:dispatcher` (required): a pid or a name.
     * `:executable`, `:args`, `:env`: the launch. By default the Julia command of
       the `:veridian, :worker` configuration.
+    * `:julia_project`, `:build`, `:result_dir`, `:log_dir`: the default launch's
+      package, build, result directory and stderr directory
+      (`Veridian.Worker.Config`; explicit values win over the application
+      environment).
     * `:expected_build`: the build `ready` must carry.
     * `:worker_start_timeout_ms`: how long `ready` may take.
+    * `:registry`: the registry the worker is registered in (default
+      `Veridian.Worker.Registry`; a `Veridian.Worker.Group` has its own).
   """
   def start_link(opts) do
     worker_ref = Keyword.fetch!(opts, :worker_ref)
-    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {@registry, worker_ref}})
+    registry = Keyword.get(opts, :registry, @registry)
+    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {registry, worker_ref}})
   end
 
   @doc """
@@ -95,9 +111,39 @@ defmodule Veridian.Worker.Port do
     :exit, exit_reason -> if gone?(exit_reason), do: :ok, else: exit(exit_reason)
   end
 
-  @doc "The OS process id of the worker."
-  @spec os_pid(pid()) :: pos_integer() | nil
-  def os_pid(pid), do: GenServer.call(pid, :os_pid)
+  @doc """
+  The tail of the worker's stderr: its last 8 KiB as valid UTF-8, or `nil` when the
+  file is missing or empty (`Veridian.Worker.StderrLog.tail/2`).
+  """
+  @spec log_tail(pid()) :: String.t() | nil
+  def log_tail(pid) do
+    GenServer.call(pid, :log_tail)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc """
+  The OS process id of the worker, or `nil` when the worker has stopped or does not
+  answer within `timeout` ms. The call is bounded: a stuck Port costs at most
+  `timeout`, never more.
+  """
+  @spec os_pid(pid(), timeout()) :: pos_integer() | nil
+  def os_pid(pid, timeout \\ 5_000) do
+    GenServer.call(pid, :os_pid, timeout)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc """
+  Kills the worker's OS process for `reason` (for example "memory limit", D-102)
+  through the Port's own failure path: the exit is reported once, as
+  `worker_exited` with `reason`. It is a cast, so the caller never waits for the
+  Port; an order to a stopped worker does nothing.
+  """
+  @spec kill_for(pid(), String.t()) :: :ok
+  def kill_for(pid, reason) do
+    GenServer.cast(pid, {:kill_for, reason})
+  end
 
   defp gone?({reason, _}) when reason in [:noproc, :normal, :shutdown], do: true
   defp gone?({{:shutdown, _}, _}), do: true
@@ -111,8 +157,11 @@ defmodule Veridian.Worker.Port do
 
     worker_ref = Keyword.fetch!(opts, :worker_ref)
     dispatcher = Keyword.fetch!(opts, :dispatcher)
-    {exe, args, env} = launch(opts)
-    expected_build = Keyword.get_lazy(opts, :expected_build, &default_build/0)
+    log_dir = config_for(opts).log_dir
+    File.mkdir_p!(log_dir)
+    log_path = StderrLog.path(log_dir, worker_ref)
+    {exe, args, env} = opts |> launch() |> with_stderr(log_path)
+    expected_build = Keyword.get_lazy(opts, :expected_build, fn -> config_for(opts).build end)
 
     port =
       :erlang.open_port(
@@ -126,11 +175,14 @@ defmodule Veridian.Worker.Port do
     state = %{
       worker_ref: worker_ref,
       dispatcher: dispatcher,
+      host_id: Keyword.get(opts, :host_id),
       expected_build: expected_build,
       port: port,
       os_pid: os_pid_of(port),
       phase: :starting,
-      terminal: nil
+      terminal: nil,
+      log_path: log_path,
+      stop_reason: nil
     }
 
     {:ok, state, {:continue, :register}}
@@ -139,7 +191,7 @@ defmodule Veridian.Worker.Port do
   @impl true
   def handle_continue(:register, s) do
     # A refused registration is logged by the Dispatcher.
-    Dispatcher.register_worker(s.dispatcher, s.worker_ref, s.expected_build)
+    Dispatcher.register_worker(s.dispatcher, s.worker_ref, s.expected_build, s.host_id)
     {:noreply, s}
   end
 
@@ -156,18 +208,29 @@ defmodule Veridian.Worker.Port do
   end
 
   def handle_call({:stop, reason, grace_ms}, _from, s) do
-    if s.terminal == nil do
-      _ = write(s, Wire.encode_stop(reason))
+    s =
+      if s.terminal == nil do
+        _ = write(s, Wire.encode_stop(reason))
 
-      if grace_ms > 0,
-        do: Process.send_after(self(), :kill_now, grace_ms),
-        else: kill_os(s)
-    end
+        if grace_ms > 0,
+          do: Process.send_after(self(), :kill_now, grace_ms),
+          else: kill_os(s)
+
+        %{s | stop_reason: reason}
+      else
+        s
+      end
 
     {:reply, :ok, s}
   end
 
   def handle_call(:os_pid, _from, s), do: {:reply, s.os_pid, s}
+
+  def handle_call(:log_tail, _from, s), do: {:reply, StderrLog.tail(s.log_path), s}
+
+  @impl true
+  def handle_cast({:kill_for, reason}, %{terminal: nil} = s), do: fail(s, reason)
+  def handle_cast({:kill_for, _reason}, s), do: {:noreply, s}
 
   @impl true
   def handle_info({port, {:data, body}}, %{port: port, terminal: nil} = s) do
@@ -201,10 +264,12 @@ defmodule Veridian.Worker.Port do
   end
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = s) do
-    if s.terminal == nil,
-      do: Dispatcher.worker_exited(s.dispatcher, s.worker_ref, "exit #{status}")
+    if s.terminal == nil do
+      Dispatcher.worker_exited(s.dispatcher, s.worker_ref, "exit #{status}")
+      end_stderr(s, status)
+    end
 
-    {:stop, :normal, s}
+    {:stop, exit_reason(s), s}
   end
 
   def handle_info(:start_timeout, %{phase: :starting, terminal: nil} = s),
@@ -264,11 +329,17 @@ defmodule Veridian.Worker.Port do
 
   # Terminal events -------------------------------------------------------------
 
+  # The stop reason tells the pool that the worker was killed at its start timeout:
+  # {:shutdown, :start_timeout} is a failed start, whatever the time (Veridian.Host.Pool).
+  defp exit_reason(%{terminal: "start timeout"}), do: {:shutdown, :start_timeout}
+  defp exit_reason(_s), do: :normal
+
   # Kills the OS process and reports the reason once. The GenServer stays until the
   # exit status arrives, so the process is reaped first.
   defp fail(s, reason) do
     kill_os(s)
     Dispatcher.worker_exited(s.dispatcher, s.worker_ref, reason)
+    log_stderr(s, reason)
     {:noreply, %{s | terminal: reason}}
   end
 
@@ -299,45 +370,74 @@ defmodule Veridian.Worker.Port do
     end
   end
 
+  # Stderr ---------------------------------------------------------------------
+
+  # The worker's stderr is appended to its log file by the shell that execs it: the
+  # worker keeps the shell's pid, and its stderr never reaches the wire (stdout).
+  defp with_stderr({exe, args, env}, log_path) do
+    sh = System.find_executable("sh") || "/bin/sh"
+    {to_charlist(sh), [~c"-c", @stderr_wrapper, ~c"sh", to_charlist(log_path), exe | args], env}
+  end
+
+  # The end of a clean recycle (a stop for "recycled", then exit 0) removes the file.
+  # Every other end logs the tail; a terminal event already logged it (see fail/2).
+  defp end_stderr(s, status) do
+    if s.stop_reason == "recycled" and status == 0,
+      do: StderrLog.remove(s.log_path),
+      else: log_stderr(s, "exit #{status}")
+  end
+
+  defp log_stderr(s, reason) do
+    case StderrLog.tail(s.log_path) do
+      nil -> :ok
+      text -> Logger.error("worker #{inspect(s.worker_ref)} (#{reason}), stderr tail:\n#{text}")
+    end
+  end
+
   # Launch ----------------------------------------------------------------------
 
-  defp launch(opts) do
+  # The Julia command: `julia --startup-file=no --history-file=no --color=no
+  # --heap-size-hint=<80% of the memory limit>M --project=<package> bin/worker.jl`,
+  # with the environment the worker reads: VERIDIAN_BUILD and VERIDIAN_RESULT_DIR
+  # (from Veridian.Worker.Config), JULIA_NUM_THREADS, and VERIDIAN_TEST_MODELS when
+  # `test_models` is set. The heap hint is for the default launch only.
+  @doc false
+  def launch(opts) do
     case Keyword.fetch(opts, :executable) do
       {:ok, exe} ->
         {to_charlist(exe), Enum.map(Keyword.get(opts, :args, []), &to_charlist/1),
          charlist_env(Keyword.get(opts, :env, []))}
 
       :error ->
-        default_launch()
+        default_launch(opts)
     end
   end
 
-  # The Julia command: `julia --startup-file=no --history-file=no --color=no
-  # --project=<package> bin/worker.jl`, with the environment the worker reads:
-  # VERIDIAN_BUILD and VERIDIAN_RESULT_DIR (both required by configuration),
-  # JULIA_NUM_THREADS, and VERIDIAN_TEST_MODELS when `test_models` is set.
-  defp default_launch do
-    cfg = worker_config()
-    julia = Keyword.get(cfg, :julia, "julia")
-    project = Keyword.get(cfg, :project, @project)
-    threads = Keyword.get(cfg, :threads, 1)
+  defp default_launch(opts) do
+    cfg = config_for(opts)
+    worker = worker_config()
+    julia = Keyword.get(worker, :julia, "julia")
+    project = cfg.julia_project
+    threads = Keyword.get(worker, :threads, 1)
+    heap_mb = div(Config.memory_limit_mb(worker) * 80, 100)
 
     args = [
       "--startup-file=no",
       "--history-file=no",
       "--color=no",
+      "--heap-size-hint=#{heap_mb}M",
       "--project=#{project}",
       Path.join(project, "bin/worker.jl")
     ]
 
     env = [
-      {"VERIDIAN_BUILD", default_build()},
-      {"VERIDIAN_RESULT_DIR", required!(cfg, :result_dir)},
+      {"VERIDIAN_BUILD", cfg.build},
+      {"VERIDIAN_RESULT_DIR", cfg.result_dir},
       {"JULIA_NUM_THREADS", Integer.to_string(threads)}
     ]
 
     env =
-      if Keyword.get(cfg, :test_models, false),
+      if Keyword.get(worker, :test_models, false),
         do: [{"VERIDIAN_TEST_MODELS", "1"} | env],
         else: env
 
@@ -349,21 +449,11 @@ defmodule Veridian.Worker.Port do
 
   defp worker_config, do: Application.get_env(:veridian, :worker, [])
 
-  defp default_build, do: required!(worker_config(), :build)
+  # The package, build and result directory: explicit options, then the application
+  # environment, then (test only) the test defaults. See Veridian.Worker.Config.
+  defp config_for(opts),
+    do: Config.fetch!(Keyword.take(opts, [:julia_project, :build, :result_dir, :log_dir]))
 
   defp default_ready_timeout,
     do: Keyword.get(worker_config(), :ready_timeout_ms, @default_ready_timeout_ms)
-
-  # Build and result directory have no default outside the test configuration: a
-  # launch without them is refused with the key named.
-  defp required!(cfg, key) do
-    case Keyword.get(cfg, key) do
-      nil ->
-        raise ArgumentError,
-              "config :veridian, :worker must set #{inspect(key)} to launch a worker"
-
-      value ->
-        value
-    end
-  end
 end

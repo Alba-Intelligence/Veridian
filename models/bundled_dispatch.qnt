@@ -18,13 +18,16 @@
 //
 // Three instances at the bottom. `dispatch` is the behaviour of spec 07: when
 // a worker is declared lost, its held tickets and its reported but uncommitted
-// tickets return to the queue (D-056), and each is charged an attempt; when it
-// is stopped for a timeout, only the ticket that timed out is charged (D-094).
-// The other two are NOT behaviour of the system: they are negative controls.
-// `dispatch_mutant_no_reap` leaves reported tickets behind, so that the gate can
-// show that `noOrphanedReport` still detects the stranded-report bug the first
-// version of the spec had. `dispatch_mutant_charge_all` charges every ticket on
-// a timeout and must break `bystanderUncharged`.
+// tickets return to the queue (D-056). Only the charged ticket loses an attempt:
+// on a host loss, the running ticket (none if nothing started, then nobody); on
+// a process exit, the running ticket or, when nothing started, the lowest
+// assigned ticket, the next due to start. Every other held ticket is requeued
+// uncharged. When a worker is stopped for a timeout, only the ticket that timed
+// out is charged (D-094). The other two are NOT behaviour of the system: they are
+// negative controls. `dispatch_mutant_no_reap` leaves reported tickets behind, so
+// that the gate can show that `noOrphanedReport` still detects the stranded-report
+// bug the first version of the spec had. `dispatch_mutant_charge_all` charges
+// every held ticket on any stop and must break `bystanderUncharged`.
 
 module bundled_dispatch {
   const NODES: Set[int]
@@ -67,7 +70,9 @@ module bundled_dispatch {
     NODES.filter(n => nodeSt.get(n) == Reported and nodeWorker.get(n) == w)
 
   // Faults so far, derived from the state: dead processes plus hosts declared
-  // lost. Bounding them keeps random runs long enough to make progress.
+  // lost. A process exit is both (it also declares the host lost), so it spends
+  // two. Bounding them keeps random runs long enough to make progress, and keeps
+  // one exit from taking every worker out of the run.
   def faultCount: int =
     WORKERS.filter(w => not(procAlive.get(w))).size() +
     WORKERS.filter(w => not(cpLive.get(w))).size()
@@ -76,6 +81,25 @@ module bundled_dispatch {
   def hit(w: str, n: int): bool =
     nodeWorker.get(n) == w and
     (nodeSt.get(n) == Assigned or (REAP_UNCOMMITTED and nodeSt.get(n) == Reported))
+
+  // The ticket a worker is running: started and still assigned. At most one.
+  def runningOf(w: str): Set[int] =
+    NODES.filter(n => nodeSt.get(n) == Assigned and nodeWorker.get(n) == w and cpStarted.get(n))
+
+  // The ticket a stop charges (D-094). A host loss charges the running ticket,
+  // if any. A process exit with nothing started charges the next ticket due to
+  // start, the lowest assigned id: a start timeout would have charged it, and
+  // charging it keeps an exit with nothing started from looping for ever.
+  def culpritOf(w: str, exited: bool): Set[int] =
+    if (exited and runningOf(w).size() == 0)
+      assignedTo(w).filter(n => assignedTo(w).forall(m => n <= m))
+    else
+      runningOf(w)
+
+  // The tickets a stop charges. The mutant that charges every held ticket makes
+  // this the whole hit set.
+  def chargedOf(w: str, exited: bool): Set[int] =
+    if (REFUND_BYSTANDERS) culpritOf(w, exited) else NODES.filter(n => hit(w, n))
 
   // ------------------------------------------------------------
   // Actions
@@ -205,63 +229,69 @@ module bundled_dispatch {
     }
   }
 
-  // The worker process exits (crash, out-of-memory kill). Results already sent
-  // stay in flight.
+  // The worker process exits (crash, out-of-memory kill) and the control plane
+  // learns of it at once (WorkerExited): the exit charges the culprit and
+  // requeues the other held tickets uncharged. Results already sent stay in flight.
   // spec: 07d-job-dispatch#WorkerExitReported
-  action procDies(w: str): bool = all {
-    procAlive.get(w),
-    faultCount < MAX_FAULTS,
-    procAlive' = procAlive.set(w, false),
-    wHeld' = wHeld.set(w, Set()),
-    wRun' = wRun.set(w, -1),
-    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
-    life' = life, cpLive' = cpLive, commits' = commits,
-    everComplete' = everComplete, inflight' = inflight,
-    cpStarted' = cpStarted, blamed' = blamed, startMsgs' = startMsgs,
+  action procDies(w: str): bool = {
+    val culprit = culpritOf(w, true)
+    val charged = chargedOf(w, true)
+    all {
+      procAlive.get(w),
+      cpLive.get(w),
+      faultCount < MAX_FAULTS,
+      stopWith(w, culprit, charged, true),
+    }
   }
 
-  // Heartbeat timeout: the worker is declared lost, and every ticket it hits is
-  // charged. Enabled whether or not the process is really dead (false timeout).
+  // Heartbeat timeout: the worker is declared lost. A loss charges the running
+  // ticket only, or nobody if nothing started; the other held tickets are
+  // requeued uncharged. Enabled whether or not the process is really alive
+  // (false timeout).
   // spec: 07b-compute-hosts#HostSilent, 07b-compute-hosts#HostLost
   // spec: 07d-job-dispatch#WorkerDies
-  action declareLost(w: str): bool = all {
-    cpLive.get(w),
-    faultCount < MAX_FAULTS,
+  action declareLost(w: str): bool = {
+    val culprit = culpritOf(w, false)
+    val charged = chargedOf(w, false)
+    all {
+      cpLive.get(w),
+      faultCount < MAX_FAULTS,
+      stopWith(w, culprit, charged, false),
+    }
+  }
+
+  // The effect of stopping a worker: the charged tickets lose an attempt and
+  // return to the queue, or fail at their last attempt; every other ticket the
+  // worker holds (assigned or, with the reap, reported) returns uncharged. The
+  // culprit is the ticket the rule names, for the ghost `blamed`. `dead` says the
+  // process has exited; a stop by timeout leaves the process as it is.
+  action stopWith(w: str, culprit: Set[int], charged: Set[int], dead: bool): bool = all {
     cpLive' = cpLive.set(w, false),
     life' = life.set(w, Stopped),
+    procAlive' = if (dead) procAlive.set(w, false) else procAlive,
+    wHeld' = if (dead) wHeld.set(w, Set()) else wHeld,
+    wRun' = if (dead) wRun.set(w, -1) else wRun,
     nodeSt' = NODES.mapBy(n =>
-      if (hit(w, n))
+      if (charged.contains(n))
         (if (attempts.get(n) + 1 >= MAX_ATTEMPTS) Failed else Queued)
+      else if (hit(w, n)) Queued
       else nodeSt.get(n)),
-    attempts' = NODES.mapBy(n => if (hit(w, n)) attempts.get(n) + 1 else attempts.get(n)),
+    attempts' = NODES.mapBy(n =>
+      if (charged.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
+    blamed' = NODES.mapBy(n =>
+      if (culprit.contains(n)) blamed.get(n) + 1 else blamed.get(n)),
     nodeWorker' = NODES.mapBy(n => if (hit(w, n)) "" else nodeWorker.get(n)),
     cpStarted' = NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
-    blamed' = NODES.mapBy(n => if (hit(w, n)) blamed.get(n) + 1 else blamed.get(n)),
     commits' = commits, everComplete' = everComplete,
-    procAlive' = procAlive, wHeld' = wHeld, inflight' = inflight,
-    wRun' = wRun, startMsgs' = startMsgs,
+    inflight' = inflight, startMsgs' = startMsgs,
   }
 
   // A timeout stops the worker (D-093). The ticket that timed out, c, is charged;
   // every other ticket it hits returns to the queue uncharged (D-094).
   action stopFor(w: str, c: int): bool = {
-    val charged = NODES.filter(n => hit(w, n) and (n == c or not(REFUND_BYSTANDERS)))
-    all {
-      cpLive' = cpLive.set(w, false),
-      life' = life.set(w, Stopped),
-      nodeSt' = NODES.mapBy(n =>
-        if (charged.contains(n))
-          (if (attempts.get(n) + 1 >= MAX_ATTEMPTS) Failed else Queued)
-        else if (hit(w, n)) Queued
-        else nodeSt.get(n)),
-      attempts' = NODES.mapBy(n =>
-        if (charged.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
-      blamed' = blamed.set(c, blamed.get(c) + 1),
-      nodeWorker' = NODES.mapBy(n => if (hit(w, n)) "" else nodeWorker.get(n)),
-      cpStarted' = NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
-      commits' = commits, everComplete' = everComplete, procAlive' = procAlive,
-      wHeld' = wHeld, wRun' = wRun, inflight' = inflight, startMsgs' = startMsgs,
-    }
+    val culprit = Set(c)
+    val charged = if (REFUND_BYSTANDERS) culprit else NODES.filter(n => hit(w, n))
+    stopWith(w, culprit, charged, false)
   }
 
   // The running ticket is past compute_timeout.
@@ -354,7 +384,9 @@ module bundled_dispatch {
     oneRunning,
   }
 
-  // A node is charged only for its own timeouts and for lost workers (D-094).
+  // A node is charged only when it is the culprit of a stop: the running ticket
+  // of a timeout (D-094), of a host loss, or of an exit (culpritOf). `blamed`
+  // counts the culprit by the rule; `attempts` counts the charges applied.
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
   val bystanderUncharged = NODES.forall(n => attempts.get(n) == blamed.get(n))
 
@@ -427,6 +459,43 @@ module bundled_dispatch {
       .then(takeBundle("w1"))
       .then(startTimeout("w1", 0))
       .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued)
+
+  // A process exit with a running ticket charges that ticket only; the next
+  // ticket of the bundle is requeued uncharged.
+  run exitRunningTest =
+    init
+      .then(takeBundle("w1"))
+      .then(workerStarts("w1", 0))
+      .then(receiveStarted("w1", 0))
+      .then(procDies("w1"))
+      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(0) == Queued
+              and nodeSt.get(1) == Queued and bystanderUncharged)
+
+  // A process exit with nothing started charges the ticket due next (the lowest).
+  run exitNothingStartedTest =
+    init
+      .then(takeBundle("w1"))
+      .then(procDies("w1"))
+      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+              and bystanderUncharged)
+
+  // A host loss with a running ticket charges that ticket only.
+  run lossRunningTest =
+    init
+      .then(takeBundle("w1"))
+      .then(workerStarts("w1", 0))
+      .then(receiveStarted("w1", 0))
+      .then(declareLost("w1"))
+      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+              and bystanderUncharged)
+
+  // A host loss with nothing started charges nobody: both tickets are requeued.
+  run lossNothingStartedTest =
+    init
+      .then(takeBundle("w1"))
+      .then(declareLost("w1"))
+      .expect(attempts.get(0) == 0 and attempts.get(1) == 0 and nodeSt.get(0) == Queued
+              and nodeSt.get(1) == Queued and bystanderUncharged)
 }
 
 module dispatch_mutant_no_reap {

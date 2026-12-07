@@ -70,6 +70,9 @@ function run_job(job::Job, output::IO, result_dir::AbstractString, log::IO)
         is_fatal(e) && rethrow()
         return reject_job(output, job, e, log)
     end
+    # Julia buffers stderr when it is a file (the worker's log): flush before the
+    # result frame, so the control plane's log tail holds this job's output.
+    flush(log)
 
     id, bytes = try
         (result_id(value), canonical_bytes(value))
@@ -134,6 +137,7 @@ end
 function reject_job(output::IO, job::Job, e, log::IO)
     reason = e isa Rejection ? e.reason : sprint(showerror, e)
     println(log, "job ", job.ticket, " rejected: ", reason)
+    flush(log)
     write_frame(output, encode_rejected(job.ticket, reason, "ERROR: " * sprint(showerror, e) * "\n"))
     return nothing
 end

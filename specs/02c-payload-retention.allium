@@ -169,6 +169,7 @@ rule RecomputationRunReported {
 -- purged is dropped.
 rule RecomputationCrashes {
     -- model: calc_graph.rematCrash calc_graph.purgedWaiterHasRemat
+    -- A lost worker crashes only its culprit; its other tickets are queued again (07d WorkerDies).
     when: RecomputationCrashed(worker, payload, reason, log_excerpt?)
     requires: payload.tier = purged
     requires: payload.recomputing

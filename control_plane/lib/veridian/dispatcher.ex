@@ -15,8 +15,11 @@ defmodule Veridian.Dispatcher do
       replaced by a compute timer for that ticket.
     * `report_success/5` and `report_rejection/4`: a ticket is reported. When the
       worker holds no assigned ticket any more, its bundle is committed.
-    * `worker_exited/3` and `worker_lost/2`: the worker is gone. Every ticket it
-      held is charged and requeued, or failed at its last attempt.
+    * `worker_exited/3` and `worker_lost/2`: the worker is gone. The culprit
+      (the running ticket; for an exit with nothing started, the ticket due next)
+      is charged and requeued, or failed at its last attempt. The other held
+      tickets are requeued with no charge. A loss with nothing started charges
+      nobody and makes no ledger call.
     * `{:dispatch_timer, :start, worker, token}`: a busy worker has started nothing
       in time (WorkerStartTimesOut). The culprit is charged, the worker is stopped.
     * `{:dispatch_timer, :compute, worker, token, ticket_id}`: the running ticket is
@@ -63,18 +66,39 @@ defmodule Veridian.Dispatcher do
   succeeded, the retry can charge the same node twice. This is accepted until the
   attempt log (package 3b) makes the writes idempotent.
 
+  ## Recovery after a restart (open question b)
+
+  The state (queued and assigned tickets, held-back items, retries, armed timers)
+  dies with the process; the ledger keeps its nodes. With `recover: true` the
+  dispatcher reads `Veridian.Ledger.recovery_set/0` before it handles any message
+  (`handle_continue/2`). Each computing node is queued again as a computation
+  ticket, and each node with a recomputation in flight as a recomputation ticket,
+  both with `retry: true`: no ledger write, no attempt counted, capacity not
+  applied. The payload and the priority of each come from `recipe`
+  (`(calc_id, purpose) -> {:ok, spec, priority} | :error`, `:error` by default; the
+  ledger keeps no priority, so the recipe restores it). A `:error` answer holds the
+  node in `needs_recipe`; any other answer holds it too and is alerted as
+  `{:bad_recipe, calc_id, answer}`. A later `enqueue/2` that brings its spec queues
+  it as a retry.
+  A ledger failure during recovery crashes the process, so the supervisor restarts
+  it (`Veridian.Worker.Group`).
+
+  Ticket ids: with `recover: true` the counter starts at the wall clock in
+  milliseconds times 1000, so ids of a new process are above those of the old one
+  (below 2^53, as the worker wire carries them as numbers). With `recover: false`
+  the counter starts at 0, as the tests expect.
+
   ## Not covered yet
 
-  Starting this process in the supervision tree, and recomputation tickets: the
-  public `enqueue/2` queues computations only. The charge rule for worker exits
-  charges every held ticket for now.
+  Starting this process in the supervision tree (`Veridian.Worker.Group` is the
+  unit that does it; the application does not start it yet).
   """
 
   use GenServer
   require Logger
 
   alias Veridian.{Clock, Dispatch, Ledger}
-  alias Veridian.Dispatcher.Transport
+  alias Veridian.Dispatcher.{HostLoss, Transport}
 
   @type key ::
           {:start_timeout, term()}
@@ -97,13 +121,18 @@ defmodule Veridian.Dispatcher do
     :alert,
     :on_settled,
     :validate_spec,
+    :recipe,
     next_id: 0,
     next_token: 0,
     # Items refused for capacity, in arrival order: %{calc_id, priority, spec}.
     held_back: [],
+    # Recovered nodes with no recipe yet: calc_id => purpose.
+    needs_recipe: %{},
     armed: %{},
     failures: %{},
-    retries: %{}
+    retries: %{},
+    host_loss: %HostLoss{},
+    lost_host_retention_ms: 3_600_000
   ]
 
   # API -------------------------------------------------------------------------
@@ -115,11 +144,13 @@ defmodule Veridian.Dispatcher do
   end
 
   @doc """
-  A worker process has started with the build `build`. A cast: the Port never
-  waits for the Dispatcher. A refused registration is logged here.
+  A worker process has started with the build `build`, on host `host_id` (nil when
+  the worker has no host). A cast: the Port never waits for the Dispatcher. A
+  refused registration is logged here. A worker of a lost host is refused and
+  stopped (see `workers_lost/4`).
   """
-  def register_worker(server, worker, build),
-    do: GenServer.cast(server, {:register_worker, worker, build})
+  def register_worker(server, worker, build, host_id \\ nil),
+    do: GenServer.cast(server, {:register_worker, worker, build, host_id})
 
   @doc """
   The worker has started and is ready for a bundle. A cast: a refusal is logged
@@ -150,12 +181,21 @@ defmodule Veridian.Dispatcher do
   def report_rejection(server, worker, ticket_id, reason),
     do: GenServer.cast(server, {:report_rejection, worker, ticket_id, reason})
 
-  @doc "The worker process `worker` exited. Its held tickets are charged and requeued."
+  @doc "The worker process `worker` exited. One ticket is charged (see the moduledoc); the others are requeued."
   def worker_exited(server, worker, reason),
     do: GenServer.cast(server, {:worker_exited, worker, reason})
 
   @doc "Worker `worker` is lost (its heartbeat timed out). As `worker_exited/3`."
   def worker_lost(server, worker), do: GenServer.cast(server, {:worker_lost, worker})
+
+  @doc """
+  Host `host_id` is lost (spec HostLost). Its workers are lost together: the
+  workers `refs` named, and every worker this dispatcher registered from the host.
+  Each is handled as `worker_lost/2`, then work is offered once. The host id is
+  remembered, so a worker of it that registers later is refused.
+  """
+  def workers_lost(server, host_id, refs, reason),
+    do: GenServer.cast(server, {:workers_lost, host_id, refs, reason})
 
   @doc "The state, the armed timers and the ledger failure counts."
   def snapshot(server), do: GenServer.call(server, :snapshot)
@@ -165,23 +205,44 @@ defmodule Veridian.Dispatcher do
   @impl true
   def init(opts) do
     core = Dispatch.new(Keyword.take(opts, [:bundle_size, :queue_capacity, :max_jobs_per_worker]))
+    recover? = Keyword.get(opts, :recover, false)
 
-    {:ok,
-     %__MODULE__{
-       core: core,
-       clock: Keyword.get(opts, :clock, Clock.system()),
-       transport: Keyword.fetch!(opts, :transport),
-       ledger: Keyword.get(opts, :ledger, Ledger),
-       mode: Keyword.get(opts, :mode, :auto),
-       start_timeout_ms: Keyword.get(opts, :start_timeout_ms, 60_000),
-       compute_timeout_ms: Keyword.get(opts, :compute_timeout_ms, 600_000),
-       retry_backoff_ms: Keyword.get(opts, :retry_backoff_ms, 1_000),
-       retry_backoff_max_ms: Keyword.get(opts, :retry_backoff_max_ms, 30_000),
-       alert_after: Keyword.get(opts, :alert_after, 3),
-       alert: Keyword.get(opts, :alert, &default_alert/1),
-       on_settled: Keyword.get(opts, :on_settled, fn _event -> :ok end),
-       validate_spec: Keyword.get(opts, :validate_spec, fn _spec -> :ok end)
-     }}
+    s = %__MODULE__{
+      core: core,
+      clock: Keyword.get(opts, :clock, Clock.system()),
+      transport: Keyword.fetch!(opts, :transport),
+      ledger: Keyword.get(opts, :ledger, Ledger),
+      mode: Keyword.get(opts, :mode, :auto),
+      start_timeout_ms: Keyword.get(opts, :start_timeout_ms, 60_000),
+      compute_timeout_ms: Keyword.get(opts, :compute_timeout_ms, 600_000),
+      retry_backoff_ms: Keyword.get(opts, :retry_backoff_ms, 1_000),
+      retry_backoff_max_ms: Keyword.get(opts, :retry_backoff_max_ms, 30_000),
+      alert_after: Keyword.get(opts, :alert_after, 3),
+      lost_host_retention_ms: Keyword.get(opts, :lost_host_retention_ms, 3_600_000),
+      alert: Keyword.get(opts, :alert, &default_alert/1),
+      on_settled: Keyword.get(opts, :on_settled, fn _event -> :ok end),
+      validate_spec: Keyword.get(opts, :validate_spec, fn _spec -> :ok end),
+      recipe: Keyword.get(opts, :recipe, fn _calc_id, _purpose -> :error end),
+      next_id: if(recover?, do: System.os_time(:millisecond) * 1000, else: 0)
+    }
+
+    if recover?, do: {:ok, s, {:continue, :recover}}, else: {:ok, s}
+  end
+
+  # Recovery (see the moduledoc). Runs before any message is handled, so no worker
+  # is taken on before the recovered nodes are queued. A ledger failure raises: the
+  # process crashes and its supervisor starts it again.
+  @impl true
+  def handle_continue(:recover, s) do
+    case ledger_call(s, :recovery_set, []) do
+      %{computing: computing, recomputing: recomputing} ->
+        s = Enum.reduce(computing, s, &recover_node(&2, &1, :computation))
+        s = Enum.reduce(recomputing, s, &recover_node(&2, &1, :recomputation))
+        {:noreply, s}
+
+      other ->
+        raise "dispatcher recovery: recovery_set/0 answered #{inspect(other)}"
+    end
   end
 
   @impl true
@@ -206,19 +267,19 @@ defmodule Veridian.Dispatcher do
        armed: armed,
        failures: s.failures,
        held_back: s.held_back,
+       needs_recipe: s.needs_recipe,
        retries: s.retries
      }, s}
   end
 
   @impl true
-  def handle_cast({:register_worker, worker, build}, s) do
-    case Dispatch.worker_started(s.core, worker, build) do
-      {:ok, core} ->
-        {:noreply, %{s | core: core}}
-
-      {:error, reason} ->
-        Logger.error("dispatcher: register_worker #{inspect(worker)} refused: #{inspect(reason)}")
-        {:noreply, s}
+  def handle_cast({:register_worker, worker, build, host}, s) do
+    if HostLoss.lost?(s.host_loss, host) do
+      # The host was lost before this worker registered: it never takes work.
+      Logger.warning("dispatcher: register_worker #{inspect(worker)} refused: host lost")
+      {:noreply, stop_worker_or_alert(s, worker, "host lost")}
+    else
+      register(s, worker, build, host)
     end
   end
 
@@ -248,12 +309,22 @@ defmodule Veridian.Dispatcher do
 
   def handle_cast({:worker_exited, worker, reason}, s) do
     Logger.warning("dispatcher: worker #{inspect(worker)} exited: #{reason_text(reason)}")
-    {:noreply, exit_event(s, worker, reason)}
+    {:noreply, exit_event(s, worker, reason, :exit)}
   end
 
   def handle_cast({:worker_lost, worker}, s) do
     Logger.warning("dispatcher: worker #{inspect(worker)} lost")
-    {:noreply, exit_event(s, worker, "lost")}
+    {:noreply, exit_event(s, worker, "lost", :lost)}
+  end
+
+  def handle_cast({:workers_lost, host, refs, reason}, s) do
+    Logger.warning("dispatcher: host #{inspect(host)} lost (#{reason}); workers #{inspect(refs)}")
+    now = Clock.now_ms(s.clock)
+    {hl, own} = HostLoss.declare_lost(s.host_loss, host, now)
+    s = %{s | host_loss: HostLoss.prune(hl, now, s.lost_host_retention_ms)}
+    refs = Enum.uniq(refs ++ own)
+    s = Enum.reduce(refs, s, &exit_one(&2, &1, reason, :lost, fn acc -> acc end))
+    {:noreply, offer_work(s)}
   end
 
   @impl true
@@ -278,20 +349,36 @@ defmodule Veridian.Dispatcher do
 
   # Enqueue ---------------------------------------------------------------------
 
+  # A worker registers on a host that is not lost: it is tracked under its host.
+  defp register(s, worker, build, host) do
+    case Dispatch.worker_started(s.core, worker, build) do
+      {:ok, core} ->
+        {:noreply, %{s | core: core, host_loss: HostLoss.track(s.host_loss, worker, host)}}
+
+      {:error, reason} ->
+        Logger.error("dispatcher: register_worker #{inspect(worker)} refused: #{inspect(reason)}")
+        {:noreply, s}
+    end
+  end
+
   # Dispatches the items that have room in the ledger (one call), then queues the
   # ones it dispatched. Items without room are held back and never reach the
   # ledger. A fresh item takes no room while an older item is held back.
   defp enqueue_items(s, items) do
     items = Enum.map(items, &normalize_item/1)
+    # Recovered nodes with a spec now are queued first: the ledger has them already.
+    {pre, s} = Enum.map_reduce(items, s, &attach_recovered/2)
+    rest = for {item, nil} <- Enum.zip(items, pre), do: item
+
     room = if s.held_back == [], do: free_room(s.core), else: 0
-    plan = plan_items(s, items, room)
+    plan = plan_items(s, rest, room)
     now = for {:take, item} <- plan, do: item
     ids = Enum.map(now, &elem(&1, 0))
 
     case dispatch_each(s, ids) do
       {:ok, answers} when is_list(answers) and length(answers) == length(ids) ->
         {out, s} = queue_plan(plan, answers, s)
-        {:ok, out, s}
+        {:ok, merge_answers(pre, out), s}
 
       {:error, _} = error ->
         error
@@ -300,6 +387,64 @@ defmodule Veridian.Dispatcher do
         {:error, {:unexpected, other}}
     end
   end
+
+  # An item for a recovered node that has no recipe yet takes its spec here, and is
+  # queued as a retry: the ledger already has the node computing, so no ledger call.
+  # `nil` marks an item that goes on to the ledger.
+  defp attach_recovered({calc, priority, spec}, s) when spec != nil do
+    case Map.fetch(s.needs_recipe, calc) do
+      {:ok, purpose} ->
+        case s.validate_spec.(spec) do
+          :ok ->
+            s = %{s | needs_recipe: Map.delete(s.needs_recipe, calc)}
+            {:ok, queue_ticket(s, calc, priority, purpose, spec, retry: true)}
+
+          {:error, reason} ->
+            {{:invalid_spec, reason}, s}
+        end
+
+      :error ->
+        {nil, s}
+    end
+  end
+
+  defp attach_recovered(_item, s), do: {nil, s}
+
+  defp merge_answers([], []), do: []
+  defp merge_answers([nil | pre], [answer | out]), do: [answer | merge_answers(pre, out)]
+  defp merge_answers([answer | pre], out), do: [answer | merge_answers(pre, out)]
+
+  # Recovery: a node the ledger has in flight is queued again with its recipe, at no
+  # charge. Without a usable recipe it waits in `needs_recipe`.
+  defp recover_node(s, calc, purpose) do
+    case s.recipe.(calc, purpose) do
+      {:ok, spec, priority} when spec != nil and is_integer(priority) ->
+        recover_with(s, calc, purpose, spec, priority)
+
+      :error ->
+        hold_for_recipe(s, calc, purpose)
+
+      other ->
+        s
+        |> hold_for_recipe(calc, purpose)
+        |> alert_event({:bad_recipe, calc, other})
+    end
+  end
+
+  defp recover_with(s, calc, purpose, spec, priority) do
+    case s.validate_spec.(spec) do
+      :ok ->
+        queue_ticket(s, calc, priority, purpose, spec, retry: true)
+
+      {:error, reason} ->
+        s
+        |> hold_for_recipe(calc, purpose)
+        |> alert_event({:invalid_recipe, calc, reason})
+    end
+  end
+
+  defp hold_for_recipe(s, calc, purpose),
+    do: %{s | needs_recipe: Map.put(s.needs_recipe, calc, purpose)}
 
   # `{calc_id, priority}` has no spec; `{calc_id, priority, spec}` keeps the spec
   # as the ticket payload, the job recipe the worker runs (worker-wire.md, 7).
@@ -423,7 +568,7 @@ defmodule Veridian.Dispatcher do
   # The bundle never reached the worker: the old state is kept, the worker is
   # stopped, and nothing is charged (it held nothing in the old state).
   defp send_failed(s, worker) do
-    {:ok, core, _lost} = Dispatch.worker_gone(s.core, worker, "send failed")
+    {:ok, core, _charged} = Dispatch.worker_gone(s.core, worker, "send failed", :lost)
     s = %{s | core: core}
     stop_worker_or_alert(s, worker, "send failed")
   end
@@ -625,30 +770,63 @@ defmodule Veridian.Dispatcher do
 
   # Exit ------------------------------------------------------------------------
 
-  # The worker is gone: every ticket it held is charged in one ledger call, then
-  # requeued or failed. An unknown or stopped worker is ignored.
-  defp exit_event(s, worker, reason) do
+  # The worker is gone. The core charges the culprit only (`mode`: :exit or :lost,
+  # D-094) and requeues the other held tickets in place, uncharged. The charged
+  # ticket is written in one ledger call, then requeued or failed. With nothing
+  # charged there is no ledger call. An unknown or stopped worker is ignored.
+  defp exit_event(s, worker, reason, mode),
+    do: exit_one(s, worker, reason, mode, &offer_work/1)
+
+  # `then_fun` runs on the new state after a successful charge (offer, or nothing).
+  defp exit_one(s, worker, reason, mode, then_fun) do
     key = {:exit, worker}
+    s = %{s | host_loss: HostLoss.untrack(s.host_loss, worker)}
 
-    case Dispatch.worker_gone(s.core, worker, reason_text(reason)) do
+    case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
       {:error, _} ->
-        forget(s, key)
+        # A pending charge of this worker stays: its retry runs alone.
+        if Map.has_key?(s.retries, key), do: s, else: forget(s, key)
 
-      {:ok, core, lost} ->
-        case ledger_call(s, :crash_bundle, [Enum.map(lost, &charge_item/1), [requeue: true]]) do
-          {:ok, answers} when is_list(answers) and length(answers) == length(lost) ->
-            s
-            |> forget(key)
-            |> forget_worker(worker)
-            |> disarm(worker)
-            |> adopt(core)
-            |> stop_exited(worker, reason)
-            |> apply_answers(Enum.zip(lost, answers))
-            |> offer_work()
+      {:ok, core, charged} ->
+        # Stopped at once, whether or not the charge is written: its reports are
+        # refused and it takes no work. Only the charge is retried, with what it held.
+        s =
+          s
+          |> forget_worker(worker)
+          |> disarm(worker)
+          |> adopt(core)
+          |> stop_exited(worker, reason)
 
-          _failed ->
-            ledger_failed(s, key, reason)
-        end
+        s =
+          case charge_exit(s, charged) do
+            {:ok, answers} -> apply_answers(s, Enum.zip(charged, answers))
+            :failed -> s |> park(charged) |> ledger_failed(key, {:charge, charged})
+          end
+
+        then_fun.(s)
+    end
+  end
+
+  # Until its charge is written, a charged node is still computing in the ledger, so
+  # its ticket stays: held by the stopped worker, where no report or offer reaches it.
+  defp park(s, charged),
+    do: %{
+      s
+      | core: %{s.core | tickets: Map.merge(s.core.tickets, Map.new(charged, &{&1.id, &1}))}
+    }
+
+  defp unpark(s, charged),
+    do: %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, Enum.map(charged, & &1.id))}}
+
+  defp charge_exit(_s, []), do: {:ok, []}
+
+  defp charge_exit(s, charged) do
+    case ledger_call(s, :crash_bundle, [Enum.map(charged, &charge_item/1), [requeue: true]]) do
+      {:ok, answers} when is_list(answers) and length(answers) == length(charged) ->
+        {:ok, answers}
+
+      _failed ->
+        :failed
     end
   end
 
@@ -682,7 +860,22 @@ defmodule Veridian.Dispatcher do
     do: compute_timeout_event(s, worker, ticket_id)
 
   defp retry_event(s, {:commit, worker}, nil), do: commit_event(s, worker)
-  defp retry_event(s, {:exit, worker}, reason), do: exit_event(s, worker, reason)
+  # A lost worker's charge that failed: the charge alone is written again. The worker
+  # is already stopped; its charged tickets are parked until the write succeeds.
+  defp retry_event(s, {:exit, _worker} = key, {:charge, charged}) do
+    case charge_exit(s, charged) do
+      {:ok, answers} ->
+        s
+        |> forget(key)
+        |> unpark(charged)
+        |> apply_answers(Enum.zip(charged, answers))
+        |> offer_work()
+
+      :failed ->
+        ledger_failed(s, key, {:charge, charged})
+    end
+  end
+
   defp retry_event(s, {:release, :held_back}, nil), do: release_held(s)
 
   # Records a failed ledger write under `key`, with `arg` to run it again.

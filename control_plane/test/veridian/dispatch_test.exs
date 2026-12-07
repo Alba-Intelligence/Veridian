@@ -93,7 +93,7 @@ defmodule Veridian.DispatchTest do
     test "a late report from a stopped worker is ignored" do
       d = started() |> enqueue!(1, 1)
       {:ok, d, [1]} = Dispatch.take_bundle(d, "w1")
-      {:ok, d, _lost} = Dispatch.worker_gone(d, "w1", "lost")
+      {:ok, d, _charged} = Dispatch.worker_gone(d, "w1", "lost", :lost)
       assert {:ignored, ^d} = Dispatch.report_success(d, "w1", 1, "r", "h")
     end
 
@@ -160,41 +160,70 @@ defmodule Veridian.DispatchTest do
   end
 
   describe "worker_gone" do
-    test "an idle worker stops and returns nothing" do
-      assert {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost")
+    test "an idle worker stops and charges nothing" do
+      assert {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost", :lost)
 
       assert Map.take(d.workers["w1"], [:lifecycle, :stop_reason]) ==
                %{lifecycle: :stopped, stop_reason: "lost"}
     end
 
-    test "a starting worker stops and returns nothing" do
+    test "a starting worker stops and charges nothing" do
       {:ok, d} = Dispatch.worker_started(Dispatch.new(), "w1", :b1)
-      assert {:ok, d, []} = Dispatch.worker_gone(d, "w1", "start timeout")
+      assert {:ok, d, []} = Dispatch.worker_gone(d, "w1", "start timeout", :exit)
       assert d.workers["w1"].lifecycle == :stopped
     end
 
-    test "a busy worker returns its assigned tickets in seq order and they are not re-enqueued" do
+    test "a host loss with nothing started charges nobody and requeues every ticket in place" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
-      assert {:ok, d, lost} = Dispatch.worker_gone(d, "w1", "lost")
-      assert Enum.map(lost, & &1.id) == [1, 2]
-      refute Map.has_key?(d.tickets, 1)
-      refute Map.has_key?(d.tickets, 2)
+      assert {:ok, d, []} = Dispatch.worker_gone(d, "w1", "lost", :lost)
+      assert Map.take(d.tickets[1], [:phase, :worker]) == %{phase: :queued, worker: nil}
+      assert Map.take(d.tickets[2], [:phase, :worker]) == %{phase: :queued, worker: nil}
     end
 
-    test "reported but uncommitted tickets are returned too" do
+    test "a host loss charges the running ticket only" do
+      d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
+      {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
+      {:ok, d} = Dispatch.report_started(d, "w1", 1)
+      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "lost", :lost)
+      assert charged.id == 1
+      refute Map.has_key?(d.tickets, 1)
+      assert d.tickets[2].phase == :queued
+    end
+
+    test "a process exit with nothing started charges the lowest assigned ticket only" do
+      d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
+      {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
+      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert charged.id == 1
+      refute Map.has_key?(d.tickets, 1)
+      assert d.tickets[2].phase == :queued
+    end
+
+    test "a process exit charges the running ticket, not a reported bystander" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
       {:ok, d} = Dispatch.report_success(d, "w1", 1, "r", "h")
-      assert {:ok, d, lost} = Dispatch.worker_gone(d, "w1", "lost")
-      assert Enum.map(lost, &{&1.id, &1.phase}) == [{1, :reported}, {2, :assigned}]
-      assert map_size(d.tickets) == 0
+      {:ok, d} = Dispatch.report_started(d, "w1", 2)
+      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert charged.id == 2 and charged.phase == :assigned
+      assert d.tickets[1].phase == :queued
+      assert map_size(d.tickets) == 1
+    end
+
+    test "a process exit with a reported ticket and nothing started charges the assigned one" do
+      d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
+      {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
+      {:ok, d} = Dispatch.report_success(d, "w1", 1, "r", "h")
+      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert charged.id == 2
+      assert d.tickets[1].phase == :queued
     end
 
     test "a stopped worker cannot be lost again" do
       d = started()
-      {:ok, d, []} = Dispatch.worker_gone(d, "w1", "lost")
-      assert {:error, :already_stopped} = Dispatch.worker_gone(d, "w1", "again")
+      {:ok, d, []} = Dispatch.worker_gone(d, "w1", "lost", :lost)
+      assert {:error, :already_stopped} = Dispatch.worker_gone(d, "w1", "again", :lost)
     end
   end
 
@@ -365,7 +394,7 @@ defmodule Veridian.DispatchTest do
 
     test "an unknown worker and a stopped worker are refused" do
       assert {:error, :unknown_worker} = Dispatch.compute_timeout(timed_out_setup(), "nobody", 1)
-      {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost")
+      {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost", :lost)
       assert {:error, :already_stopped} = Dispatch.compute_timeout(d, "w1", 1)
     end
   end
@@ -396,7 +425,7 @@ defmodule Veridian.DispatchTest do
 
     test "an unknown worker and a stopped worker are refused" do
       assert {:error, :unknown_worker} = Dispatch.start_timeout(started(), "nobody")
-      {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost")
+      {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost", :lost)
       assert {:error, :already_stopped} = Dispatch.start_timeout(d, "w1")
     end
   end
@@ -481,7 +510,7 @@ defmodule Veridian.DispatchTest do
   end
 
   defp apply_op(d, {:gone, w}) do
-    case Dispatch.worker_gone(d, w, "lost") do
+    case Dispatch.worker_gone(d, w, "lost", :lost) do
       {:ok, d2, tickets} -> {d2, Enum.map(tickets, & &1.id)}
       {:error, _} -> {d, []}
     end

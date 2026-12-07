@@ -7,7 +7,14 @@ traceability part.
 
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
 tickets, workers, results in flight, heartbeat loss declaration (including a
-false timeout), process death and one ledger transaction per bundle.
+false timeout), process death and one ledger transaction per bundle. A stop
+charges only its culprit (D-094): on a host loss the running ticket, and nobody
+when nothing started; on a process exit the running ticket, or when nothing
+started the ticket due next. Every other held ticket is requeued uncharged. A
+process exit is announced to the control plane at once (`procDies` is
+WorkerExited); a heartbeat loss (`declareLost`) can still follow a live process.
+Fault budget: a process exit spends two faults (the dead process and the lost
+host), as before.
 
 `hub_layers.qnt` models the shared layers of a plan (spec 02e, D-077): hubs
 declared in layers, computed once, their payloads held once per host in a cache,
@@ -23,7 +30,12 @@ size, cache eviction, host loss (open questions in spec 02e).
 of spec 02b: the ledger (node state, dispatch count, nodes held back for
 capacity) and the dispatcher (bounded queue, workers, bundles, timeouts).
 Instance `dispatch_ledger` is the behaviour; `dispatch_ledger_mutant_no_room`,
-`_no_guard`, `_send_charges` and `_no_held_back` are negative controls. Size: 3
+`_no_guard`, `_send_charges`, `_no_held_back` and `_charge_all` are negative
+controls. A process exit (`workerExits`) charges its culprit only (the running
+ticket, or the ticket due next when nothing started); a host loss (`hostLost`)
+charges the running ticket only, and nobody when nothing started. Every other
+held ticket is requeued uncharged (`chargesOnlyCulprit`, mutant `charge_all`).
+Size: 3
 nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per node. Not
 modelled: time, priorities, builds, memo hits, recycling, purged payloads. The
 witnesses use `--step=deepStep` (rarer faults): with `step`, random runs lose
@@ -32,15 +44,23 @@ also releases the held-back nodes that now fit (HeldBackNodeDispatched); the
 last report of a bundle also commits it; a charge requeues the ticket in the
 same step; a timeout retry is cleared by progress (code: forget_timeouts).
 Not modelled: a failed release write (the code retries it; a unit test covers
-it). The model cannot show a crash committed in the ledger whose requeue was
-lost (bug g); that waits for cpRestart. Fresh nodes wait while older nodes are
-held back. `notRefusedSettled` (a node was held back
+it). A control-plane restart (`cpRestart`, one per run) is one atomic event:
+every ticket, held-back node, worker timer and retry is dropped, every worker is
+a new idle process, and the ledger is kept. With `RECOVER` every computing node
+is queued again, uncharged: attempts unchanged, no start assumed, capacity
+bypassed (as for a retry). Mutant `no_recover` leaves the computing nodes with no
+ticket (`computingHasTicket`). Bug g, a crash committed in the ledger whose
+requeue was lost, is now reachable as crash-then-cpRestart (`crashThenRestartTest`);
+the double charge after a lost commit reply still waits for increment 3b. A
+restart also re-offers held-back nodes, so it is a second release route:
+`notRefusedSettled` is violated by the no_held_back mutant through a restart.
+Fresh nodes wait while older nodes are held back. `notRefusedSettled` (a node was held back
 and all settle) is the witness that shows the held-back gap; `notAllSettled`
 alone is also violated by runs that never hold a node back.
 
 Replay: `control_plane/test/veridian/dispatch_ledger_replay_test.exs` drives the
 traces through the real Dispatcher with `Veridian.Test.DispatchLedgerAdapter`
-(20 random and 4 mutant fixtures). The finding that changed the model (the
+(20 random and 5 mutant fixtures). The finding that changed the model (the
 first version was coarser than the code) and its decision are in D-097; the rule
 behind it is in `docs/design/spec-and-model-policy.md`, section 9.
 

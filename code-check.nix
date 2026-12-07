@@ -166,7 +166,7 @@ in
     sout="$out/bundled_dispatch_scenarios"
     mkdir -p "$sout"
     find "$sout" -name '*.itf.json' -delete
-    for name in lossWithReportTest timeoutWithReportTest startTimeoutTest; do
+    for name in lossWithReportTest timeoutWithReportTest startTimeoutTest exitRunningTest exitNothingStartedTest lossRunningTest lossNothingStartedTest; do
       tmp="$(mktemp -d)"
       quint test models/bundled_dispatch.qnt --main=dispatch --match="$name" \
         --out-itf="$tmp/{test}.itf.json" > /dev/null
@@ -182,14 +182,14 @@ in
     # behaviour with deepStep, so that runs settle, and one violating run per
     # mutant that removes a control, witnessed by the property that guards it
     # (as in veridian-quint-check). mutant no_held_back has no violated property
-    # (its witness holds), so its fixture is run 1 of the seed below, which
-    # refuses a node and frees room: the replay must diverge there.
+    # (its witness holds), so its fixture is the first run of the seed below that
+    # refuses a node: the replay must diverge there.
     lout="$out/dispatch_ledger"
     lmout="$out/dispatch_ledger_mutants"
     mkdir -p "$lout" "$lmout"
     find "$lout" "$lmout" -name '*.itf.json' -delete
     quint run models/dispatch_ledger.qnt --main=dispatch_ledger --step=deepStep \
-      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261203 \
       --out-itf="$lout/trace_{seq}.itf.json" --mbt > /dev/null
     lmut() {
       name="$1" prop="$2" seed="$3"
@@ -206,11 +206,20 @@ in
     lmut no_room computingHasTicket 11
     lmut no_guard noStaleCharge 12
     lmut send_charges attemptsMatchCharges 13
+    lmut charge_all chargesOnlyCulprit 14
+    lmut no_recover computingHasTicket 15
     ntmp="$(mktemp -d)"
     quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
       --out-itf="$ntmp/trace_{seq}.itf.json" --mbt > /dev/null
-    cp "$ntmp/trace_1.itf.json" "$lmout/no_held_back.itf.json"
+    # The first run that refuses a node: without the release it never settles, so
+    # the replay must diverge there (the trace is not fixed by its index).
+    nh=""
+    for f in "$ntmp"/trace_*.itf.json; do
+      if grep -q '"refuseFresh"' "$f"; then nh="$f"; break; fi
+    done
+    if [ -z "$nh" ]; then echo "FAILED: no no_held_back trace refuses a node" >&2; exit 1; fi
+    cp "$nh" "$lmout/no_held_back.itf.json"
     rm -r "$ntmp"
   '';
 

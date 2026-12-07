@@ -13,8 +13,9 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
     * `declareLost` -> `worker_lost` cast.
     * `computeTimeout` / `startTimeout` -> `ManualClock.fire/2` of the worker's
       compute or start timer (the one the model implies).
-    * `workerStarts`, `workerFinishes`, `procDies` -> the fake worker side only
-      (`alive`, `held`, `run`, `inflight`, `startMsgs`), kept in this module.
+    * `procDies` -> `worker_exited` cast, and the fake worker side is cleared.
+    * `workerStarts`, `workerFinishes` -> the fake worker side only (`alive`,
+      `held`, `run`, `inflight`, `startMsgs`), kept in this module.
     * `commitBundle` -> no call. The dispatcher commits in the same event as the
       report that completes the bundle (see `replay/3`).
 
@@ -335,8 +336,12 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
     }
   end
 
+  # The process exits and the dispatcher is told at once (WorkerExited): the
+  # worker side is cleared here, the charge is the dispatcher's.
   def apply_action!(s, "procDies", %{w: w}) do
     if not s.alive[w], do: raise("procDies(#{w}) of a dead process")
+
+    Dispatcher.worker_exited(s.d, w, "exit")
 
     %{
       s
@@ -563,6 +568,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.RecordingLedger do
   alias Veridian.Test.DispatcherLedgerAdapter
 
   def dispatch_each(ids), do: Ledger.dispatch_each(ids)
+  def recovery_set, do: Ledger.recovery_set()
 
   def commit_bundle(items, opts) do
     result = Ledger.commit_bundle(items, opts)
@@ -594,6 +600,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
   alias Veridian.Test.DispatcherLedgerAdapter.RecordingLedger
 
   def dispatch_each(ids), do: RecordingLedger.dispatch_each(ids)
+  def recovery_set, do: RecordingLedger.recovery_set()
   def commit_bundle(items, opts), do: RecordingLedger.commit_bundle(items, opts)
 
   def crash_bundle(items, _opts) do

@@ -217,21 +217,25 @@ rule DrainedWorkerStops {
         worker.stop_reason = "recycled"
 }
 
--- Process exit or out-of-memory kill: the tickets the worker still held and
--- those it reported but whose bundle did not commit are crashed, each on its
--- own; the graph decides per node whether to retry (02, ComputationCrashes).
--- Nodes recorded by an earlier committed bundle stay complete (D-044, D-056).
--- After a timeout the worker is already stopped and its exit report changes
--- nothing (D-093).
+-- Process exit or out-of-memory kill: the control plane learns of it at once.
+-- The culprit is the ticket the worker is running or, when nothing has started,
+-- the ticket due next (running_or_next). Only the culprit is crashed; the graph
+-- decides per node whether to retry (02, ComputationCrashes). Nodes recorded by
+-- an earlier committed bundle stay complete (D-044, D-056). After a timeout the
+-- worker is already stopped and its exit report changes nothing (D-093).
 rule WorkerExitReported {
-    -- model: bundled_dispatch.procDies dispatch_ledger.loseWorker
+    -- model: bundled_dispatch.procDies dispatch_ledger.workerExits
     when: WorkerExited(supervisor, worker, reason)
-    ensures: WorkerGone(worker: worker, reason: reason)
+    ensures: WorkerGone(worker: worker, reason: reason, culprit: running_or_next(worker))
 }
 
+-- A worker that is gone (process exit or host loss) crashes only its culprit,
+-- charged once (D-094). Every other ticket it held or reported is queued again,
+-- uncharged, with its attempts unchanged. A host loss with nothing started has
+-- no culprit, so nothing is charged.
 rule WorkerDies {
-    -- model: bundled_dispatch.declareLost dispatch_ledger.loseWorker
-    when: WorkerGone(worker, reason)
+    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.chargesOnlyCulprit
+    when: WorkerGone(worker, reason, culprit)
     -- A worker lost while it holds nothing stops too (D-092).
     requires: worker.lifecycle != stopped
     ensures:
@@ -239,18 +243,52 @@ rule WorkerDies {
         worker.stopped_at = now
         worker.stop_reason = reason
         for ticket in worker.held + worker.reported_pending:
-            ticket.phase = finished
-            if ticket.purpose = computation:
-                exec/ComputationCrashed(worker: worker.identity, node: ticket.node, reason: reason, log_excerpt: log_tail(worker))
+            if ticket = culprit:
+                ticket.phase = finished
+                if ticket.purpose = computation:
+                    exec/ComputationCrashed(worker: worker.identity, node: ticket.node, reason: reason, log_excerpt: log_tail(worker))
+                else:
+                    ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, reason: reason, log_excerpt: log_tail(worker))
             else:
-                ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, reason: reason, log_excerpt: log_tail(worker))
+                ticket.phase = queued
+}
+
+-- After a control-plane restart the dispatcher's memory is gone and the ledger is
+-- kept. Before any worker is taken on, every computing node and recomputing
+-- payload is queued again, uncharged: no attempt counted, no start assumed
+-- ("started" is not persisted). priority_of(node) comes from the recipe (the
+-- planner), as at the first enqueue; the ledger does not keep it. Equal
+-- priorities are taken in a fixed order.
+rule ControlPlaneRecovered {
+    -- model: dispatch_ledger.cpRestart
+    when: ControlPlaneStarted()
+    ensures:
+        for node in graph/CalculationNodes:
+            if node.status = computing:
+                core/JobTicket.created(
+                    node: node,
+                    purpose: computation,
+                    priority: priority_of(node),
+                    enqueued_at: now,
+                    phase: queued
+                )
+        for payload in ret/ResultPayloads:
+            if payload.recomputing:
+                core/JobTicket.created(
+                    node: payload.node,
+                    purpose: recomputation,
+                    payload: payload,
+                    priority: recomputation_priority(),
+                    enqueued_at: now,
+                    phase: queued
+                )
 }
 
 -- A timeout stops the worker running the ticket (D-093): its later reports are
--- ignored and the supervisor kills the process (07b StoppedWorkerKilled). A node
--- that was running when its ticket was lost (control-plane restart) is crashed
--- here; one whose ticket is queued again, or waits in a bundle, has no running
--- clock (D-094).
+-- ignored and the supervisor kills the process (07b StoppedWorkerKilled). After a
+-- control-plane restart no ticket survives: the nodes are queued again by
+-- ControlPlaneRecovered, and none is crashed for it. A ticket that is queued
+-- again, or waits in a bundle, has no running clock (D-094).
 rule ComputationTimeoutKillsWorker {
     -- model: bundled_dispatch.computeTimeout dispatch_ledger.timeout
     when: exec/ComputationTimedOut(node)
@@ -327,9 +365,11 @@ rule BundleNotDelivered {
             ticket.phase = queued
 }
 
+-- Any live worker over the limit is killed, idle ones too (D-102): an idle
+-- worker holds no ticket, so nothing is charged.
 rule MemoryLimitExceeded {
     when: hosts/WorkerOverMemory(supervisor, worker, rss_mb)
-    requires: worker.lifecycle = busy
+    requires: worker.lifecycle != stopped
     requires: rss_mb > core/config.worker_memory_limit_mb
     ensures: WorkerExited(supervisor: supervisor, worker: worker, reason: "memory limit")
 }

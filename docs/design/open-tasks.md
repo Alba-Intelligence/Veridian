@@ -25,14 +25,15 @@ Status 2026-11-18: the list is written, `gap-review-2026-11-18.md` (12 gaps,
 checked against the specs). The discussion with the user is still to come;
 this task stays open until the user has chosen what to specify.
 
-## Keep spec and model files short (user rule 2026-11-17)
+## Spec and model file size (user rule, D-101)
 
-Allium specs stay under about 400 lines and Quint models under about 500.
-Done: spec 02 and the graph model (D-065); specs 07, 20, 04, 19, 01, 21, 06, 13
-and 10 (D-070). Every spec file is now under 400 lines and every model under
-500 (largest: 02 at 399, `calc_graph.qnt` at 486). The split is by script
-(`use` between the parts, `// spec:` tags repointed, gate green). New material
-goes into new files instead of growing a large one.
+All spec files (Allium, Quint, Alloy if adopted) target between 300 and 500
+lines. This replaces the earlier upper limits of D-065 and D-070. On 2026-12-07:
+38 of 58 Allium specs and 6 of 11 Quint files are under 300;
+`dispatch_ledger.qnt` (558) and `bundled_dispatch.qnt` (535) are over 500.
+Bring files into range together with the reorganisation task below, merging
+small files by subject. Do not pad a file, or join unrelated subjects, to reach
+the lower bound. New material goes into a new file rather than pushing one over.
 
 ## Alloy 6 trial on separation of duties (marked 2026-11-28)
 
@@ -82,32 +83,76 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   5. End-to-end tests and precompile step in code-check.nix (gate `veridian-test`).
   JSON and Arrow downloads need approval; Arrow is not approved, so D-096 uses
   canonical-bytes result files meanwhile.
-- 5 (next), the local host supervisor and the rest of the worker link:
-  - host supervisor: spawning and replacing workers;
-  - per-host heartbeat leading to `worker_lost`;
-  - Julia parent-pid watchdog: a hung worker dies when the BEAM does;
-  - stderr capture for `log_tail` and `log_excerpt`;
-  - memory limits (07d `MemoryLimitExceeded`);
-  - runtime setting of the Julia project path in releases (`@project` is
-    compile-time now);
-  - `build` and `result_dir` required outside test.
+- 5: done (2026-12-07), the local host supervisor and the rest of the worker link
+  (end-to-end failure cases: `julia_e2e_failures_test.exs`):
+  - done: the per-host worker pool, `Veridian.Host.Pool` (`lib/veridian/host/pool.ex`):
+    fills to `max_workers`, replaces every worker that goes down under a new ref
+    (`"<host_id>/<n>"`, never reused), frees a slot only on the Port's `:DOWN`, and
+    backs off 1 s doubling to 60 s on failed starts, alerting at 5 in a row. `fence/1`
+    stops all workers with zero grace and exits normally. Tested by
+    `test/veridian/host/pool_test.exs` (fake worker, manual clock);
+  - done: host liveness, `Veridian.Host.Monitor` (`lib/veridian/host/monitor.ex`): a
+    silent host (joining, serving or retiring) for 5 s is lost once: presence `gone`,
+    one `Dispatcher.workers_lost/4` cast naming the host and its refs, then a fence. A message from a
+    gone host (heartbeat, ready, spawn) never revives it: its refs are reported lost
+    and it is fenced again. Tested by `test/veridian/host/monitor_test.exs` (manual
+    clock). Per-host heartbeat: `Veridian.Host.Heartbeat` casts the pool's refs every
+    1 s and stops when its pool is gone;
+  - done: `Veridian.Host.Supervisor` (`rest_for_one`): join (announces joining, then
+    ready), heartbeat, pool. The pool and the join are `:temporary`, the heartbeat is
+    `:transient`, so a fence leaves no child and nothing restarts under the old host
+    id; a fenced host rejoins by starting a new supervisor with a new id. Tested by
+    `test/veridian/host/supervisor_test.exs`;
+  - done: `Dispatcher.workers_lost/4`: each ref is handled as `worker_lost/2`, and work
+    is offered once after all of them (HostLost is atomic). Tested by
+    `test/veridian/dispatcher_host_loss_test.exs`; the monitor is in the call graph
+    test (casts only);
+  - done (D-103): the application wiring of the Dispatcher group, the monitor and the
+    local host agent (`Veridian.Host.Agent`) under `start_group: true` (not in the
+    test environment by default). The monitor's `:on_fence` casts to the agent; the
+    agent fences the pool, waits for its `:DOWN`, and joins as a new host id. Tested by
+    `agent_test.exs` and `application_control_plane_test.exs`;
+  - done: the heartbeat, loss and host-pool settings come from `:control_plane` config
+    (`max_workers`, `heartbeat_interval`, `heartbeat_timeout`);
+  - not yet: a host that is cut off from the control plane fences itself (increment 6);
+  - done (D-099): parent death kills the Julia worker: `prctl(PR_SET_PDEATHSIG,
+    SIGKILL)` first thing in `bin/worker.jl` (Linux only; no exit status, no
+    polling). Tested by `parent_death_test.exs`. A production system-call filter
+    (D-030) must allow `prctl`;
+  - done: stderr capture for `log_tail` (worker-wire.md, section 8): each worker's
+    stderr goes to `log_dir` through an exec wrapper (same OS pid), `Port.log_tail/1`
+    returns the tail, the tail is logged at a terminal event, a clean recycle removes
+    the file. Tested by `stderr_log_test.exs`, `port_stderr_test.exs` and the e2e
+    test. Persisting the tail into `log_excerpt` waits for 3b;
+  - done (D-102, increment 5 work package 4): memory limit (07d
+    `MemoryLimitExceeded`). Each host's `Veridian.Host.MemoryWatch` samples its
+    workers' VmRSS every `memory_sample_interval_ms` (1 s) and kills an over-limit
+    worker, idle or busy, with `Port.kill_for/2` ("memory limit", reported once by the
+    Port's failure path). The Julia launch carries `--heap-size-hint` at 80% of the
+    limit. The same watch cuts each stderr file over 16 MiB to its last 8 KiB. At host
+    start `Veridian.Worker.LogDir` refuses a symlink, a non-directory, a directory not
+    owned or not writable (logged error), creates it 0700, and keeps the newest 100
+    `*.stderr.log` files. Not yet: cgroup limits (increment 6);
+  - done (D-099): runtime setting of the Julia project path: no compile-time
+    default outside dev and test; a release sets `VERIDIAN_JULIA_PROJECT`;
+  - done: `build` and `result_dir` required outside test (`Worker.Config`).
 - 6: Oban, libcluster, simulated Slurm.
+  - a host cut off from the control plane must fence itself when heartbeats go
+    unacknowledged (not in the spec yet);
+  - host lifecycle model must cover registration after loss (the dispatcher refuses a
+    worker of a lost host; `models/` does not yet show it).
 - Later:
   - Arrow results after approval (f);
-  - e2e cases left for increment 5: protocol error from a real worker, worker
-    start timeout, heartbeat loss.
 
-Open questions for the user:
-- (a) A crash or memory kill charges every ticket of the worker (worker exit or
-  loss is one ledger call). Charge only the running ticket? With "started"
-  messages the control plane knows which ticket ran; a lost host points at none.
-- (b) Restart recovery of tickets after a control-plane restart: none (default;
-  a queued, bundled or reported node is never retried), requeue uncharged (the
-  earlier proposal: queue again every computing node that has no ticket), or
-  crash.
-- (c) Timeout defaults: `start_timeout` 60 s, `compute_timeout` 600 s per node,
-  input download included. Confirm.
-- (d) Persist "started" at all: one write per node (against D-044)?
+Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
+- (a) Done (D-098): only the culprit ticket is charged. Still to confirm: with
+  nothing started, a process exit charges the next ticket due and a host loss
+  charges nobody.
+- (b) Done (D-098): requeue every computing node without a ticket, uncharged.
+  Open: the production recipe (rebuild the spec and priority from the planner,
+  with 3b). `Worker.Group` is wired into the Application under `start_group: true` (D-103).
+- (c) Confirmed: `start_timeout` 60 s, `compute_timeout` 600 s.
+- (d) Persist "started" at all: one write per node (against D-044)? TBD.
 - (e) Resolved by D-097: the user approved the 07d/02b spec text (queue-room rule).
 - (f) Increment 4 default (D-096): interim result format is canonical-bytes
   files until Arrow.jl is approved, a departure from D-001. Default pending
@@ -119,8 +164,8 @@ Open questions for the user:
   prerequisites) comes from the caller and is held in memory in the ticket
   payload; persistence is left to the planner, 02d and 3b. Default pending the
   user's answer.
-- Dependency upgrades needing approval, both with high advisories: ash 3.37.7
-  and db_connection 2.10.2.
+- Dependency upgrades: approved (D-100).
+- (f) is settled: Arrow.jl approved (D-100). Arrow results are a task below.
 
 Not covered by the replay (unit tests only):
 - auto-mode offers
@@ -165,6 +210,27 @@ Open:
   timer armed while a ticket runs" (checked by a temporary edit, then reverted).
 - `allium check`: 43 warnings are unresolved. They were there before this work
   (reported by the implementer; not re-checked here).
+
+## Arrow results (D-100, after increment 5)
+
+Replace the interim canonical-bytes result files (D-096) with Arrow, as D-001
+and D-014 intend. Covers `worker-wire.md`, both Julia packages and the codec.
+
+## Split oversize code files (D-100, after increment 5)
+
+Elixir and Julia files stay under about 500 lines, tests included. Over it on
+2026-12-07: `dispatcher_test.exs` 1612, `wire_test.exs` 995, `dispatcher.ex`
+914, `ledger.ex` 889, `ledger_bundle_model_test.exs` 654,
+`dispatcher_ledger_adapter.ex` 611, `dispatch_test.exs` 572.
+
+## Reorganise the Allium specs (user, 2026-12-07)
+
+The files in `specs/` are numerous and unevenly named. Group them in
+subdirectories by subject and name them consistently. Propose the layout to the
+user before moving anything. To handle: relative `use` paths (274 lines), spec
+names in the `// spec:` tags of `models/` and code, and the gate globs
+(`spec-check.nix`, `trace_check.sh`, `reg-trace.sh` read only `specs/*.allium`,
+so a moved file would silently go unchecked). Not started.
 
 ## Regulation traceability front end (user, 2026-11-21)
 

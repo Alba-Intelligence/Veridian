@@ -45,6 +45,18 @@ defmodule Veridian.Store.Node do
         check: "attempts >= 0 AND remat_in_flight >= 0 AND remat_attempts >= 0",
         message: "counters are never negative"
     end
+
+    custom_indexes do
+      # Recovery after a restart reads the computing nodes and those with a
+      # recomputation in flight (`Veridian.Ledger.recovery_set/0`).
+      index [:calc_digest],
+        where: "status = 'computing'",
+        name: "ledger_nodes_computing_index"
+
+      index [:calc_digest],
+        where: "remat_in_flight > 0",
+        name: "ledger_nodes_remat_in_flight_index"
+    end
   end
 
   attributes do

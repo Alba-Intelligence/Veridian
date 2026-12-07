@@ -14,6 +14,11 @@ ordering it relies on is the one `models/bundled_dispatch.qnt` assumes
 - Transport: stdin and stdout of the worker process, opened by Elixir with
   `Port.open({:spawn_executable, julia}, [:binary, {:packet, 4}, :exit_status,
   :use_stdio, args, env])`.
+- Launch arguments: `--startup-file=no --history-file=no --color=no
+  --project=<package> bin/worker.jl`, with the thread count in
+  `JULIA_NUM_THREADS` (`threads`, Worker.Config). Before the package loads,
+  `bin/worker.jl` sets PR_SET_PDEATHSIG to SIGKILL on itself (section 6), so a
+  model that spins cannot outlive its parent.
 - Each frame is a 4-byte big-endian unsigned length followed by that many bytes.
 - A frame body is exactly one UTF-8 JSON object. No trailing bytes, no
   newline-delimited JSON, no framing inside the body.
@@ -241,6 +246,7 @@ compact JSON object with the 4-byte length prefix.
 | Unknown `type` before `ready` (first frame is not `ready`) | control plane | protocol error | `worker_exited(..., "protocol error")` |
 | Malformed JSON, unknown field, field out of bounds, or frame over 1 MiB, from either side | both | the stream is untrusted: worker exits 3; control plane kills the worker | `worker_exited(..., "protocol error")` |
 | Exit status seen after a terminal event was already reported | Port process | ignored | none |
+| Worker killed by SIGKILL because its parent died (PR_SET_PDEATHSIG, section 6) | none: the Port belongs to the dead parent, and a SIGKILL writes no exit status | none | none; no exit status 71 exists |
 | Exit status n (no stop sent, no error seen) | Port `exit_status` | stop the Port process | `worker_exited(..., "exit n")` |
 | Exit status 70 (crash, see section 6) | Port `exit_status` | as above | `worker_exited(..., "exit 70")`: a crash. Per D-095 and 07d `WorkerDies`, every ticket the worker held or had reported without commit is charged. Each is requeued while attempts remain, otherwise its node fails. Whether only the running ticket should be charged is open question (a). |
 | Exit 0 without a `stop` sent | Port `exit_status` | an unexpected exit is a crash (as exit 70) | `worker_exited(..., "exit 0")` |
@@ -284,6 +290,20 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   `rejected`. This is a crash: every ticket it held or had reported without
   commit is charged, as in section 4. Only I/O failures while loading or
   writing are crashes.
+- Parent death (D-099): on Linux, `bin/worker.jl` calls
+  `prctl(PR_SET_PDEATHSIG, SIGKILL)` before the package loads, and an unsuccessful
+  call is a loud error. The kernel then kills the worker with SIGKILL when its
+  parent dies, also while a model spins without yielding. A SIGKILL writes no exit
+  status, and the parent that owned the Port is gone, so nothing reports it; there
+  is no exit status 71 and no polling. A polling watchdog was built first and
+  replaced after review (polling latency, the wrong exception rethrown, a possible
+  deadlock on GC).
+- Limits: (a) Linux only; elsewhere a worker outlives a dead parent until its
+  stdin ends. (b) If the parent dies before the call runs, PDEATHSIG never fires;
+  the end of stdin (exit 0) covers that, and only while no model is running. (c) A
+  production system-call filter (D-030) must allow `prctl`.
+- Models run inline on the main thread, as before the watchdog: a spinning model
+  is ended by the kernel signal, not by the worker itself.
 - After a `rejected` or `succeeded`, the worker takes the next job of the
   bundle; the bundle ends after its last job, and the worker waits for the next
   frame.
@@ -309,8 +329,40 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 - stdout is the wire only. At startup the worker keeps the stdout handle as
   `wire`, then calls `redirect_stdout(stderr)`. Any `print` from a model goes to
   stderr (test model `test:print` checks this).
-- stderr is inherited in increment 4 and not parsed. Capture into `log_tail`
-  and the `log_excerpt` of a `rejected` is increment 5 (supervisor).
+- stderr is never merged into stdout and never parsed. The Port launches the
+  worker through `sh -c 'f=$1; shift; exec "$@" 2>>"$f"' sh <logfile> <exe>
+  <args...>` (`Veridian.Worker.Port`). The shell appends stderr to the log file,
+  then execs the worker, so the OS pid is the worker's: `os_pid`, `kill` and the
+  parent-death signal (section 6) are unchanged. Arguments are passed
+  positionally and never interpolated into the script.
+- Log file: `<log_dir>/<name>.stderr.log`, with `Veridian.Worker.StderrLog.path/2`.
+  The worker reference is inspected and reduced to `[A-Za-z0-9_-]`, with a 12-hex
+  digest of the inspected text appended, so the name stays in `log_dir` and two
+  references never share a file. `log_dir` is `VERIDIAN_WORKER_LOG_DIR` (required
+  outside test, as `result_dir`). It is prepared at host start
+  (`Veridian.Worker.LogDir`): created with mode 0700 when missing; refused, with a
+  logged error and no host start, when it is a symlink, not a directory, not owned by
+  the user running the host, or not writable. The sweep keeps the newest 100
+  `*.stderr.log` regular files and deletes the rest; symlinks are never counted,
+  deleted or followed. The test default is per user under the system temp directory.
+- Size: the host's memory watch (`Veridian.Host.MemoryWatch`, every
+  `memory_sample_interval_ms`, 1 s by default) cuts a file over `stderr_max_bytes`
+  (16 MiB) to its last `stderr_keep_bytes` (8 KiB). The file keeps its inode and the
+  shell's append mode, so the worker's later writes land at the new end. Bytes the
+  worker writes during the cut itself may be lost (best effort).
+- Julia buffers stderr when it is a file, so the worker flushes its log before
+  each `succeeded` and `rejected` frame (`Loop.jl`). A job's output is therefore
+  in the tail once the job is reported. Output of a job that is killed while it
+  runs may be lost with the buffer.
+- `log_tail` is the last 8192 bytes of the file (`StderrLog.tail/2`): valid UTF-8,
+  a partial first line and a partial character dropped, invalid bytes replaced by
+  U+FFFD. It is `nil` when the file is missing or empty.
+- At a terminal event the Port logs the tail with the worker's reference. The one
+  exception is a clean recycle (a `stop` with reason `recycled`, then exit 0): the
+  file is removed and nothing is logged. Any other end keeps the file.
+- The `log_excerpt` field of `rejected` is written by the worker but not yet
+  persisted by the control plane: persisting the tail into the ledger waits for
+  increment 3b.
 
 ## 9. Ordering guarantee
 
@@ -344,6 +396,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 | start timeout | `Dispatcher.worker_exited(server, worker, "start timeout")` (cast) | 07 `WorkerFailsToStart` (`07-julia-workers.allium:326`) |
 | kill after stop or timeout | `PortTransport.stop_worker` (`stop` frame, then `kill -KILL`) | 07b `StoppedWorkerKilled` (`07b-compute-hosts.allium:56`) |
 | any other exit or protocol error | `Dispatcher.worker_exited(server, worker, reason)` (cast) | 07d (worker loss charges held tickets; D-095) |
+| any terminal event except a clean recycle | `Logger.error` with the stderr tail (`Port.log_tail/1`) | 07 `log_tail(worker)` (`07-julia-workers.allium:379`); not persisted before 3b |
 | heartbeat loss | `Dispatcher.worker_lost(server, worker)` (cast) | deferred to increment 5 (no frame in increment 4) |
 
 Spec rule references were checked by search in `specs/`; the bodies of
@@ -352,10 +405,13 @@ document.
 
 ## 11. Deferred to increment 5
 
-- Host supervisor that spawns and replaces workers.
-- Per-host heartbeat and `worker_lost` frames from the host side.
-- Memory-limit kills.
-- Stderr capture into `log_tail` and `log_excerpt`.
+- Host supervisor that spawns and replaces workers (done in increment 5).
+- Per-host heartbeat and `worker_lost` frames from the host side (done in
+  increment 5).
+- Memory-limit kills: done in increment 5 (D-102, section 8 and the memory watch);
+  cgroup limits wait for increment 6.
+- Persisting the stderr tail into `log_excerpt` (increment 3b). The capture
+  itself is done (section 8).
 - Restart recovery of tickets (open question (b) in `open-tasks.md`).
 
 ## 12. Version policy

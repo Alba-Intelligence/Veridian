@@ -11,6 +11,7 @@
 #   {"sleep": ms}          sleeps
 #   {"hang": true}         sleeps forever, never reads stdin again
 #   {"exit": code}         halts with the code
+#   {"stderr": text}       writes the text and a newline to stderr
 # When the script ends the worker reads stdin until EOF and exits 0.
 #
 # FAKE_WORKER_LOG, when set, is a file to which every frame body read from stdin
@@ -31,6 +32,7 @@ defmodule FakeWorker do
   defp step(%{"sleep" => ms}), do: Process.sleep(ms)
   defp step(%{"hang" => true}), do: Process.sleep(:infinity)
   defp step(%{"exit" => code}), do: System.halt(code)
+  defp step(%{"stderr" => text}), do: IO.write(:stderr, [text, "\n"])
 
   defp step(%{"expect" => type}) do
     case read_frame() do

@@ -100,7 +100,8 @@ defmodule Veridian.Worker.PortTest do
         args: ["-pa", jason_dir(), @fake_worker],
         env: env,
         expected_build: @build,
-        worker_start_timeout_ms: Keyword.get(opts, :start_timeout_ms, 30_000)
+        worker_start_timeout_ms: Keyword.get(opts, :start_timeout_ms, 30_000),
+        host_id: Keyword.get(opts, :host_id)
       )
 
     %{pid: pid, ref: ref, log: log}
@@ -133,6 +134,15 @@ defmodule Veridian.Worker.PortTest do
     }
   end
 
+  describe "registration" do
+    test "the registration names the host the worker was spawned on" do
+      %{ref: ref} = start_fake([%{"send" => ready()}, exit_with(0)], host_id: "H1")
+
+      assert_receive {:dispatcher, {:register_worker, ^ref, @build, "H1"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 0"}}, 30_000
+    end
+  end
+
   describe "reports" do
     test "ready, then started, succeeded and rejected, arrive as casts in order" do
       %{ref: ref} =
@@ -144,7 +154,7 @@ defmodule Veridian.Worker.PortTest do
           exit_with(0)
         ])
 
-      assert_receive {:dispatcher, {:register_worker, ^ref, @build}}, 5_000
+      assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}, 5_000
       assert_receive {:dispatcher, {:worker_ready, ^ref}}, 30_000
       assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
 
@@ -185,7 +195,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready("some-other-build")}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:register_worker, ^ref, @build}}
+      assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}
       assert_receive {:dispatcher, {:worker_exited, ^ref, "build mismatch"}}, 5_000
       refute_receive {:dispatcher, {:worker_ready, _}}, 100
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300

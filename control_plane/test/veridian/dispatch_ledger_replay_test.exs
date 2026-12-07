@@ -24,7 +24,7 @@ defmodule Veridian.DispatchLedgerReplayTest do
 
   test "the fixtures are present" do
     assert length(@random) == 20, "run veridian-traces"
-    assert length(@mutants) == 4, "run veridian-traces"
+    assert length(@mutants) == 6, "run veridian-traces"
   end
 
   test "every random fixture replays through the dispatcher, and they reach every action" do

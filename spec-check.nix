@@ -65,15 +65,29 @@ in
         *) echo "$log"; echo "FAILED: no verdict on $3 in $2"; exit 1 ;;
       esac
     }
-    # must_fail_test <model file> <instance> <scenario>: the scenario must fail.
+    # must_pass_tests <model file> <instance> [quint test options]: at least one
+    # scenario runs and none fails. quint test exits 0 when --match selects
+    # nothing, so a renamed scenario must not read as a pass.
+    must_pass_tests() {
+      file="$1" main="$2"; shift 2
+      status=0
+      log="$(quint test "models/$file.qnt" --main="$main" "$@" 2>&1)" || status=$?
+      echo "$log"
+      if [ "$status" -ne 0 ] || ! echo "$log" | grep -qE '[1-9][0-9]* passing'; then
+        echo "FAILED: scenarios must run and pass in $main $*"; exit 1
+      fi
+    }
+    # must_fail_test <model file> <instance> <scenario>: the scenario must run
+    # and fail on an assertion (QNT508), not for any other reason.
     must_fail_test() {
       if log="$(quint test "models/$1.qnt" --main="$2" --match="$3" 2>&1)"; then
         echo "UNEXPECTED: scenario $3 passes in $2"; exit 1
       fi
-      case "$log" in
-        *"1 failed"*) echo "expected failure: scenario $3 in $2" ;;
-        *) echo "$log"; echo "FAILED: no verdict on scenario $3 in $2"; exit 1 ;;
-      esac
+      if echo "$log" | grep -q "::$3 failed" && echo "$log" | grep -q QNT508; then
+        echo "expected failure: scenario $3 in $2"
+      else
+        echo "$log"; echo "FAILED: no verdict on scenario $3 in $2"; exit 1
+      fi
     }
     for m in models/*.qnt; do
       quint typecheck "$m"
@@ -90,15 +104,26 @@ in
     (runs=$((runs / 4)); must_hold bundled_dispatch dispatch safety --step=deepStep)
     must_fail bundled_dispatch dispatch notAllSettled
     # Random runs rarely lose a worker that holds a report: a stated scenario.
-    quint test models/bundled_dispatch.qnt --main=dispatch --match=lossWithReportTest
+    must_pass_tests bundled_dispatch dispatch --match=lossWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_no_reap lossWithReportTest
     # Timeouts (D-094): only the ticket that timed out is charged.
     must_hold bundled_dispatch dispatch bystanderUncharged
     must_fail bundled_dispatch dispatch_mutant_charge_all bystanderUncharged
-    quint test models/bundled_dispatch.qnt --main=dispatch --match=timeoutWithReportTest
-    quint test models/bundled_dispatch.qnt --main=dispatch --match=startTimeoutTest
+    must_pass_tests bundled_dispatch dispatch --match=timeoutWithReportTest
+    must_pass_tests bundled_dispatch dispatch --match=startTimeoutTest
     must_fail_test bundled_dispatch dispatch_mutant_charge_all timeoutWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_charge_all startTimeoutTest
+    # Worker exit and host loss (D-094 for exits and losses): the running ticket
+    # is the only one charged; with nothing started, a loss charges nobody and an
+    # exit charges the ticket due next. The charge-all mutant must fail each.
+    must_pass_tests bundled_dispatch dispatch --match=exitRunningTest
+    must_pass_tests bundled_dispatch dispatch --match=exitNothingStartedTest
+    must_pass_tests bundled_dispatch dispatch --match=lossRunningTest
+    must_pass_tests bundled_dispatch dispatch --match=lossNothingStartedTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all exitRunningTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all exitNothingStartedTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all lossRunningTest
+    must_fail_test bundled_dispatch dispatch_mutant_charge_all lossNothingStartedTest
 
     # Release gate (specs 05, 21). Each mutant removes one control or reverts a
     # decision and must break the property that guards it (all_models: D-058,
@@ -125,7 +150,7 @@ in
     must_fail calc_graph_instances calc_graph_fixed notRematerialised
     must_fail calc_graph_instances calc_graph_fixed notRetried
     must_fail calc_graph_instances calc_graph_fixed notFailedNode
-    quint test models/calc_graph_scenarios.qnt --main=calc_graph_fixed
+    must_pass_tests calc_graph_scenarios calc_graph_fixed
     must_fail_test calc_graph_scenarios calc_graph_mutant_dup_remat purgedTwiceTest
     must_fail_test calc_graph_scenarios calc_graph_mutant_remat_broken brokenNodeTest
     # D-063: a lost recomputation is retried, then ends its waiting steps.
@@ -183,9 +208,14 @@ in
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_room computingHasTicket)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCharge)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_charges attemptsMatchCharges)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_charge_all chargesOnlyCulprit)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_recover computingHasTicket)
     # Without dispatchHeldBack a refused node never settles: the witness holds.
     (runs=5000; must_hold dispatch_ledger dispatch_ledger_mutant_no_held_back notRefusedSettled --step=deepStep)
-    quint test models/dispatch_ledger.qnt --main=dispatch_ledger --match=heldBackTest
+    must_pass_tests dispatch_ledger dispatch_ledger --match=heldBackTest
+    must_pass_tests dispatch_ledger dispatch_ledger --match=exitThenRequeueTest
+    must_pass_tests dispatch_ledger dispatch_ledger --match=hostLostNothingStartedTest
+    must_pass_tests dispatch_ledger dispatch_ledger --match=crashThenRestartTest
     echo "models: all checks as expected"
   '';
 
