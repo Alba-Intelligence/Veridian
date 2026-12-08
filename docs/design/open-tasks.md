@@ -276,7 +276,11 @@ Starting plan, to be checked before building:
   Mermaid version and which renderers (GitHub included) support swimlanes, and
   how large a diagram can be before it must be split.
 
-## Review the Allium diagnostics (user, 2026-12-08)
+## Review the Allium diagnostics: CRITICAL (user, 2026-12-08)
+
+**Requirement (user, 2026-12-08): `allium check` must be completely clean.**
+Review every warning and plan its correction. A list of accepted warnings is not
+an acceptable end state.
 
 `veridian-spec-check` only requires no errors. On 2026-12-08 `allium check
 specs/*.allium` also gave 45 warnings and 36 informational notes. Not started.
@@ -307,8 +311,11 @@ Plan:
 2. Then the three status codes together, entity by entity. A fix may need a
    design decision: ask before adding behaviour.
 3. Where a fix changes behaviour a Quint model covers, change the model first.
-4. End state to agree: zero warnings, or a recorded list of accepted ones that
-   the gate compares against, so that a new warning fails it.
+4. End state: no warnings, and the gate fails on any. For the informational
+   notes, plan to clear them too, and confirm with the user if one cannot be.
+5. A checker limitation still has to go: rewrite the construct so that it checks
+   (without weakening what it says), or fix the checker upstream. Bring any case
+   where neither works to the user.
 
 The Mermaid diagram task depends on the status results: a state diagram drawn
 from a spec with missing transitions is wrong.
