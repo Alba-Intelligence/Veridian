@@ -66,27 +66,21 @@ precise specification is the effort that used to make this approach rare.
 
 ## What the models found
 
-- **Stranded results (spec 07, `models/bundled_dispatch.qnt`).** Workers report
-  results one by one, but the ledger commits a bundle in a single transaction at
-  the end. If a host was declared lost between the first report and the commit,
-  the reported results belonged to nobody and were never recomputed. Shortest
-  case: a bundle of two nodes, one report, one lost host. The spec now keeps a
-  reported result on its ticket until the bundle commits.
-- **Recomputation stampede (spec 02, `models/calc_graph.qnt`).** The spec said
-  one recomputation per purged result; with n steps waiting, the model showed n.
-  A step bound to a node already marked irreproducible also triggered a
-  recomputation. Both are fixed.
-- **Release gate (specs 05 and 21, `models/release_gate.qnt`).** One lapsed
-  validation blocked every new release, even one that changed no model. Decided:
-  the gate looks only at the model versions a release adds or changes.
-- **Shared layers (spec 02e, `models/hub_layers.qnt`).** Very many instruments
-  share a few inputs (one swap curve, its discount factors and bumped curves).
-  The model checks the design that computes such declared hubs once, layer by
-  layer, sends each payload to a host once, and gives dependents only to hosts
-  that already hold their hubs; five mutants, one per control, are each caught.
+So far, the formal specifications and models, above all of the control plane's
+distribution protocol, have caught possible bugs early in places that review
+easily misses:
 
-The old behaviour stays in each model as a *negative control* (a `mutant`
-instance), and the gate requires the checks to still catch it.
+- **Failure between doing work and recording it:** results or pending work left
+  with no owner when a machine is lost or a process restarts.
+- **A write that succeeds while its reply is lost:** the same failure counted
+  twice, so that healthy work could be given up.
+- **Work done many times over,** where once was intended.
+- **A control stricter than intended,** blocking changes it had no reason to
+  block.
+
+Where a model keeps faulty behaviour as a *negative control* (a `mutant`
+instance), the gate requires the checks to still catch it. `models/README.md`
+says what each model covers.
 
 ## From regulation to test
 
@@ -151,10 +145,12 @@ alone gives spurious unresolved-reference warnings.
 | Path | What it is | Check |
 |---|---|---|
 | `julia/VeridianCanonical/` | The canonical form of results and input content, and their hashes (scheme `sha256_v1`): typed money, rates, discount factors and year fractions, exact half-even rounding; frozen vectors from an independent Python implementation | `devenv shell -- veridian-julia-test` |
-| `control_plane/` | The Elixir control plane so far: the calculation-graph ledger in PostgreSQL through Ash (bundled writes, row locks, memo hits), bitemporal input versions with point-in-time resolution, typed scheme-named identifiers, and the `calc_id` encoding | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
+| `julia/VeridianWorker/` | The worker process that runs jobs for the control plane (so far with test models only) | `devenv shell -- veridian-julia-test` |
+| `control_plane/` | The Elixir control plane so far: the calculation-graph ledger in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 
 The ledger's rules are a pure state machine that replays the traces of
 `models/calc_graph.qnt` step for step, against the real database as well;
+traces of the dispatch models are replayed through the real dispatcher;
 property tests check bundled operations against the same machine; and every
 database constraint names the model property, model type or spec construct it
 enforces (`docs/design/decisions.md`, D-072 to D-082). The tests use devenv's
@@ -170,12 +166,13 @@ implementation must guarantee.
 
 ## Status and limits
 
-- The platform is being built against these specifications. What is published
-  is the first slice: the canonical-form package, the ledger and input
-  versions. Workers, dispatch, identities and the front ends are not built yet;
-  trace replay exists for `models/calc_graph.qnt` only. No pricing or
-  regulatory calculation is implemented, so the regulation chains above end at
-  the specification for those.
+- The platform is being built against these specifications. Built so far: the
+  canonical-form package, the ledger, input versions, dispatch and the workers
+  of a single host. Not built: distribution across hosts, the planner (so a
+  restarted control plane cannot yet rebuild its unfinished jobs by itself),
+  identities and the front ends. No pricing or regulatory calculation is
+  implemented, so the regulation chains above end at the specification for
+  those.
 - The models are checked by random simulation. A model covers a small instance,
   so absence of a violation is evidence, not proof. Exhaustive checking with
   Apalache was tried and is not yet practical at useful depth
