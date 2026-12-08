@@ -8,14 +8,14 @@
 test_model_code(name::AbstractString) = "model_code/sha256_v1/" * bytes2hex(SHA.sha256(Vector{UInt8}(codeunits(name))))
 
 """
-The value of `test:echo`: the calc_id, then the sizes of the inputs and of the
-prerequisites by name (sorted by name).
+The value of `test:echo`: the calc_id, then the sizes of the inputs by name (sorted),
+then the result_ids of the prerequisites by name (sorted).
 """
 function echo_value(job::Job, inputs::AbstractDict, prerequisites::AbstractDict)
     return Any[
         job.calc_id,
         [(name = n, size = Int64(length(inputs[n]))) for n in sort!(collect(keys(inputs)))],
-        [(name = n, size = Int64(length(prerequisites[n]))) for n in sort!(collect(keys(prerequisites)))],
+        [(name = n, result_id = result_id(prerequisites[n])) for n in sort!(collect(keys(prerequisites)))],
     ]
 end
 

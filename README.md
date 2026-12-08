@@ -149,6 +149,7 @@ alone gives spurious unresolved-reference warnings.
 | Path | What it is | Check |
 |---|---|---|
 | `julia/VeridianCanonical/` | The canonical form of results and input content, and their hashes (scheme `sha256_v1`): typed money, rates, discount factors and year fractions, exact half-even rounding; frozen vectors from an independent Python implementation | `devenv shell -- veridian-julia-test` |
+| `julia/VeridianResults/` | Result files in Arrow, read back to exactly the value whose hash names them | `devenv shell -- veridian-julia-test` |
 | `julia/VeridianWorker/` | The worker process that runs jobs for the control plane (so far with test models only) | `devenv shell -- veridian-julia-test` |
 | `control_plane/` | The Elixir control plane so far: the calculation-graph ledger in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 

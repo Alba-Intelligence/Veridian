@@ -19,8 +19,8 @@ const REGISTRY = Dict{String,Any}()
     register_model!(code_hash, f)
 
 Registers `f(job, inputs, prerequisites)` under `code_hash`, a `model_code`
-identifier. `inputs` and `prerequisites` are `Dict{String,Vector{UInt8}}`
-mapping each name to the bytes of its file.
+identifier. `inputs` maps each name to the bytes of its file (`Dict{String,Vector{UInt8}}`);
+`prerequisites` maps each name to its decoded, verified value (`Dict{String,Any}`).
 """
 function register_model!(code_hash::AbstractString, f)
     valid_id(code_hash, "model_code") || throw(ArgumentError("not a model code identifier"))

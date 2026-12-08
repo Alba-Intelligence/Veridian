@@ -21,6 +21,10 @@
 --     but hold no state between jobs that could change a result.
 --   - Jobs and results travel as references plus content hashes, never as
 --     large in-band payloads (Arrow files in the object store, D-001).
+--     A result's hash identifies its value, not the file. A worker checks each
+--     prerequisite it reads against its hash; a file that is missing or does
+--     not match crashes the worker (the job is retried), it does not reject
+--     the calculation (default, D-108).
 --   - Julia canonicalises and hashes payloads and results (D-018); timestamps
 --     cross the boundary as Int64 microseconds UTC, dates as dates (D-015).
 --   - Nodes are the unit of memoization, audit and retry (D-037, D-039): a

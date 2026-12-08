@@ -244,8 +244,10 @@ Open:
 
 ## Arrow results (D-100, after increment 5)
 
-Replace the interim canonical-bytes result files (D-096) with Arrow, as D-001
-and D-014 intend. Covers `worker-wire.md`, both Julia packages and the codec.
+Done 2026-12-08 (D-108): result files are Arrow (`julia/VeridianResults`), hashes
+unchanged. Open: worker start-up time with Arrow loaded is not measured; the
+reader assumes dense union type ids equal child positions (its own files do;
+the hash check guards foreign ones); a Pkg "manifest not resolved" warning.
 
 ## Split oversize code files (D-100, after increment 5)
 

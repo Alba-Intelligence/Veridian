@@ -11,7 +11,8 @@ module VeridianWorker
 using Dates: Dates
 using JSON: JSON
 using SHA: SHA
-using VeridianCanonical: SCHEME, canonical_bytes, result_id
+using VeridianCanonical: SCHEME, result_id
+import VeridianResults
 
 include("Wire.jl")
 include("Messages.jl")

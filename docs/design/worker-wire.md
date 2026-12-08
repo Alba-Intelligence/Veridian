@@ -265,18 +265,26 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 
 ## 5. Result files and the write-before-report rule
 
-- Location: `$VERIDIAN_RESULT_DIR/<scheme>/<64 hex>`, the scheme and digest of
-  `result_hash` (for example `sha256_v1/0c7e...`). The scheme directory keeps
+- Location: `$VERIDIAN_RESULT_DIR/<scheme>/<64 hex>.arrow`, the scheme and digest
+  of `result_hash` (for example `sha256_v1/0c7e....arrow`). The scheme directory keeps
   files of different schemes apart.
-- Content: the canonical bytes of the result (`VeridianCanonical.canonical_bytes`).
-  Arrow is not used until approved (D-096; D-001 names Arrow references).
-- Procedure: write to a temporary file in the same directory, flush, rename to
-  the final name. The final name is content-addressed: writing the same result
+- Content: an Arrow file in layout `veridian_arrow_v1` (`julia/VeridianResults`,
+  D-108). The hash is over the canonical bytes of the value, not over the file:
+  a file is valid when the value read from it has that `result_id`. Files written
+  before D-108 hold canonical bytes, have no suffix and are not read.
+- Procedure: write to a temporary file in the same directory, flush, read it back
+  and check its `result_id`, rename to the final name. A file already there is
+  kept only if it reads as that `result_id`. The final name is content-addressed: writing the same result
   twice is idempotent.
 - Order: the file is complete and renamed before `succeeded` is written. A
   worker that dies before `succeeded` leaves at most a temporary file, which
   is never referenced.
-- A write failure (I/O error, full disk) is not a rejection: exit 70 (section 6).
+- A write failure (I/O error, full disk, read-back mismatch) is not a rejection:
+  exit 70 (section 6). A value Arrow cannot hold exactly (for example money beyond
+  decimal128) is a rejection.
+- A prerequisite file is read and its `result_id` checked before the model gets
+  the value. Missing, unreadable or mismatching: exit 70, since the calculation
+  is not at fault (D-108).
 
 ## 6. Rejections, crashes and the job outcome
 

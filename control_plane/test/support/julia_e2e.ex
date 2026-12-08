@@ -98,7 +98,7 @@ defmodule Veridian.Test.JuliaE2E do
 
   def result_path(result_dir, node) do
     hex = Base.encode16(node.result_digest, case: :lower)
-    Path.join([result_dir, "sha256_v1", hex])
+    Path.join([result_dir, "sha256_v1", hex <> ".arrow"])
   end
 
   # Polling (bounded) -----------------------------------------------------------

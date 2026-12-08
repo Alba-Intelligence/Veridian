@@ -2,7 +2,8 @@ using Aqua
 using JET
 using JSON
 using Test
-using VeridianCanonical: canonical_bytes, result_id
+using VeridianCanonical: result_id
+using VeridianResults: VeridianResults, read_result
 using VeridianWorker
 
 const W = VeridianWorker
@@ -282,9 +283,9 @@ end
     expected_id = result_id(expected)
     s = r.frames[3]
     @test s["ticket"] == 7 && s["result_hash"] == expected_id && s["compute_us"] >= 0
-    file = joinpath(results, "sha256_v1", last(expected_id, 64))
+    file = joinpath(results, "sha256_v1", last(expected_id, 64) * ".arrow")
     @test s["result_ref"] == W.file_uri(file)
-    @test read(file) == canonical_bytes(expected)
+    @test result_id(read_result(read(file))) == expected_id
 
     rej = r.frames[5]
     @test rej["ticket"] == 8
@@ -293,19 +294,38 @@ end
 
     # Rewriting the same result is idempotent.
     again = run_main(stream(frame_of(bundle)), results)
-    @test again.code == 0 && read(file) == canonical_bytes(expected)
+    @test again.code == 0 && result_id(read_result(read(file))) == expected_id
 end
 
 @testset "an existing result file is kept, and no temporary file is left" begin
     dir = mktempdir()
-    final = W.write_result(dir, RESULT, UInt8[1, 2, 3])
+    value = "kept"
+    id = result_id(value)
+    hex = last(id, 64)
+    final = W.write_result(dir, id, value)
     before = stat(final)
-    again = W.write_result(dir, RESULT, UInt8[1, 2, 3])
+    again = W.write_result(dir, id, value)
     after = stat(again)
     @test again == final
-    @test read(final) == UInt8[1, 2, 3]
+    @test final == joinpath(dir, "sha256_v1", hex * ".arrow")
+    @test result_id(read_result(read(final))) == id
     @test after.inode == before.inode     # not replaced by a rename over it
-    @test readdir(dirname(final)) == [last(RESULT, 64)]
+    @test readdir(dirname(final)) == [hex * ".arrow"]
+end
+
+@testset "a wrong file at the final name is replaced by the right one" begin
+    value = "right"
+    id = result_id(value)
+    hex = last(id, 64)
+    for planted in (Vector{UInt8}("not arrow"), let io = IOBuffer(); VeridianResults.write_result(io, "wrong"); take!(io) end)
+        dir = mktempdir()
+        final = joinpath(dir, "sha256_v1", hex * ".arrow")
+        mkpath(dirname(final))
+        write(final, planted)
+        W.write_result(dir, id, value)
+        @test result_id(read_result(read(final))) == id
+        @test readdir(dirname(final)) == [hex * ".arrow"]
+    end
 end
 
 @testset "rejections are deterministic and carry the reason" begin
@@ -367,6 +387,45 @@ end
     missing_input = input_json("gone", joinpath(dir, "missing.bin"))
     body = frame_of(bundle_json(job_json(ticket = 5, model = ECHO, inputs = Any[missing_input])))
     r = run_main(stream(body), joinpath(dir, "results"))
+    @test r.code == 70
+    @test types(r.frames) == ["ready", "started"]
+end
+
+@testset "prerequisites are decoded and checked against their result_id" begin
+    dir = fixture_dir()
+    results = joinpath(dir, "results")
+    value = "prereq-value"
+    pid = result_id(value)
+    path = joinpath(dir, "prereq.arrow")
+    prereq(ref_path) = Any[Dict("name" => "p", "result_id" => pid, "ref" => W.file_uri(ref_path))]
+    job(p) = job_json(ticket = 1, model = ECHO, prerequisites = p)
+
+    # A good prerequisite: test:echo reports its id, and the result file decodes to it.
+    io = IOBuffer()
+    VeridianResults.write_result(io, value)
+    write(path, take!(io))
+    r = run_main(stream(frame_of(bundle_json(job(prereq(path))))), results)
+    @test r.code == 0
+    @test types(r.frames) == ["ready", "started", "succeeded"]
+    expected = Any[CALC, Any[], [(name = "p", result_id = pid)]]
+    @test result_id(read_result(read(W.file_path(r.frames[3]["result_ref"])))) == result_id(expected)
+
+    # Corrupt bytes at the prerequisite's file: a crash, never a rejection.
+    write(path, "not arrow")
+    r = run_main(stream(frame_of(bundle_json(job(prereq(path))))), results)
+    @test r.code == 70
+    @test types(r.frames) == ["ready", "started"]
+
+    # A readable file holding another value: a crash.
+    io = IOBuffer()
+    VeridianResults.write_result(io, "other")
+    write(path, take!(io))
+    r = run_main(stream(frame_of(bundle_json(job(prereq(path))))), results)
+    @test r.code == 70
+    @test types(r.frames) == ["ready", "started"]
+
+    # A missing prerequisite file: a crash.
+    r = run_main(stream(frame_of(bundle_json(job(prereq(joinpath(dir, "absent.arrow")))))), results)
     @test r.code == 70
     @test types(r.frames) == ["ready", "started"]
 end

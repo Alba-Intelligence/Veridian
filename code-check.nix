@@ -123,6 +123,10 @@ in
     julia --project=. -e 'using Pkg; Pkg.instantiate()'
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     julia --project=test test/runtests.jl
+    cd "$DEVENV_ROOT/julia/VeridianResults"
+    julia --project=. -e 'using Pkg; Pkg.instantiate()'
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    julia --project=test test/runtests.jl
   '';
 
   # Regenerates the Quint traces the control plane replays (D-059): random runs

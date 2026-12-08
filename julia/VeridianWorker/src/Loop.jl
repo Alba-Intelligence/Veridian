@@ -9,9 +9,17 @@ const EXIT_CRASH = 70
 # Out-of-memory and interrupts are crashes wherever they occur.
 is_fatal(e) = e isa OutOfMemoryError || e isa InterruptException
 
-# I/O failures are crashes while loading inputs or writing results; a model's own
-# I/O failure is its rejection.
-is_io(e) = e isa Base.SystemError || e isa Base.IOError
+# A result or prerequisite file that does not read back as its result_id is a crash
+# too (the file is not what the control plane recorded).
+struct StorageError <: Exception
+    reason::String
+end
+
+Base.showerror(io::IO, e::StorageError) = print(io, e.reason)
+
+# I/O failures and storage errors are crashes while loading inputs or writing results;
+# a model's own I/O failure is its rejection.
+is_io(e) = e isa Base.SystemError || e isa Base.IOError || e isa StorageError
 
 """
     main(; input, output, result_dir, build, julia, threads, log) -> Int
@@ -74,54 +82,84 @@ function run_job(job::Job, output::IO, result_dir::AbstractString, log::IO)
     # result frame, so the control plane's log tail holds this job's output.
     flush(log)
 
-    id, bytes = try
-        (result_id(value), canonical_bytes(value))
+    id = try
+        result_id(value)
     catch e
         is_fatal(e) && rethrow()
         return reject_job(output, job, e, log)
     end
 
-    path = write_result(result_dir, id, bytes)
+    # A value the Arrow codec refuses is the model's rejection; a file that does not
+    # read back is a crash (write_result raises StorageError for it).
+    path = try
+        write_result(result_dir, id, value)
+    catch e
+        (is_fatal(e) || is_io(e)) && rethrow()
+        return reject_job(output, job, e, log)
+    end
     write_frame(output, encode_succeeded(job.ticket, file_uri(path), id, compute_us))
     println(log, "job ", job.ticket, " succeeded ", id)
     return nothing
 end
 
-"Reads the input and prerequisite files of a job as bytes, keyed by name."
+"""
+Reads the input files of a job as bytes, and its prerequisite files decoded to typed
+values, both keyed by name.
+"""
 function load_inputs(job::Job)
     inputs = Dict{String,Vector{UInt8}}()
     for i in job.inputs
         inputs[i.name] = read(file_path(i.ref))
     end
-    prerequisites = Dict{String,Vector{UInt8}}()
+    prerequisites = Dict{String,Any}()
     for p in job.prerequisites
-        prerequisites[p.name] = read(file_path(p.ref))
+        prerequisites[p.name] = read_prerequisite(p)
     end
     return inputs, prerequisites
 end
 
 """
-Writes the canonical bytes to `result_dir/<scheme>/<hex>` through a temporary
-file in the same directory, fsynced, then renamed to the final name, so the final
-name is complete or absent. The final name is content-addressed: when it already
-exists its bytes are the same, so it is kept (never deleted, no force-replace
-window) and the temporary file is removed. A failed write, fsync or rename is an
-`IOError`-class failure (a crash, exit 70), and leaves no temporary file.
+Reads a prerequisite's result file and decodes it, then checks that the value has the
+result_id the job names. A missing, unreadable or mismatching file is a StorageError
+or an I/O error: a crash, never a rejection.
 """
-function write_result(result_dir::AbstractString, id::AbstractString, bytes::AbstractVector{UInt8})::String
+function read_prerequisite(p::Prerequisite)
+    bytes = read(file_path(p.ref))
+    value = try
+        VeridianResults.read_result(bytes)
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(StorageError("prerequisite $(p.name) is not a readable result: $(sprint(showerror, e))"))
+    end
+    result_id(value) == p.result_id ||
+        throw(StorageError("prerequisite $(p.name) does not decode to $(p.result_id)"))
+    return value
+end
+
+"""
+Writes the Arrow result file of `value` to `result_dir/<scheme>/<hex>.arrow` through a
+temporary file in the same directory, fsynced. Before the rename the temporary file is
+read back and must decode to `id` (a StorageError otherwise). An existing final file is
+kept only if it decodes to `id`; otherwise the rename replaces it. The final name is
+complete or absent. A value the codec refuses raises ArgumentError (the model's
+rejection); a failed write, fsync or rename is an I/O error (a crash, exit 70). No
+temporary file is left behind.
+"""
+function write_result(result_dir::AbstractString, id::AbstractString, value)::String
     hex = last(id, 64)
     dir = joinpath(result_dir, SCHEME)
     mkpath(dir)
-    final = joinpath(dir, hex)
+    final = joinpath(dir, "$(hex).arrow")
     tmp = joinpath(dir, ".$(hex).$(getpid()).$(time_ns()).tmp")
     try
         open(tmp, "w") do io
-            write(io, bytes)
+            VeridianResults.write_result(io, value)
             flush(io)
             rc = ccall(:fsync, Cint, (Cint,), Base.fd(io))
             rc == 0 || Base.systemerror("fsync of the result file", true)
         end
-        if isfile(final)
+        check_result_file(tmp, id)
+        if decodes_to(final, id)
             rm(tmp; force = true)
         else
             Base.Filesystem.rename(tmp, final)
@@ -131,6 +169,29 @@ function write_result(result_dir::AbstractString, id::AbstractString, bytes::Abs
         rethrow()
     end
     return final
+end
+
+"Throws a StorageError unless the file at `path` reads back as the result `id`."
+function check_result_file(path::AbstractString, id::AbstractString)
+    decoded = try
+        VeridianResults.read_result(read(path))
+    catch e
+        e isa ArgumentError || rethrow()
+        throw(StorageError("the result file does not read back: $(sprint(showerror, e))"))
+    end
+    result_id(decoded) == id || throw(StorageError("the result file reads back as another result"))
+    return nothing
+end
+
+"Whether the file at `path` exists and reads back as the result `id`."
+function decodes_to(path::AbstractString, id::AbstractString)::Bool
+    isfile(path) || return false
+    try
+        return result_id(VeridianResults.read_result(read(path))) == id
+    catch e
+        (e isa ArgumentError || e isa Base.SystemError || e isa Base.IOError) || rethrow()
+        return false
+    end
 end
 
 "Sends `rejected` for the job and logs the reason."
