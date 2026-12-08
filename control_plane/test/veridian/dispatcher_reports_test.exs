@@ -1,0 +1,250 @@
+defmodule Veridian.DispatcherReportsTest do
+  use Veridian.DataCase, async: false
+
+  import Veridian.DispatcherTest.Helpers
+
+  alias Veridian.Dispatcher
+  alias Veridian.DispatcherTest.FlakyLedger
+  alias Veridian.Test.{FakeTransport, ManualClock}
+
+  describe "worker reports" do
+    test "started replaces the start timer by a compute timer with its deadline" do
+      %{d: d, clock: c} = start_dispatcher(bundle_size: 1, compute_timeout_ms: 5_000)
+      [a] = pending_nodes(1, 1)
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta]} = Dispatcher.assign(d, :w1)
+      assert [{1_000, _, {:dispatch_timer, :start, :w1, _}}] = ManualClock.pending(c)
+
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+
+      %{armed: %{w1: %{kind: :compute, token: tok}}} = Dispatcher.snapshot(d)
+      assert [{5_000, _, {:dispatch_timer, :compute, :w1, ^tok, ^ta}}] = ManualClock.pending(c)
+    end
+
+    test "happy path: each success, then one commit completes the nodes and auto offers new work" do
+      %{d: d, transport: t} = start_dispatcher(mode: :auto, bundle_size: 2)
+      [a, b, x] = pending_nodes(1, 3)
+      assert {:ok, [:ok, :ok, :ok]} = Dispatcher.enqueue(d, Enum.map([a, b, x], &{&1, 0}))
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert [{:w1, [ja, jb]}] = FakeTransport.sent(t)
+
+      for {job, node} <- [{ja, a}, {jb, b}] do
+        Dispatcher.report_started(d, :w1, job.ticket_id)
+        _ = Dispatcher.snapshot(d)
+        Dispatcher.report_success(d, :w1, job.ticket_id, :ref, result_for(node))
+        _ = Dispatcher.snapshot(d)
+      end
+
+      assert db_node(a).status == :complete
+      assert db_node(b).status == :complete
+
+      snap = Dispatcher.snapshot(d)
+      assert [{tx, %{node: ^x, phase: :assigned}}] = Map.to_list(snap.core.tickets)
+      assert snap.core.workers.w1.lifecycle == :busy
+      assert db_node(x).status == :computing
+      assert [{:w1, _}, {:w1, [%{calc_id: ^x, ticket_id: ^tx}]}] = FakeTransport.sent(t)
+    end
+
+    test "rejection commits the node as failed and the worker is idle again" do
+      %{d: d} = start_dispatcher(bundle_size: 1)
+      [a] = pending_nodes(1, 1)
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta]} = Dispatcher.assign(d, :w1)
+
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+      Dispatcher.report_rejection(d, :w1, ta, "bad input")
+      _ = Dispatcher.snapshot(d)
+
+      assert db_node(a).status == :failed
+      snap = Dispatcher.snapshot(d)
+      assert snap.core.tickets == %{}
+      assert snap.core.workers.w1.lifecycle == :idle
+      assert snap.armed == %{}
+    end
+
+    test "a bundle of three: the start timer is armed again after each report, commit after the last" do
+      %{d: d, clock: c} = start_dispatcher(bundle_size: 3, compute_timeout_ms: 5_000)
+      [a, b, x] = pending_nodes(1, 3)
+      assert {:ok, [:ok, :ok, :ok]} = Dispatcher.enqueue(d, Enum.map([a, b, x], &{&1, 0}))
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [t1, t2, t3]} = Dispatcher.assign(d, :w1)
+
+      Dispatcher.report_started(d, :w1, t1)
+      _ = Dispatcher.snapshot(d)
+      Dispatcher.report_success(d, :w1, t1, :ref, result_for(a))
+      _ = Dispatcher.snapshot(d)
+      assert %{armed: %{w1: %{kind: :start}}} = Dispatcher.snapshot(d)
+      assert [{1_000, _, {:dispatch_timer, :start, :w1, _}}] = ManualClock.pending(c)
+      assert db_node(a).status == :computing
+
+      Dispatcher.report_started(d, :w1, t2)
+      _ = Dispatcher.snapshot(d)
+      Dispatcher.report_success(d, :w1, t2, :ref, result_for(b))
+      _ = Dispatcher.snapshot(d)
+      assert %{armed: %{w1: %{kind: :start}}} = Dispatcher.snapshot(d)
+      assert db_node(a).status == :computing
+      assert db_node(b).status == :computing
+
+      Dispatcher.report_started(d, :w1, t3)
+      _ = Dispatcher.snapshot(d)
+      Dispatcher.report_success(d, :w1, t3, :ref, result_for(x))
+      _ = Dispatcher.snapshot(d)
+      assert db_node(a).status == :complete
+      assert db_node(b).status == :complete
+      assert db_node(x).status == :complete
+      snap = Dispatcher.snapshot(d)
+      assert snap.core.tickets == %{}
+      assert snap.armed == %{}
+    end
+  end
+
+  describe "compute timeout" do
+    test "the culprit is charged and requeued, bystanders are requeued uncharged, the worker stops" do
+      %{d: d, transport: t, clock: c} =
+        start_dispatcher(bundle_size: 2, queue_capacity: 2, compute_timeout_ms: 5_000)
+
+      [a, b, x, y] = pending_nodes(1, 4)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{x, 0}, {y, 0}])
+
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+      ManualClock.advance(c, 5_000)
+      snap = Dispatcher.snapshot(d)
+
+      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_node(b).status == :computing and db_node(b).attempts == 1
+      assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
+      assert snap.core.workers.w1.lifecycle == :stopped
+      assert snap.armed == %{}
+
+      refute Map.has_key?(snap.core.tickets, ta)
+      assert snap.core.tickets[tb].phase == :queued and snap.core.tickets[tb].node == b
+
+      # x, y, b and a new ticket for a: the retry ignores the capacity of 2.
+      queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.node
+      assert length(queued) == 4
+      assert Enum.count(queued, &(&1 == a)) == 1
+      assert Enum.count(queued, &(&1 == b)) == 1
+    end
+
+    test "at the last attempt the culprit node fails and gets no new ticket" do
+      %{d: d, transport: t, clock: c} =
+        start_dispatcher(bundle_size: 1, compute_timeout_ms: 5_000)
+
+      [a] = pending_nodes(1, 1)
+      assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta]} = Dispatcher.assign(d, :w1)
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+
+      ManualClock.advance(c, 5_000)
+      assert [retry_id] = queued_ids(Dispatcher.snapshot(d))
+      assert db_node(a).status == :computing and db_node(a).attempts == 2
+
+      assert :ok = Dispatcher.register_worker(d, :w2, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w2)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [^retry_id]} = Dispatcher.assign(d, :w2)
+      Dispatcher.report_started(d, :w2, retry_id)
+      _ = Dispatcher.snapshot(d)
+
+      ManualClock.advance(c, 5_000)
+      snap = Dispatcher.snapshot(d)
+      assert db_node(a).status == :failed and db_node(a).attempts == 2
+      assert FakeTransport.stopped(t) == [{:w1, "timeout"}, {:w2, "timeout"}]
+      assert snap.core.tickets == %{}
+      assert queued_ids(snap) == []
+    end
+
+    test "a stale timer token or a wrong ticket id does nothing" do
+      %{d: d, transport: t, clock: c} =
+        start_dispatcher(bundle_size: 2, compute_timeout_ms: 5_000)
+
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+
+      %{armed: %{w1: %{kind: :compute, token: tok}}} = before = Dispatcher.snapshot(d)
+      send(d, {:dispatch_timer, :compute, :w1, tok - 1, ta})
+      # tb is assigned but never started: it is not the running ticket.
+      send(d, {:dispatch_timer, :compute, :w1, tok, tb})
+      assert Dispatcher.snapshot(d) == before
+      assert FakeTransport.stopped(t) == []
+      assert [{5_000, _, {:dispatch_timer, :compute, :w1, ^tok, ^ta}}] = ManualClock.pending(c)
+    end
+
+    test "a report for a ticket that is not running keeps the failed timeout retry" do
+      {:ok, _} = FlakyLedger.start_link()
+
+      %{d: d, transport: t, clock: c} =
+        start_dispatcher(
+          ledger: FlakyLedger,
+          bundle_size: 2,
+          compute_timeout_ms: 5_000,
+          retry_backoff_ms: 1_000
+        )
+
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+      assert :ok = Dispatcher.register_worker(d, :w1, :build)
+      assert :ok = Dispatcher.worker_ready(d, :w1)
+      _ = Dispatcher.snapshot(d)
+      assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
+      Dispatcher.report_started(d, :w1, ta)
+      _ = Dispatcher.snapshot(d)
+
+      # The compute timeout fires and its crash write fails: a retry is pending.
+      FlakyLedger.fail_next(:crash_bundle, 1)
+      ManualClock.advance(c, 5_000)
+      assert Map.has_key?(Dispatcher.snapshot(d).retries, {:compute_timeout, :w1})
+
+      # tb is assigned and not started: its report is progress, but not on the running ticket.
+      Dispatcher.report_success(d, :w1, tb, :ref, result_for(b))
+      snap = Dispatcher.snapshot(d)
+
+      assert Map.has_key?(snap.retries, {:compute_timeout, :w1}),
+             "the report for tb dropped the pending compute timeout retry"
+
+      # The retry runs: ta is charged and the worker stops; tb is requeued uncharged.
+      ManualClock.advance(c, 1_000)
+      snap = Dispatcher.snapshot(d)
+      assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
+      assert snap.core.workers.w1.lifecycle == :stopped
+      assert snap.retries == %{}
+      assert snap.armed == %{}
+      refute Map.has_key?(snap.core.tickets, ta)
+      assert db_node(a).attempts == 2
+      assert db_node(b).attempts == 1
+      # tb is back in the queue with its node; a gets a new ticket, as in the test above.
+      queued = for id <- queued_ids(snap), do: snap.core.tickets[id].node
+      assert Enum.count(queued, &(&1 == b)) == 1
+      assert Enum.count(queued, &(&1 == a)) == 1
+      assert length(queued) == 2
+    end
+  end
+end

@@ -36,8 +36,10 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
 
   import ExUnit.Assertions
 
-  alias Veridian.{Dispatcher, Id, Ledger, Repo}
+  alias Veridian.{Dispatcher, Ledger, Repo}
   alias Veridian.Test.{DispatchAdapter, FakeTransport, Itf, ManualClock, Replay}
+
+  import Veridian.Test.DispatcherLedgerAdapter.Projection
 
   @nodes 0..4
   @workers ["w1", "w2"]
@@ -221,26 +223,6 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
     end)
   end
 
-  # Ids ---------------------------------------------------------------------------
-
-  defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "dispatch-replay-node-#{n}"))
-
-  defp result(n),
-    do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "dispatch-replay-result-#{n}"))
-
-  defp node_int(calc_id), do: Enum.find(@nodes, &(calc(&1) == calc_id))
-
-  defp ticket_of(snap, n) do
-    Enum.find_value(snap.core.tickets, fn {_id, t} -> if t.node == calc(n), do: t end)
-  end
-
-  defp ticket_id(s, n) do
-    case ticket_of(Dispatcher.snapshot(s.d), n) do
-      nil -> nil
-      t -> t.id
-    end
-  end
-
   # Actions -----------------------------------------------------------------------
 
   @doc "Applies one model action with its picks, for real where the code has an effect."
@@ -356,167 +338,8 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
     s
   end
 
-  # Observation and projection -----------------------------------------------------
-
-  defp observe(s) do
-    %{snap: Dispatcher.snapshot(s.d), g: Ledger.snapshot(), rec: Agent.get(recorder(), & &1)}
-  end
-
-  defp ledger_status(g, n) do
-    case g.nodes[calc(n)] do
-      nil -> nil
-      node -> node.status
-    end
-  end
-
-  defp project_obs(s, o) do
-    snap = o.snap
-    g = o.g
-    rec = o.rec
-
-    %{
-      "nodeSt" => Map.new(@nodes, &{&1, node_st(snap, g, &1)}),
-      "nodeWorker" => Map.new(@nodes, &{&1, node_worker(s, snap, g, &1)}),
-      "attempts" => Map.new(@nodes, &{&1, attempts_of(g, &1)}),
-      "life" => Map.new(@workers, &{&1, snap.core.workers[&1].lifecycle}),
-      "cpLive" => Map.new(@workers, &{&1, snap.core.workers[&1].lifecycle != :stopped}),
-      "commits" => Map.new(@nodes, &{&1, Map.get(rec.commits, calc(&1), 0)}),
-      "everComplete" => MapSet.new(Enum.filter(@nodes, &MapSet.member?(rec.ever, calc(&1)))),
-      "procAlive" => s.alive,
-      "wHeld" => s.held,
-      "inflight" => s.inflight,
-      "cpStarted" => Map.new(@nodes, &{&1, cp_started?(snap, &1)}),
-      "blamed" => Map.new(@nodes, &{&1, Map.get(rec.blamed, calc(&1), 0)}),
-      "wRun" => s.run,
-      "startMsgs" => s.start_msgs
-    }
-  end
-
-  defp node_st(snap, g, n) do
-    case ticket_of(snap, n) do
-      nil ->
-        case ledger_status(g, n) do
-          :complete -> :complete
-          :failed -> :failed
-          _ -> :no_ticket
-        end
-
-      t ->
-        t.phase
-    end
-  end
-
-  defp node_worker(s, snap, g, n) do
-    case ticket_of(snap, n) do
-      nil -> if ledger_status(g, n) == :failed, do: "", else: Map.get(s.nw, n, "")
-      t -> t.worker || ""
-    end
-  end
-
-  defp attempts_of(g, n) do
-    node = g.nodes[calc(n)]
-    if node.status == :failed, do: node.attempts, else: node.attempts - 1
-  end
-
-  defp cp_started?(snap, n) do
-    case ticket_of(snap, n) do
-      %{phase: :assigned, started: true} -> true
-      _ -> false
-    end
-  end
-
   @doc "The model's variables the code gives, as the replay compares them (for `DispatchAdapter.model_view/1`)."
   def project(s), do: project_obs(s, observe(s))
-
-  # All the differences between the code and the model state, empty when they agree.
-  defp mismatches(s, state) do
-    o = observe(s)
-    p = project_obs(s, o)
-    want = DispatchAdapter.model_view(state)
-
-    # The projection compares exactly these 14 variables. A changed key format
-    # must fail here, not pass on a comparison of nothing.
-    assert map_size(want) == 14,
-           "the model state has #{map_size(want)} compared variables, not 14"
-
-    diffs =
-      for {k, v} <- want, p[k] != v, do: "#{k}: model #{inspect(v)}, code #{inspect(p[k])}"
-
-    diffs ++ timer_reasons(s, state, o) ++ computing_reasons(o) ++ alert_reasons()
-  end
-
-  defp computing_reasons(o) do
-    Enum.flat_map(o.snap.core.tickets, fn {_id, t} ->
-      n = node_int(t.node)
-      status = ledger_status(o.g, n)
-
-      if status == :computing,
-        do: [],
-        else: ["node #{n} has a ticket but is #{status} in the ledger"]
-    end)
-  end
-
-  defp alert_reasons do
-    receive do
-      {:alert, event} -> ["alert #{inspect(event)}" | alert_reasons()]
-    after
-      0 -> []
-    end
-  end
-
-  # The timer each worker must have, from the model state: a start timer while a
-  # busy worker waits for its first ticket, a compute timer while one runs.
-  defp timer_reasons(s, state, o) do
-    pending = for {_deadline, _pid, msg} <- ManualClock.pending(s.clock), do: msg
-
-    per_worker =
-      Enum.flat_map(@workers, fn w ->
-        exp = expected_timer(state, o.snap, w)
-        act = o.snap.armed[w]
-
-        case {exp, act} do
-          {nil, nil} ->
-            []
-
-          {nil, a} ->
-            ["#{w}: a #{a.kind} timer is armed, the model implies none"]
-
-          {_, nil} ->
-            ["#{w}: no timer armed, the model implies #{inspect(exp)}"]
-
-          {{:start}, %{kind: :start, token: tok}} ->
-            if {:dispatch_timer, :start, w, tok} in pending,
-              do: [],
-              else: ["#{w}: start timer #{tok} is not pending"]
-
-          {{:compute, tid}, %{kind: :compute, token: tok}} ->
-            if {:dispatch_timer, :compute, w, tok, tid} in pending,
-              do: [],
-              else: ["#{w}: compute timer #{tok} for ticket #{tid} is not pending"]
-
-          {_, a} ->
-            ["#{w}: a #{a.kind} timer is armed, the model implies #{inspect(exp)}"]
-        end
-      end)
-
-    stray = length(pending) - map_size(o.snap.armed)
-    if stray == 0, do: per_worker, else: per_worker ++ ["#{stray} stray timer(s) pending"]
-  end
-
-  defp expected_timer(state, snap, w) do
-    assigned =
-      for n <- @nodes,
-          state["nodeSt"][n] == :assigned and state["nodeWorker"][n] == w,
-          do: n
-
-    started = Enum.find(assigned, &state["cpStarted"][&1])
-
-    cond do
-      state["life"][w] != :busy or assigned == [] -> nil
-      started != nil -> {:compute, ticket_of(snap, started).id}
-      true -> {:start}
-    end
-  end
 
   # Recording ledger ----------------------------------------------------------------
 
@@ -557,73 +380,5 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
 
       %{r | log: [{:crash, items, answers} | r.log]}
     end)
-  end
-end
-
-defmodule Veridian.Test.DispatcherLedgerAdapter.RecordingLedger do
-  @moduledoc """
-  `Veridian.Ledger` for the dispatcher, logging every committed or crashed item
-  and its answer. A call that the ledger refuses is not logged: the dispatcher
-  retries it, and it is not a commit.
-  """
-
-  alias Veridian.Ledger
-  alias Veridian.Test.DispatcherLedgerAdapter
-
-  def dispatch_each(ids), do: Ledger.dispatch_each(ids)
-  def recovery_set, do: Ledger.recovery_set()
-  def new_keys(n), do: Ledger.new_keys(n)
-  def lookup(calc_id), do: Ledger.lookup(calc_id)
-  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
-  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
-  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
-  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
-
-  def commit_bundle(items, opts) do
-    result = Ledger.commit_bundle(items, opts)
-
-    if match?({:ok, _}, result),
-      do: DispatcherLedgerAdapter.record_commit(items, elem(result, 1))
-
-    result
-  end
-
-  def crash_bundle(items, opts) do
-    result = Ledger.crash_bundle(items, opts)
-
-    if match?({:ok, _}, result),
-      do: DispatcherLedgerAdapter.record_crash(items, elem(result, 1))
-
-    result
-  end
-end
-
-defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
-  @moduledoc """
-  A planted bug for the negative control: the ledger answers a crash bundle
-  `:requeue` without charging the node. The ticket comes back, the attempt does
-  not, so the replay must diverge on `attempts` at the first charge.
-  """
-
-  alias Veridian.Test.DispatcherLedgerAdapter
-  alias Veridian.Test.DispatcherLedgerAdapter.RecordingLedger
-
-  def dispatch_each(ids), do: RecordingLedger.dispatch_each(ids)
-  def recovery_set, do: RecordingLedger.recovery_set()
-  def new_keys(n), do: RecordingLedger.new_keys(n)
-  def lookup(calc_id), do: RecordingLedger.lookup(calc_id)
-
-  def start_ticket(calc_id, purpose, key, at),
-    do: RecordingLedger.start_ticket(calc_id, purpose, key, at)
-
-  def clear_start(calc_id, purpose, key), do: RecordingLedger.clear_start(calc_id, purpose, key)
-  def clear_recovered_starts, do: RecordingLedger.clear_recovered_starts()
-  def open_attempts(assignments), do: RecordingLedger.open_attempts(assignments)
-  def commit_bundle(items, opts), do: RecordingLedger.commit_bundle(items, opts)
-
-  def crash_bundle(items, _opts) do
-    answers = Enum.map(items, fn _ -> :requeue end)
-    DispatcherLedgerAdapter.record_crash(items, answers)
-    {:ok, answers}
   end
 end
