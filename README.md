@@ -56,6 +56,10 @@ check fails if either side is missing. For what a model covers, the model is
 authoritative and the spec describes it
 (`docs/design/spec-and-model-policy.md`).
 
+The specifications are not written up after the fact. They are written and
+tested sometimes before the code, sometimes as and when the code is written, so
+that they can still change it.
+
 Each layer is cheap where it is strong, and each is used where the one above
 cannot see. A spec can be wrong in ways only a model or a reading of the
 regulation reveals; a model can be right while code drifts from it; code can
