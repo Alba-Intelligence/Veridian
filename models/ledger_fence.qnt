@@ -207,14 +207,46 @@ module ledger_fence_model {
   // the ticket and carries the next ticket's key. The process is gone whatever
   // the reply.
   // spec: 07d-job-dispatch#WorkerDies, 02b-node-execution#ComputationCrashes
-  action workerExits(w: str, n: int, r: Reply): bool = all {
-    life.get(w) != Stopped,
-    phase.get(n) == Running,
-    holder.get(n) == w,
-    nextKey' = nextKey + 1,
-    evaluate({ kind: "charge", node: n, key: tkey.get(n), next: nextKey }, r,
-             life.set(w, Stopped), pend),
-    restarts' = restarts,
+  // A pending charge of the same ticket (a timeout's write whose reply was lost)
+  // is reused, with its keys; a ticket whose commit waits is a reported one, see
+  // reportedWorkerExits.
+  action workerExits(w: str, n: int, r: Reply): bool = {
+    val p = pend.filter(x => x.kind == "charge" and x.node == n and x.key == tkey.get(n))
+    val fresh: Write = { kind: "charge", node: n, key: tkey.get(n), next: nextKey }
+    val wr = if (p.size() == 0) fresh else p.getOnlyElement()
+    all {
+      life.get(w) != Stopped,
+      phase.get(n) == Running,
+      holder.get(n) == w,
+      not(pend.exists(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n))),
+      nextKey' = if (p.size() == 0) nextKey + 1 else nextKey,
+      evaluate(wr, r, life.set(w, Stopped), pend.exclude(p)),
+      restarts' = restarts,
+    }
+  }
+
+  // A worker exits after it reported its ticket: the commit is still pending.
+  // The exit writes nothing: the pending commit is dropped, the ticket of a
+  // computing node is queued again with its current key, and the worker is gone.
+  // spec: 07d-job-dispatch#WorkerDies
+  action reportedWorkerExits(w: str, n: int): bool = {
+    val pc = pend.filter(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n))
+    all {
+      life.get(w) != Stopped,
+      phase.get(n) == Running,
+      holder.get(n) == w,
+      pend.exists(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n)),
+      life' = life.set(w, Stopped),
+      status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
+      charges' = charges, blamed' = blamed,
+      phase' = phase.set(n, if (status.get(n) == LComputing) Queued else NoTicket),
+      tkey' = tkey.set(n, if (status.get(n) == LComputing) key.get(n) else 0),
+      holder' = holder.set(n, ""),
+      pend' = pend.exclude(pc),
+      restarts' = restarts,
+      replayed' = replayed,
+      staleDiscarded' = staleDiscarded,
+    }
   }
 
   // The running ticket times out: the same crash write. The worker is stopped
@@ -226,6 +258,7 @@ module ledger_fence_model {
     phase.get(n) == Running,
     holder.get(n) == w,
     not(pend.exists(x => x.node == n and x.key == tkey.get(n))),
+    not(pend.exists(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n))),
     nextKey' = nextKey + 1,
     evaluate({ kind: "charge", node: n, key: tkey.get(n), next: nextKey }, r, life, pend),
     restarts' = restarts,
@@ -298,6 +331,7 @@ module ledger_fence_model {
       release(n, r),
       take(w, n),
       workerExits(w, n, r),
+      reportedWorkerExits(w, n),
       timeout(w, n, r),
       report(w, n, r),
       retry(wr, r),

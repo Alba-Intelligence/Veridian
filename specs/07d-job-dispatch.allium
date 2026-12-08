@@ -278,9 +278,10 @@ rule WorkerExitReported {
 -- charged once (D-094). Every other ticket it held or reported is queued again,
 -- uncharged, with its attempts unchanged. A host loss with nothing started has
 -- no culprit, so nothing is charged. The culprit's crash write carries its key
--- and the next ticket's key, allocated before the write (D-104).
+-- and the next ticket's key, allocated before the write (D-104). A reported ticket
+-- whose commit is in doubt follows the ledger instead of being requeued in place (D-106).
 rule WorkerDies {
-    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.chargesOnlyCulprit ledger_fence.workerExits
+    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.chargesOnlyCulprit ledger_fence.workerExits ledger_fence.reportedWorkerExits
     when: WorkerGone(worker, reason, culprit)
     -- A worker lost while it holds nothing stops too (D-092).
     requires: worker.lifecycle != stopped

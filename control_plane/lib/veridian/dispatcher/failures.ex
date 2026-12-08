@@ -94,6 +94,8 @@ defmodule Veridian.Dispatcher.Failures do
     key = {:exit, worker}
     s = %{s | host_loss: HostLoss.untrack(s.host_loss, worker)}
     pending = pending_timeout(s, worker)
+    # D-106: the reported tickets of a worker whose commit is in doubt follow the ledger.
+    in_doubt = if Map.has_key?(s.retries, {:commit, worker}), do: reported_of(s, worker), else: []
 
     case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
       {:error, _} ->
@@ -132,6 +134,7 @@ defmodule Veridian.Dispatcher.Failures do
               |> ledger_failed(key, {:charge, charged, next})
           end
 
+        s = follow_in_doubt(s, in_doubt)
         s |> Attempts.drop_logs(worker) |> then_fun.()
     end
   end
@@ -217,6 +220,22 @@ defmodule Veridian.Dispatcher.Failures do
       {:error, _} ->
         {:failed, known}
     end
+  end
+
+  # The worker's reported tickets (its commit is not yet answered).
+  @doc false
+  def reported_of(s, worker),
+    do: for(t <- Map.values(s.core.tickets), t.worker == worker, t.phase == :reported, do: t)
+
+  # D-106: a reported ticket whose commit is in doubt is taken out of the core (the
+  # core requeued it in place) and follows the ledger, as a stale answer does.
+  @doc false
+  def follow_in_doubt(s, []), do: s
+
+  def follow_in_doubt(s, tickets) do
+    ids = Enum.map(tickets, & &1.id)
+    s = %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, ids)}}
+    Enum.reduce(tickets, s, &Fence.follow(&2, &1))
   end
 
   @doc false

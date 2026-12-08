@@ -66,7 +66,10 @@ replayed and changes nothing; any other is stale, and the dispatcher follows the
 ledger. Writes: release (first dispatch), the crash write of a process exit or a
 timeout (it carries the next ticket's key), the commit; each answered, committed
 with the reply lost, or not committed with the reply lost. Also: retry, the drop
-of a timeout retry by progress, one restart. Instance `ledger_fence` is the
+of a timeout retry by progress, one restart, and a worker that exits after its
+report while the commit is in doubt (`reportedWorkerExits`, D-106: the ticket
+follows the ledger, no write). A process exit reuses a pending crash write of
+its ticket. Instance `ledger_fence` is the
 behaviour; `ledger_fence_mutant_no_fence` ignores the keys and must violate
 `chargedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
 Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 nodes, 2

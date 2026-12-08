@@ -3,6 +3,8 @@ defmodule Veridian.Test.LostReplyLedger do
   `Veridian.Ledger` with lost replies on demand (D-104). `lose_next(op, n)` makes
   the next n calls of `op` run in the database (and commit) and then answer
   `{:error, :timeout}`, as a database that commits after the client timed out.
+  `lose_uncommitted_next(op, n)` answers `{:error, :timeout}` without running the
+  write (not committed, reply lost).
   `fail_keys_next(n)` makes the next n `new_keys/1` calls raise. Every crash
   charge the ledger applies is counted under the ticket key it carried.
   """
@@ -10,12 +12,15 @@ defmodule Veridian.Test.LostReplyLedger do
 
   def start_link,
     do:
-      Agent.start_link(fn -> %{lose: %{}, fail_keys: 0, charges: %{}, calls: []} end,
+      Agent.start_link(fn -> %{lose: %{}, drop: %{}, fail_keys: 0, charges: %{}, calls: []} end,
         name: __MODULE__
       )
 
   def lose_next(op, n),
     do: Agent.update(__MODULE__, &%{&1 | lose: Map.update(&1.lose, op, n, fn m -> m + n end)})
+
+  def lose_uncommitted_next(op, n),
+    do: Agent.update(__MODULE__, &%{&1 | drop: Map.update(&1.drop, op, n, fn m -> m + n end)})
 
   def fail_keys_next(n), do: Agent.update(__MODULE__, &%{&1 | fail_keys: &1.fail_keys + n})
 
@@ -27,23 +32,25 @@ defmodule Veridian.Test.LostReplyLedger do
     do: Agent.get(__MODULE__, fn s -> for {^op, args} <- Enum.reverse(s.calls), do: args end)
 
   def dispatch_each(items),
-    do: reply(:dispatch_each, [items], Ledger.dispatch_each(items))
+    do: reply(:dispatch_each, [items], fn -> Ledger.dispatch_each(items) end)
 
   def commit_bundle(items, opts),
-    do: reply(:commit_bundle, [items], Ledger.commit_bundle(items, opts))
+    do: reply(:commit_bundle, [items], fn -> Ledger.commit_bundle(items, opts) end)
 
   def open_attempts(assignments), do: Ledger.open_attempts(assignments)
 
   def crash_bundle(items, opts) do
-    result = Ledger.crash_bundle(items, opts)
+    reply(:crash_bundle, [items], fn ->
+      result = Ledger.crash_bundle(items, opts)
 
-    with {:ok, answers} <- result do
-      Agent.update(__MODULE__, fn s ->
-        %{s | charges: items |> Enum.zip(answers) |> Enum.reduce(s.charges, &count_charge/2)}
-      end)
-    end
+      with {:ok, answers} <- result do
+        Agent.update(__MODULE__, fn s ->
+          %{s | charges: items |> Enum.zip(answers) |> Enum.reduce(s.charges, &count_charge/2)}
+        end)
+      end
 
-    reply(:crash_bundle, [items], result)
+      result
+    end)
   end
 
   def recovery_set, do: Ledger.recovery_set()
@@ -69,18 +76,35 @@ defmodule Veridian.Test.LostReplyLedger do
   defp charge_key({_purpose, _calc, key, _next}), do: key
   defp charge_key({_purpose, calc}), do: {:unkeyed, calc}
 
-  # The write has run; its reply is lost when a loss is armed for `op`.
-  defp reply(op, args, result) do
-    lose? =
+  # The call is recorded. Armed for `op`, the write runs and its reply is lost, or
+  # the write does not run and the reply is lost.
+  defp reply(op, args, run) do
+    mode =
       Agent.get_and_update(__MODULE__, fn s ->
         s = %{s | calls: [{op, args} | s.calls]}
 
-        case Map.get(s.lose, op, 0) do
-          0 -> {false, s}
-          n -> {true, %{s | lose: Map.put(s.lose, op, n - 1)}}
+        cond do
+          Map.get(s.drop, op, 0) > 0 ->
+            {:drop, %{s | drop: Map.update!(s.drop, op, &(&1 - 1))}}
+
+          Map.get(s.lose, op, 0) > 0 ->
+            {:lose, %{s | lose: Map.update!(s.lose, op, &(&1 - 1))}}
+
+          true ->
+            {:run, s}
         end
       end)
 
-    if lose?, do: {:error, :timeout}, else: result
+    case mode do
+      :drop ->
+        {:error, :timeout}
+
+      :lose ->
+        _ = run.()
+        {:error, :timeout}
+
+      :run ->
+        run.()
+    end
   end
 end

@@ -82,7 +82,8 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   Left open by the implementation: (i) closed by D-105; (ii) a node
   that was computing before D-104 has no key and is written unfenced; (iii) the
   lost-reply paths of a recomputation have no Dispatcher test of their own;
-  (iv) there is no replay adapter for `ledger_fence`; (v) attempts record release
+  (iv) closed: `ledger_fence_replay_test.exs` replays the model (6 of 20 traces
+  are excluded, where the model's takes cannot be set by priority); (v) attempts record release
   `no-release-system` until release intake (spec 05) is implemented and supplies
   the `:release` option; (vi) nothing checks that a model keeps the reduction
   order the worker reports (`sequential-v1`), including BLAS threads; (vii) the build hash is the build the worker registered with;

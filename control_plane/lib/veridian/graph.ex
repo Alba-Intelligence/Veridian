@@ -32,7 +32,10 @@ defmodule Veridian.Graph do
           status: step_status(),
           node: key() | nil
         }
+  # The fencing keys (D-104) are present only on a node the ledger has keyed.
   @type gnode :: %{
+          optional(:dispatch_key) => integer(),
+          optional(:remat_key) => integer(),
           status: node_status(),
           attempts: non_neg_integer(),
           result_hash: term() | nil,

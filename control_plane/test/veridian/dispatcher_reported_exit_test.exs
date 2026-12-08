@@ -1,0 +1,170 @@
+defmodule Veridian.DispatcherReportedExitTest do
+  # A worker that exits after it reported its ticket (D-106; model ledger_fence.qnt
+  # reportedWorkerExits; 07d WorkerDies, TicketFollowsLedger). The reported ticket's
+  # commit is in doubt: the dispatcher follows the ledger instead of requeueing the
+  # ticket in place. Real ledger and database.
+  use Veridian.DataCase, async: false
+
+  alias Veridian.{Dispatcher, Id, Ledger}
+  alias Veridian.Test.LostReplyLedger
+  alias Veridian.Test.{FakeTransport, ManualClock}
+
+  @as_of ~U[2026-11-20 00:00:00.000000Z]
+
+  setup do
+    {:ok, _} = LostReplyLedger.start_link()
+    :ok
+  end
+
+  defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "reported-exit-#{n}"))
+
+  defp result_for(calc_id),
+    do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "result:" <> calc_id.digest))
+
+  defp pending_nodes(from, count) do
+    req = Ecto.UUID.generate()
+    steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
+    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    for i <- from..(from + count - 1), do: calc(i)
+  end
+
+  defp start_dispatcher(opts \\ []) do
+    {:ok, clock} = ManualClock.start_link()
+    {:ok, transport} = FakeTransport.start_link()
+    test = self()
+
+    defaults = [
+      clock: ManualClock.clock(clock),
+      transport: FakeTransport.transport(transport),
+      ledger: LostReplyLedger,
+      mode: :manual,
+      bundle_size: 1,
+      queue_capacity: 10,
+      start_timeout_ms: 60_000,
+      compute_timeout_ms: 5_000,
+      retry_backoff_ms: 1_000,
+      retry_backoff_max_ms: 8_000,
+      alert_after: 1_000_000,
+      alert: fn event -> send(test, {:alert, event}) end,
+      on_settled: fn event -> send(test, {:settled, event}) end
+    ]
+
+    {:ok, d} = Dispatcher.start_link(Keyword.merge(defaults, opts))
+    %{d: d, clock: clock, transport: transport}
+  end
+
+  defp node_of(c), do: Ledger.lookup(c)
+  defp dispatch_key(c), do: Map.get(node_of(c), :dispatch_key)
+
+  defp tickets_of(d, c) do
+    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.node == c, do: t
+  end
+
+  # 07d TicketFollowsLedger: each computing node has exactly one ticket, with the
+  # node's current key; a node that is not computing has none.
+  defp assert_one_ticket_each(d, calcs) do
+    for c <- calcs do
+      case node_of(c) do
+        %{status: :computing} = n ->
+          assert [t] = tickets_of(d, c),
+                 "node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
+
+          assert t.key == Map.get(n, :dispatch_key)
+
+        _ ->
+          assert tickets_of(d, c) == []
+      end
+    end
+  end
+
+  defp ready(d, w) do
+    assert :ok = Dispatcher.register_worker(d, w, :build)
+    assert :ok = Dispatcher.worker_ready(d, w)
+    _ = Dispatcher.snapshot(d)
+  end
+
+  # Advances the clock, then waits until the dispatcher has handled what fired.
+  defp advance(d, c, ms) do
+    ManualClock.advance(c, ms)
+    _ = Dispatcher.snapshot(d)
+  end
+
+  # Enqueues `a`, gives it to `w` and starts it. Answers the ticket id and its key.
+  defp running(d, a, w) do
+    assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
+    ready(d, w)
+    assert {:ok, [ta]} = Dispatcher.assign(d, w)
+    Dispatcher.report_started(d, w, ta)
+    _ = Dispatcher.snapshot(d)
+    {ta, dispatch_key(a)}
+  end
+
+  describe "a worker exits after it reported its ticket" do
+    test "the commit committed and its reply was lost: the node is complete, no ticket, settled once" do
+      %{d: d, clock: c} = start_dispatcher()
+      [a] = pending_nodes(1, 1)
+      {ta, _k1} = running(d, a, :w1)
+
+      LostReplyLedger.lose_next(:commit_bundle, 1)
+      Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
+      _ = Dispatcher.snapshot(d)
+      assert node_of(a).status == :complete
+      refute_received {:settled, _}
+
+      Dispatcher.worker_exited(d, :w1, "killed")
+      _ = Dispatcher.snapshot(d)
+      assert tickets_of(d, a) == []
+      assert Dispatcher.snapshot(d).retries == %{}
+      assert_received {:settled, {^a, :settled}}
+
+      advance(d, c, 10_000)
+      refute_received {:settled, _}
+      assert tickets_of(d, a) == []
+      assert node_of(a).attempts == 1
+    end
+
+    test "the commit was not committed and its reply was lost: one ticket with the node's current key" do
+      %{d: d} = start_dispatcher()
+      [a] = pending_nodes(1, 1)
+      {ta, k1} = running(d, a, :w1)
+
+      LostReplyLedger.lose_uncommitted_next(:commit_bundle, 1)
+      Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
+      _ = Dispatcher.snapshot(d)
+      assert %{status: :computing, dispatch_key: ^k1} = node_of(a)
+
+      Dispatcher.worker_exited(d, :w1, "killed")
+      snap = Dispatcher.snapshot(d)
+      assert snap.retries == %{}
+      assert [%{phase: :queued, key: ^k1}] = tickets_of(d, a)
+      assert_one_ticket_each(d, [a])
+      refute_received {:settled, _}
+    end
+
+    test "a timeout's crash write committed with its reply lost, the success reported, the commit lost: one ticket with the ledger's key, charged once" do
+      %{d: d, clock: c} = start_dispatcher()
+      [a] = pending_nodes(1, 1)
+      {ta, k1} = running(d, a, :w1)
+
+      LostReplyLedger.lose_next(:crash_bundle, 1)
+      advance(d, c, 5_000)
+      assert %{status: :computing, attempts: 2, dispatch_key: k2} = node_of(a)
+      assert k2 != k1
+
+      # The old worker reports; its commit carries the replaced key and is stale.
+      LostReplyLedger.lose_next(:commit_bundle, 1)
+      Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
+      _ = Dispatcher.snapshot(d)
+      assert node_of(a).status == :computing
+
+      Dispatcher.worker_exited(d, :w1, "killed")
+      _ = Dispatcher.snapshot(d)
+      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
+      assert_one_ticket_each(d, [a])
+      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert node_of(a).attempts == 2
+      refute_received {:settled, _}
+    end
+  end
+end

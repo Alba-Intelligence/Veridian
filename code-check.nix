@@ -232,6 +232,30 @@ in
     if [ -z "$nh" ]; then echo "FAILED: no no_held_back trace refuses a node" >&2; exit 1; fi
     cp "$nh" "$lmout/no_held_back.itf.json"
     rm -r "$ntmp"
+    # Ledger fence (D-104, D-106): random runs of the behaviour, and one violating run
+    # per seed of the mutant that ignores the keys. Written where the replay test reads
+    # them (control_plane/test/veridian/ledger_fence_replay_test.exs).
+    fout="control_plane/test/fixtures/traces/ledger_fence"
+    fmout="control_plane/test/fixtures/traces/ledger_fence_mutants"
+    mkdir -p "$fout" "$fmout"
+    find "$fout" "$fmout" -name '*.itf.json' -delete
+    quint run models/ledger_fence.qnt --main=ledger_fence \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261208 \
+      --out-itf="$fout/trace_{seq}.itf.json" --mbt > /dev/null
+    for seed in 1 2; do
+      if log="$(quint run models/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \
+        --invariant=chargedOncePerKey --max-samples=5000 --max-steps=60 --seed="$seed" \
+        --out-itf="$fmout/no_fence_seed$seed.itf.json" --mbt 2>&1)"; then
+        echo "UNEXPECTED: no violation of chargedOncePerKey in the no_fence mutant" >&2; exit 1
+      fi
+      case "$log" in
+        *"[violation]"*) echo "expected violation: chargedOncePerKey in ledger_fence_mutant_no_fence (seed $seed)" ;;
+        *) echo "$log" >&2; echo "FAILED: no verdict on chargedOncePerKey (seed $seed)" >&2; exit 1 ;;
+      esac
+      if [ ! -e "$fmout/no_fence_seed$seed.itf.json" ]; then
+        echo "no mutant trace written (seed $seed)" >&2; exit 1
+      fi
+    done
   '';
 
   # Ledger measurements (D-073, D-078, D-079): not part of any gate. Wall time
