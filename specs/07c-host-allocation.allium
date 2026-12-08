@@ -17,14 +17,33 @@ use "./07b-compute-hosts.allium" as hosts
 -- Rules
 ------------------------------------------------------------
 
--- The allocation ends with its last host (a batch of hosts together).
+-- The allocation is released when the grid reports its job ended (a batch of
+-- hosts together). Hosts leaving do not release it: a fenced host can leave
+-- while its grid job still runs, and it then rejoins that job's place (07b
+-- AllocatedHostJoins, D-111). An allocation whose places have all retired is
+-- released by ReleaseRetiredAllocation (D-112 (2)). The release for a job that
+-- ends with its last host is the grid's report, sent once the host process has
+-- exited.
 rule ReleaseAllocation {
-    when: host: hosts/ComputeHost.presence becomes gone
-    requires: exists host.allocation
-    let allocation = host.allocation
+    when: hosts/AllocationEnded(supervisor, allocation)
+    requires: allocation.state = granted
+    ensures:
+        allocation.state = released
+        allocation.ended_at = now
+        -- The job is gone, so its hosts are too.
+        for h in allocation.live_hosts:
+            hosts/HostLostDeclared(host: h, reason: "allocation ended")
+}
+
+-- Every place of the allocation has retired (scale-in or walltime, D-112 (2)):
+-- nothing is left to run, so the allocation is given back to the grid. The
+-- grid's later AllocationEnded finds it no longer granted and changes nothing.
+rule ReleaseRetiredAllocation {
+    when: allocation: hosts/HostAllocation.retired_hosts.count = allocation.array_size
     requires: allocation.state = granted
     requires: allocation.live_hosts.count = 0
     ensures:
+        hosts/HostSupply.release_allocation(scheduler_ref: allocation.scheduler_ref)
         allocation.state = released
         allocation.ended_at = now
 }

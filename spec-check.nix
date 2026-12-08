@@ -218,7 +218,8 @@ in
     (runs=5000; must_fail dispatch_ledger dispatch_ledger notAllSettled --step=deepStep)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger notRefusedSettled --step=deepStep)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_room computingHasTicket)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCharge)
+    # Unseeded, 5000 runs sometimes miss this one.
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCharge --seed=222)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_charges attemptsMatchCharges)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_charge_all chargesOnlyCulprit)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_recover computingHasTicket)

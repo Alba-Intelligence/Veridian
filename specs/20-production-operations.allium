@@ -171,14 +171,9 @@ rule RecordRecovery {
         RunsResumable(incident: incident)
 }
 
--- Every live host's heartbeat clock restarts at recovery. Without this, the
--- silence caused by the outage itself would make every host look lost (07,
--- HostSilent) and all their work would be dispatched again.
 rule ResumeAfterRecovery {
     when: RunsResumable(incident)
     ensures:
-        for h in workers/live_hosts():
-            h.last_heartbeat = now
         for r in running_runs(now):
             RunResumed(run: r, incident: incident)
 }
@@ -244,8 +239,6 @@ surface PlatformRecovery {
 --   is signed off or withheld (13). A release never starts inside it unless
 --   it is an emergency.
 -- running_runs(t): the batch runs in status running at t (06).
--- workers/live_hosts(): hosts whose presence is joining, serving or retiring
---   (07).
 -- newest_restore_drill(): the RestoreDrill with the latest performed_at.
 -- active_platform_release(kind): the platform release of that kind now
 --   active, if any (at most one).

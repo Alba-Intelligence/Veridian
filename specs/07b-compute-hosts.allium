@@ -86,7 +86,9 @@ contract HostSupply {
 
 -- A request to the grid scheduler for one host, or for a batch of hosts (a job
 -- array, array_size > 1) for a regulatory run (D-037, D-045). Released when
--- every host it carries has left.
+-- its grid job has ended (AllocationEnded), or when every place has retired
+-- (ReleaseRetiredAllocation, 07c). Lost hosts do not release it: their places
+-- stay open for rejoining while the job runs (D-111, D-112 (2)).
 entity HostAllocation {
     reason: String
     requested_at: Timestamp
@@ -102,6 +104,8 @@ entity HostAllocation {
     hosts: ComputeHost with allocation = this
     live_hosts: hosts where presence != gone
     serving_now: hosts where presence = serving
+    -- A host that left by retirement keeps its place in the array (D-112 (2)).
+    retired_hosts: hosts where presence = gone and left_as = retired
 
     transitions state {
         submitted -> granted
@@ -121,10 +125,17 @@ entity ComputeHost {
     joined_at: Timestamp
     -- The control plane's own liveness signal (D-045).
     last_heartbeat: Timestamp
+    -- The host's own view (D-111 (4), D-112 (1)): the send time, on the host's
+    -- clock, of the last heartbeat the control plane answered.
+    last_reply: Timestamp
     allocation: HostAllocation?
     walltime_ends_at: Timestamp?
     presence: joining | serving | retiring | gone
     left_at: Timestamp when presence = gone
+    -- Why the host left (D-112 (2)): retired (scale-in or walltime) or lost.
+    left_as: retired | lost when presence = gone
+    -- When the host fenced itself (D-112 (3)); it fences only once.
+    self_fenced_at: Timestamp?
 
     transitions presence {
         joining -> serving
@@ -147,28 +158,35 @@ entity ComputeHost {
 rule HostJoins {
     when: HostJoined(supervisor, node_name, max_workers)
     requires: data/permitted(supervisor, "cluster.join", node_name)
-    requires: not exists ComputeHost{node_name: node_name, presence: serving}
+    -- A node name is never reused, not even a gone host's (D-102).
+    requires: not exists ComputeHost{node_name: node_name}
     ensures: ComputeHost.created(
         node_name: node_name,
         max_workers: max_workers,
         joined_at: now,
         last_heartbeat: now,
+        last_reply: now,
         presence: joining
     )
 }
 
--- A host started inside a granted grid allocation.
+-- A host started inside a granted grid allocation. A place is taken by a live
+-- host or by a retired one (D-112 (2)); a host lost (gone, left_as lost) frees
+-- its place for the host that rejoins under a new name (D-102, D-111). No host
+-- joins within walltime_drain_margin of the allocation's walltime end.
 rule AllocatedHostJoins {
     when: AllocatedHostJoined(supervisor, node_name, max_workers, allocation)
     requires: data/permitted(supervisor, "cluster.join", node_name)
     requires: allocation.state = granted
-    requires: not exists ComputeHost{node_name: node_name, presence: serving}
-    requires: allocation.hosts.count < allocation.array_size
+    requires: not exists ComputeHost{node_name: node_name}
+    requires: allocation.live_hosts.count + allocation.retired_hosts.count < allocation.array_size
+    requires: now < allocation.walltime_ends_at - core/config.walltime_drain_margin
     ensures: ComputeHost.created(
         node_name: node_name,
         max_workers: max_workers,
         joined_at: now,
         last_heartbeat: now,
+        last_reply: now,
         allocation: allocation,
         walltime_ends_at: allocation.walltime_ends_at,
         presence: joining
@@ -209,13 +227,77 @@ rule RetiredHostLeaves {
     ensures:
         host.presence = gone
         host.left_at = now
+        host.left_as = retired
 }
 
--- The host's supervisor reports it alive every config.heartbeat_interval.
+-- The host's supervisor reports it alive every config.heartbeat_interval, with
+-- the send time on its own clock. The reply carries the send time back
+-- (D-111 (4), D-112 (1)).
 rule HostHeartbeatReceived {
-    when: HostHeartbeat(supervisor, host)
+    when: HostHeartbeat(supervisor, host, sent_at)
     requires: host.presence in {joining, serving, retiring}
-    ensures: host.last_heartbeat = now
+    ensures:
+        host.last_heartbeat = now
+        HostHeartbeatAcknowledged(host: host, sent_at: sent_at)
+}
+
+-- The host's supervisor receives a reply to its heartbeat. The reply counts from
+-- the send time of the heartbeat it answers, not from its arrival, and an older
+-- reply never moves the clock back (D-112 (1)). A host whose control plane
+-- restarted stops through the connection (HostFencesOnControlPlaneLoss), a fence
+-- order (HostObeysFence) or the no-reply timer (HostFencesWithoutReply).
+rule HostReplyReceived {
+    when: HostHeartbeatAcknowledged(host, sent_at)
+    requires: host.presence in {joining, serving, retiring}
+    requires: sent_at >= host.last_reply
+    ensures:
+        host.last_reply = sent_at
+}
+
+-- A host with no reply for config.self_fence_timeout fences itself (D-111 (4),
+-- D-112 (1)): it stops taking jobs and kills its workers before the control
+-- plane declares it lost. The timeout counts from the send time of the last
+-- answered heartbeat.
+rule HostFencesWithoutReply {
+    when: host: ComputeHost.last_reply + core/config.self_fence_timeout <= now
+    requires: host.self_fenced_at = null
+    ensures: HostSelfFenced(host: host, reason: "no reply")
+}
+
+-- The host's supervisor loses its connection to the control plane: it fences
+-- at once (D-111 (4)).
+rule HostFencesOnControlPlaneLoss {
+    when: ControlPlaneConnectionLost(supervisor, host)
+    requires: host.self_fenced_at = null
+    ensures: HostSelfFenced(host: host, reason: "control plane lost")
+}
+
+-- A self-fence is local to the host (D-112 (3)). The supervisor kills the
+-- host's workers and rejoins as a new host (HostJoined, a new node name). It
+-- declares nothing lost and charges no ticket. The fenced name sends no more
+-- heartbeats, and its workers' exits are not reported as WorkerExited, so the
+-- control plane learns of the loss only by HostSilent or HostDisconnected,
+-- which then charge the running tickets once (HostLost).
+rule HostSelfFenceOrdersRejoin {
+    when: HostSelfFenced(host, reason)
+    requires: not (host.presence = gone and host.left_as = retired)
+    requires: host.self_fenced_at = null
+    ensures:
+        host.self_fenced_at = now
+        for w in host.live_workers:
+            WorkerKillOrdered(worker: w)
+        -- A refused rejoin is retried every config.heartbeat_interval.
+        -- The guard reads presence, which this block does not change.
+        if host.presence in {joining, serving}:
+            HostRejoinOrdered(host: host)
+}
+
+-- A fence ordered by the control plane (LostHostFenced) is a self-fence the
+-- host has not yet taken: it is applied once, like any other (D-112 (3)).
+rule HostObeysFence {
+    when: HostFenceOrdered(supervisor, host)
+    requires: host.self_fenced_at = null
+    ensures: HostSelfFenced(host: host, reason: "fence ordered")
 }
 
 -- The control plane declares a silent host lost itself (D-045): the grid's
@@ -234,6 +316,15 @@ rule HostDownReported {
     ensures: HostLostDeclared(host: host, reason: "host down reported")
 }
 
+-- The control plane's node monitor sees the host's connection drop: the host is
+-- down at once, not after the heartbeat timeout (D-111 (4)). Messages sent over
+-- a dropped connection are lost, so the host never resumes on a new one.
+rule HostDisconnected {
+    when: HostConnectionLost(host)
+    requires: host.presence in {joining, serving, retiring}
+    ensures: HostLostDeclared(host: host, reason: "host disconnected")
+}
+
 -- Host crash or network partition: each worker on it loses its running ticket,
 -- the one charged (the graph retries elsewhere, node by node); a worker that has
 -- started nothing charges nobody. Its other tickets are queued again (07d
@@ -242,9 +333,15 @@ rule HostLost {
     -- model: bundled_dispatch.declareLost
     when: HostLostDeclared(host, reason)
     requires: host.presence in {joining, serving, retiring}
+    -- A host that was retiring leaves as retired, not lost (D-112 (2)).
+    let was_retiring = host.presence = retiring
     ensures:
         host.presence = gone
         host.left_at = now
+        if was_retiring:
+            host.left_as = retired
+        else:
+            host.left_as = lost
         for w in host.live_workers:
             disp/WorkerGone(worker: w, reason: reason, culprit: running(w))
 }
@@ -254,10 +351,12 @@ rule HostLost {
 -- join again as a new host. WorkerStarts (07) already refuses a worker spawned
 -- on a host that is not serving.
 rule LostHostFenced {
-    when: HostHeartbeat(supervisor, host)
+    when: HostHeartbeat(supervisor, host, sent_at)
     requires: host.presence = gone
     ensures: HostFenceOrdered(supervisor: supervisor, host: host)
 }
+
+open question "What ends an allocation whose hosts were all lost (not retired) while its grid job still runs? Retired-only allocations are released (07c ReleaseRetiredAllocation); for lost hosts only the grid's AllocationEnded releases an allocation, and the places stay open for rejoining until then."
 
 ------------------------------------------------------------
 -- Actor Declarations
@@ -286,8 +385,11 @@ surface Supervision {
         AllocatedHostJoined(supervisor, node_name, max_workers, allocation)
         AllocationStarted(supervisor, allocation, scheduler_ref, walltime_ends_at)
         AllocationDenied(supervisor, allocation, reason)
+        AllocationEnded(supervisor, allocation)
         HostReady(supervisor, host)
-        HostHeartbeat(supervisor, host)
+        HostHeartbeat(supervisor, host, sent_at)
+        ControlPlaneConnectionLost(supervisor, host)
+        HostConnectionLost(host)
         HostRetirementRequested(supervisor, host)
         HostDown(supervisor, host)
         QueuePressureObserved(supervisor, queued, capacity)

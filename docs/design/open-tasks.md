@@ -249,6 +249,13 @@ unchanged. Open: worker start-up time with Arrow loaded is not measured; the
 reader assumes dense union type ids equal child positions (its own files do;
 the hash check guards foreign ones); a Pkg "manifest not resolved" warning.
 
+## Intermittent test (2026-12-09)
+
+`julia_e2e_test.exs:233` (SIGKILL mid-job) once failed on the 5 s
+`Dispatcher.enqueue` call timeout, with other checks running on the machine; the
+rerun alone passed. Find out whether enqueue can really take that long.
+`increment6-plan.md` also still describes the deleted restart counter (D-113).
+
 ## Increment 6, left from work package 1 (audit, 2026-12-09)
 
 - The plan asks for casts only on the worker link, but `send_bundle` to a remote

@@ -298,6 +298,11 @@ config {
     -- measured optima. Timeout must be several intervals.
     heartbeat_interval: Duration = 1.second
     heartbeat_timeout: Duration = 5.seconds
+    -- Host self-fence (D-111 (4), D-112 (1)): a host with no heartbeat reply for
+    -- this long, counted from the send of the last answered heartbeat, fences
+    -- itself. Shorter than heartbeat_timeout, so the host fences before the
+    -- control plane declares it lost.
+    self_fence_timeout: Duration = 3.seconds
 }
 
 ------------------------------------------------------------

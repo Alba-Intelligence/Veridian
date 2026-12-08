@@ -302,10 +302,45 @@ rule WorkerDies {
                 ticket.phase = queued
 }
 
+-- Control plane start: every host not yet gone belongs to the previous run, as
+-- none has joined in this one (D-112 (4)). Each is marked gone as lost and
+-- charges nothing. Its workers are stopped here, and no WorkerGone is emitted:
+-- ControlPlaneRecovered below queues every computing node again (unless one of
+-- its tickets is queued), and WorkerDies
+-- (through HostLost) would queue the same tickets a second time. The old tickets
+-- are finished, not crashed, for the same reason. A lost host frees its place
+-- (07b AllocatedHostJoins). If it is still alive, its heartbeats are fenced by
+-- LostHostFenced (07b).
+rule PreviousRunHostsGone {
+    when: ControlPlaneStarted()
+    ensures:
+        for host in hosts/ComputeHost:
+            -- Workers first, while the host is still live. A host that was
+            -- retiring leaves as retired, not lost (D-112 (2)): the two
+            -- presence guards below test disjoint states, so neither sees
+            -- the other's result.
+            if host.presence in {joining, serving, retiring}:
+                for w in host.live_workers:
+                    w.lifecycle = stopped
+                    w.stopped_at = now
+                    w.stop_reason = "control plane restarted"
+                    for t in w.held + w.reported_pending:
+                        t.phase = finished
+            if host.presence = retiring:
+                host.presence = gone
+                host.left_at = now
+                host.left_as = retired
+            if host.presence in {joining, serving}:
+                host.presence = gone
+                host.left_at = now
+                host.left_as = lost
+}
+
 -- After a control-plane restart the dispatcher's memory is gone and the ledger is
 -- kept, with its keys and key sequence. Before any worker is taken on, every
 -- computing node and recomputing payload is queued again with its current key,
--- uncharged: no attempt counted. A write that committed before the restart with
+-- uncharged: no attempt counted, and only where no queued ticket of its purpose
+-- already exists. A write that committed before the restart with
 -- its reply lost is found here (D-104). The start is persisted (D-104), but
 -- recovery clears it and assumes no start (default, D-104), so a recovered
 -- ticket is charged as before. priority_of(node) comes from the recipe (the
@@ -315,9 +350,13 @@ rule ControlPlaneRecovered {
     -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart
     when: ControlPlaneStarted()
     ensures:
+        -- The previous run's hosts are marked gone by PreviousRunHostsGone,
+        -- which queues nothing. A queued ticket that survived the restart is
+        -- kept: no second ticket is made for the same node or payload.
         for node in graph/CalculationNodes:
             if node.status = computing:
                 node.dispatched_at = null
+            if node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.phase = queued):
                 core/JobTicket.created(
                     node: node,
                     purpose: computation,
@@ -329,6 +368,7 @@ rule ControlPlaneRecovered {
         for payload in ret/ResultPayloads:
             if payload.recomputing:
                 payload.recompute_started_at = null
+            if payload.recomputing and not core/JobTickets.any(t => t.purpose = recomputation and t.payload = payload and t.phase = queued):
                 core/JobTicket.created(
                     node: payload.node,
                     purpose: recomputation,
