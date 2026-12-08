@@ -66,7 +66,7 @@ defmodule Veridian.DispatcherAttemptsTest do
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
   @build "build-1"
-  @env %{julia: "1.11.2", threads: 4, reduction_order: "none"}
+  @env %{julia: "1.11.2", threads: 4, reduction_order: "sequential-v1"}
 
   defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "attempt-disp-calc-#{n}"))
 
@@ -149,7 +149,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       assert att.build_hash == @build
       assert att.julia_version == "1.11.2"
       assert att.threads == 4
-      assert att.reduction_order == "none"
+      assert att.reduction_order == "sequential-v1"
     end
 
     test "a worker registered without an environment is recorded as unknown, threads 0" do

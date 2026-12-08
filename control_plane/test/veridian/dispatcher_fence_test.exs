@@ -194,7 +194,7 @@ defmodule Veridian.DispatcherFenceTest do
       [a] = pending_nodes(1, 1)
 
       LostReplyLedger.lose_next(:dispatch_each, 1)
-      assert {:error, :timeout} = Dispatcher.enqueue(d, [{a, 0}])
+      assert {:ok, [{:retrying, :timeout}]} = Dispatcher.enqueue(d, [{a, 0}])
       # The write committed: the node computes with the key the dispatcher drew.
       assert %{status: :computing, attempts: 1, dispatch_key: k} = node_of(a)
       assert is_integer(k)
@@ -217,7 +217,7 @@ defmodule Veridian.DispatcherFenceTest do
       [a] = pending_nodes(1, 1)
 
       LostReplyLedger.lose_next(:dispatch_each, 1)
-      assert {:error, :timeout} = Dispatcher.enqueue(d, [{a, 0}])
+      assert {:ok, [{:retrying, :timeout}]} = Dispatcher.enqueue(d, [{a, 0}])
       k = dispatch_key(a)
 
       advance(d, c, 1_000)
@@ -247,12 +247,12 @@ defmodule Veridian.DispatcherFenceTest do
       assert node_of(b).attempts == 1
     end
 
-    test "keys that cannot be drawn: enqueue answers an error and writes nothing" do
+    test "keys that cannot be drawn: enqueue is not accepted and writes nothing" do
       %{d: d} = start_dispatcher()
       [a] = pending_nodes(1, 1)
 
       LostReplyLedger.fail_keys_next(1)
-      assert {:error, _} = Dispatcher.enqueue(d, [{a, 0}])
+      assert {:error, {:not_accepted, _}} = Dispatcher.enqueue(d, [{a, 0}])
       assert LostReplyLedger.calls(:dispatch_each) == []
       assert node_of(a).status == :pending
       assert tickets_of(d, a) == []

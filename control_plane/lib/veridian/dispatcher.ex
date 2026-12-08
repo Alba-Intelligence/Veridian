@@ -156,8 +156,8 @@ defmodule Veridian.Dispatcher do
     recovered_keys: %{},
     # First-dispatch keys whose write has no answer yet: calc_id => key (D-104).
     dispatch_keys: %{},
-    # The release recorded on attempts (the `:release` option; "unknown" if none).
-    release: "unknown",
+    # The release recorded on attempts (the `:release` option; there is no release intake yet, D-105).
+    release: "no-release-system",
     # Each worker's handshake (julia, threads, reduction_order), from its ready frame.
     environments: %{},
     # The details of keyed writes that failed, kept for their retry (D-104).
@@ -201,7 +201,11 @@ defmodule Veridian.Dispatcher do
   Enqueues `[{calc_id, priority}]` or `[{calc_id, priority, spec}]`, where `spec`
   is the job recipe kept as the ticket payload. Answers one item per node, in order:
   `:ok` (dispatched and queued), `:held_back` (no room: kept until an assignment
-  frees room), `{:skipped, reason}` (the ledger refused it) or `{:invalid_spec, reason}`.
+  frees room), `{:retrying, reason}` (the ledger write failed and may or may not
+  have committed: the dispatcher retries it, so the node is taken on),
+  `{:skipped, reason}` (the ledger refused it) or `{:invalid_spec, reason}`.
+  `{:error, {:not_accepted, reason}}` for the whole call: nothing was written or
+  kept, so the caller must enqueue again (D-105).
   """
   def enqueue(server, items), do: GenServer.call(server, {:enqueue, items})
 
@@ -261,7 +265,7 @@ defmodule Veridian.Dispatcher do
       retry_backoff_ms: Keyword.get(opts, :retry_backoff_ms, 1_000),
       retry_backoff_max_ms: Keyword.get(opts, :retry_backoff_max_ms, 30_000),
       alert_after: Keyword.get(opts, :alert_after, 3),
-      release: Keyword.get(opts, :release, "unknown"),
+      release: Keyword.get(opts, :release, "no-release-system"),
       lost_host_retention_ms: Keyword.get(opts, :lost_host_retention_ms, 3_600_000),
       alert: Keyword.get(opts, :alert, &default_alert/1),
       on_settled: Keyword.get(opts, :on_settled, fn _event -> :ok end),

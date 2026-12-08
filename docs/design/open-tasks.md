@@ -79,14 +79,13 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   changes nothing else. The ComputationAttempt log is written at assignment and
   closed inside the keyed commit or crash (`test/veridian/attempt_log_test.exs`,
   `test/veridian/dispatcher_attempts_test.exs`).
-  Left open by the implementation: (i) a failed enqueue write answers
-  `{:error, reason}` although the Dispatcher then retries it itself; (ii) a node
+  Left open by the implementation: (i) closed by D-105; (ii) a node
   that was computing before D-104 has no key and is written unfenced; (iii) the
   lost-reply paths of a recomputation have no Dispatcher test of their own;
   (iv) there is no replay adapter for `ledger_fence`; (v) attempts record release
-  `unknown`: the Dispatcher has a `:release` option, but nothing supplies it yet;
-  (vi) the worker reports reduction order `none`, as no fixed order exists in the
-  Julia code; (vii) the build hash is the build the worker registered with;
+  `no-release-system` until release intake (spec 05) is implemented and supplies
+  the `:release` option; (vi) nothing checks that a model keeps the reduction
+  order the worker reports (`sequential-v1`), including BLAS threads; (vii) the build hash is the build the worker registered with;
   (viii) the run environment is stored on each attempt row, not shared.
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,

@@ -167,14 +167,16 @@ defmodule Veridian.DispatcherTest do
       assert [%{calc_id: ^e}] = snap.held_back
     end
 
-    test "a failing ledger answers an error, queues nothing, and retries the same write" do
+    test "a failing ledger answers :retrying per node, queues nothing, and retries the same write" do
       {:ok, _} = FlakyLedger.start_link()
       %{d: d, clock: c} = start_dispatcher(ledger: FlakyLedger)
       [a, b] = pending_nodes(1, 2)
       before = Dispatcher.snapshot(d)
 
       FlakyLedger.fail_next(:dispatch_each, 1)
-      assert {:error, :ledger_down} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+
+      assert {:ok, [{:retrying, :ledger_down}, {:retrying, :ledger_down}]} =
+               Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
       # The write may have committed with its reply lost (D-104): nothing is queued,
       # and the dispatcher retries the same write with the same keys.
@@ -194,6 +196,19 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "held back for capacity" do
+    test "a failed write still answers and keeps each node by what became of it" do
+      {:ok, _} = FlakyLedger.start_link()
+      %{d: d} = start_dispatcher(ledger: FlakyLedger, queue_capacity: 1, bundle_size: 1)
+      [a, b] = pending_nodes(1, 2)
+
+      FlakyLedger.fail_next(:dispatch_each, 1)
+
+      assert {:ok, [{:retrying, :ledger_down}, :held_back]} =
+               Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+
+      assert [%{calc_id: ^b}] = Dispatcher.snapshot(d).held_back
+    end
+
     test "a refused first dispatch is kept, not lost: pending in the ledger, answered :held_back" do
       %{d: d} = start_dispatcher(queue_capacity: 1, bundle_size: 1)
       [a, b] = pending_nodes(1, 2)

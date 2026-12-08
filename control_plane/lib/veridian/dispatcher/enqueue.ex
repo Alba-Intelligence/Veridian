@@ -7,8 +7,8 @@ defmodule Veridian.Dispatcher.Enqueue do
   it; every write of that node (a repeated enqueue, a release, a retry) re-sends
   the same key, so a write that committed with its reply lost is answered as a
   replay. A failed enqueue write is retried by the dispatcher itself
-  (`{:dispatch, {:enqueue, token}}`), and the enqueue is still answered
-  `{:error, reason}`.
+  (`{:dispatch, {:enqueue, token}}`), and each node sent in it is answered
+  `{:retrying, reason}` (D-105).
   """
 
   alias Veridian.Dispatch
@@ -33,8 +33,8 @@ defmodule Veridian.Dispatcher.Enqueue do
   # Dispatches the items that have room in the ledger (one call), then queues the
   # ones it dispatched. Items without room are held back and never reach the
   # ledger. A fresh item takes no room while an older item is held back.
-  # A failure answers `{:error, reason, s}`: `s` is the state before the call, with
-  # the keys drawn and, when the write was sent, its retry.
+  # When no key can be drawn, nothing is sent or kept: `{:error, {:not_accepted,
+  # reason}, s0}`. A write that was sent and failed answers each node (D-105).
   @doc false
   def enqueue_items(s0, items) do
     items = Enum.map(items, &normalize_item/1)
@@ -48,23 +48,26 @@ defmodule Veridian.Dispatcher.Enqueue do
     ids = Enum.map(now, &elem(&1, 0))
 
     case take_keys(s, ids) do
-      {:ok, s} -> write_plan(s0, s, pre, plan, now, ids)
-      {:error, reason} -> {:error, reason, s0}
+      {:ok, s} -> write_plan(s, pre, plan, now, ids)
+      {:error, reason} -> {:error, {:not_accepted, reason}, s0}
     end
   end
 
-  defp write_plan(s0, s, pre, plan, now, ids) do
+  defp write_plan(s, pre, plan, now, ids) do
     case dispatch_each(s, ids) do
       {:ok, answers} ->
         keys = Map.take(s.dispatch_keys, ids)
         {out, s} = queue_plan(plan, answers, keys, settle_keys(s, ids))
         {:ok, merge_answers(pre, out), s}
 
+      # The write may or may not have committed: the sent nodes are the
+      # dispatcher's to retry; nothing is queued for them until it answers.
       {:error, reason} ->
         entries = for {calc, priority, spec} <- now, do: entry(calc, priority, spec)
         retry_key = {:dispatch, {:enqueue, s.next_token + 1}}
-        s0 = %{s0 | dispatch_keys: s.dispatch_keys}
-        {:error, reason, Failures.ledger_failed(s0, retry_key, entries)}
+        retrying = List.duplicate({:retrying, reason}, length(now))
+        {out, s} = queue_plan(plan, retrying, %{}, s)
+        {:ok, merge_answers(pre, out), Failures.ledger_failed(s, retry_key, entries)}
     end
   end
 

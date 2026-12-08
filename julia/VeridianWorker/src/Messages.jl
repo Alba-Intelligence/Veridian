@@ -13,9 +13,11 @@ const MAX_BUILD = 128
 const MAX_JULIA = 32
 const MAX_THREADS = 1024
 const MAX_ORDER = 32
-# The reduction order this worker runs jobs with (D-030, D-104). No fixed order is
-# implemented in this package yet, so the worker reports "none" rather than a version.
-const REDUCTION_ORDER = "none"
+# The reduction order this worker runs jobs with (D-030, D-105). "sequential-v1":
+# the jobs of a bundle run one after another and the worker splits no reduction
+# across threads. A model may do so only with a fixed order of its own version
+# (D-030); the worker does not check this.
+const REDUCTION_ORDER = "sequential-v1"
 const MAX_REASON = 1024
 const MAX_LOG_EXCERPT = 8192
 

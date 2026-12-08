@@ -113,7 +113,7 @@ Must be the first frame the worker writes.
 | `julia` | string | Julia version | 1 to 32 bytes |
 | `threads` | integer | Julia threads available | 1 to 1024 |
 | `models` | array of string | code identifiers registered with the worker | 0 to 4096 items, each `code_hash` bounds |
-| `reduction_order` | string | version of the fixed reduction order the worker runs jobs with (D-030); additive (D-104), so a worker that does not send it is still accepted, and the control plane records it as unknown | 1 to 32 bytes; optional |
+| `reduction_order` | string | version of the fixed reduction order the worker runs jobs with (D-030); additive (D-104), so a worker that does not send it is still accepted, and the control plane records it as unknown. This worker sends `sequential-v1`: jobs run one after another and the worker splits no reduction across threads (not checked inside a model, D-105) | 1 to 32 bytes; optional |
 
 ### 2.5 `started` (W to C)
 
