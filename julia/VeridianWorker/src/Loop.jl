@@ -143,7 +143,7 @@ read back and must decode to `id` (a StorageError otherwise). An existing final 
 kept only if it decodes to `id`; otherwise the rename replaces it. The final name is
 complete or absent. A value the codec refuses raises ArgumentError (the model's
 rejection); a failed write, fsync or rename is an I/O error (a crash, exit 70). No
-temporary file is left behind.
+temporary file is left behind on an error (a killed process can leave one).
 """
 function write_result(result_dir::AbstractString, id::AbstractString, value)::String
     hex = last(id, 64)

@@ -9,7 +9,8 @@ function read_result(bytes::AbstractVector{UInt8})
     try
         return decode_file(Vector{UInt8}(bytes))
     catch e
-        e isa ArgumentError && rethrow()
+        # Interrupts and out of memory are not a verdict on the file.
+        (e isa Union{ArgumentError,InterruptException,OutOfMemoryError}) && rethrow()
         throw(ArgumentError("not a readable result: $(sprint(showerror, e))"))
     end
 end
@@ -143,6 +144,7 @@ function decode_discount(v, i)
     f = struct_fields(v, (:mantissa, :exponent), "veridian.discount_factor")
     m = big(f.mantissa[i])
     e = Int(f.exponent[i])
+    check_exponent(e)
     value = e >= 0 ? m * big(10)^e : m // big(10)^(-e)
     d = DiscountFactor(value)
     (d.mantissa, d.exponent) == (m, big(e)) || refuse("veridian.discount_factor is not in canonical form")

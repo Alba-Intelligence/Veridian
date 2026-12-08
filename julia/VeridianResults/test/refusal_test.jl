@@ -92,6 +92,13 @@ end
     # Mantissa 12 with exponent 0 is not 7 significant digits: canonical form is 1200000e-5.
     bytes = arrow_bytes((value = [VeridianResults.DiscountWire(12, 0)],); metadata = meta)
     @test refuses(() -> read_result(bytes), "canonical form")
+    # A huge exponent is refused before any power of ten is computed.
+    for e in (typemax(Int32), typemin(Int32), Int32(10_001))
+        bytes = arrow_bytes((value = [VeridianResults.DiscountWire(1_000_000, e)],); metadata = meta)
+        @test refuses(() -> read_result(bytes), "out of range")
+    end
+    huge = DiscountFactor(big(10)^10_010)
+    @test refuses(() -> write_result(IOBuffer(), huge), "out of range")
 end
 
 @testset "reader refuses an untagged struct: {num, den} is not a year fraction" begin

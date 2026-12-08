@@ -6,6 +6,13 @@ const VALUE_COLUMN = :value
 const DECIMAL_LIMIT = big(10)^38  # decimal128(38, s) holds |units| < 10^38
 const EPOCH_DAY = Dates.value(Date(1970, 1, 1))
 
+# Reading a discount factor computes 10^|exponent|: bounded, so that a corrupt file
+# is refused at once. Writer and reader share the bound.
+const DISCOUNT_EXPONENT_LIMIT = 10_000
+
+check_exponent(e::Integer) = abs(big(e)) <= DISCOUNT_EXPONENT_LIMIT ||
+    refuse("veridian.discount_factor exponent is out of range: $e")
+
 "Checks that `x` fits the integer type `T`, and returns it as `T`."
 function fit(::Type{T}, x::Integer, what::AbstractString) where {T<:Integer}
     typemin(T) <= x <= typemax(T) || refuse("$what does not fit $(T): $x")
@@ -32,7 +39,10 @@ to_wire(x::Date) = DateWire(fit(Int32, Dates.value(x) - EPOCH_DAY, "Date $x (day
 to_wire(x::Timestamp) = TimestampWire(x.micros)
 to_wire(x::Money) = MoneyWire(x.currency, decimal_units(x.units, "Money"))
 to_wire(x::Rate) = RateWire(decimal_units(x.units, "Rate"))
-to_wire(x::DiscountFactor) = DiscountWire(fit(Int32, x.mantissa, "DiscountFactor mantissa"), fit(Int32, x.exponent, "DiscountFactor exponent"))
+function to_wire(x::DiscountFactor)
+    check_exponent(x.exponent)
+    return DiscountWire(fit(Int32, x.mantissa, "DiscountFactor mantissa"), Int32(x.exponent))
+end
 
 function to_wire(x::YearFraction)
     return YearWire(
