@@ -180,6 +180,40 @@ surface FailedNodeDetail {
         demands WebFrontEnd
 }
 
+-- The dispatch queue: tickets waiting or held, with the priority and age the
+-- dispatcher orders them by (07d). Finished tickets are not shown.
+surface DispatchQueue {
+    facing operator: batch/BatchOperator
+    context ticket: workers/JobTicket where phase != finished
+
+    exposes:
+        ticket.node.calc_id
+        ticket.purpose
+        ticket.priority
+        ticket.enqueued_at
+        ticket.phase
+
+    contracts:
+        demands WebFrontEnd
+}
+
+-- The bundles each worker holds: tickets assigned and tickets reported but not
+-- yet committed (07, D-044, D-056). A stopped worker is not shown.
+surface WorkerBundles {
+    facing operator: batch/BatchOperator
+    context worker: workers/WorkerProcess where lifecycle != stopped
+
+    exposes:
+        worker.worker_ref
+        worker.host.node_name
+        worker.lifecycle
+        worker.held.count
+        worker.reported_pending.count
+
+    contracts:
+        demands WebFrontEnd
+}
+
 -- Compute capacity: hosts, their allocations and workers (07).
 surface CapacityMonitor {
     facing operator: batch/BatchOperator
@@ -195,6 +229,28 @@ surface CapacityMonitor {
         host.live_workers.count
         host.walltime_ends_at
         host.allocation.state
+
+    contracts:
+        demands WebFrontEnd
+}
+
+-- A compute allocation (grid or cluster request) and whether its hosts are
+-- coming in time: the operator's view behind HostSupplySlow, HostSupplyLate
+-- and HostSupplyFailed (07c).
+surface AllocationMonitor {
+    facing operator: batch/BatchOperator
+    context allocation: hosts/HostAllocation
+
+    exposes:
+        allocation.reason
+        allocation.requested_at
+        allocation.state
+        allocation.scheduler_ref
+        allocation.array_size
+        allocation.needed_by
+        allocation.walltime_ends_at
+        allocation.ended_at
+        allocation.live_hosts.count
 
     contracts:
         demands WebFrontEnd

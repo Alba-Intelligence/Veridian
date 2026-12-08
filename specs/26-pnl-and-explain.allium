@@ -56,7 +56,6 @@ entity PnlRun {
     prior_run: batch/BatchRun?
     node_ref: String
     as_of: Timestamp
-    prior_as_of: Timestamp? when prior_run != null
     currency: String
     status: pending | computed | unavailable | superseded
     unavailable_reason: String? when status = unavailable
@@ -66,6 +65,7 @@ entity PnlRun {
     transitions status {
         pending -> computed
         pending -> unavailable
+        pending -> superseded
         computed -> superseded
         unavailable -> superseded
         terminal: superseded
@@ -105,7 +105,6 @@ entity PnlFinding {
     tolerance_abs: Decimal
     tolerance_rel: Decimal
     disposition: within | open | accepted
-    opened_at: Timestamp when disposition = open | accepted
     review_due_at: Timestamp when disposition = open | accepted
     explanation: String? when disposition = accepted
     accepted_by: data/User? when disposition = accepted
@@ -141,15 +140,34 @@ rule StartPnl {
     let prior = prior_published_run(pub.run)
     ensures:
         for n in pnl_nodes(pub.run.schedule):
-            PnlRun.created(
-                run: pub.run,
-                prior_run: prior,
-                node_ref: n,
-                as_of: pub.run.as_of,
-                currency: reporting_currency(n),
-                status: if prior = null: unavailable else: pending,
-                unavailable_reason: if prior = null: "no earlier published run to compare with"
-            )
+            if prior = null:
+                PnlRun.created(
+                    run: pub.run,
+                    prior_run: null,
+                    node_ref: n,
+                    as_of: pub.run.as_of,
+                    currency: reporting_currency(n),
+                    status: unavailable,
+                    unavailable_reason: "no earlier published run to compare with"
+                )
+            else:
+                PnlRun.created(
+                    run: pub.run,
+                    prior_run: prior,
+                    node_ref: n,
+                    as_of: pub.run.as_of,
+                    currency: reporting_currency(n),
+                    status: pending
+                )
+}
+
+-- A P&L run that a restatement replaces (26b) becomes superseded. Superseded
+-- runs stay for audit.
+rule SupersedePnlRun {
+    -- model: pnl_explain.restate
+    when: PnlRunSuperseded(pnl_run)
+    requires: pnl_run.status = pending or pnl_run.status = computed or pnl_run.status = unavailable
+    ensures: pnl_run.status = superseded
 }
 
 -- The calculation: one request of the production class over the two runs'

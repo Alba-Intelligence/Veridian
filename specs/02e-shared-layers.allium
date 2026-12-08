@@ -35,6 +35,12 @@ use "./07b-compute-hosts.allium" as hosts
 contract HubAwareDispatch {
     next_tickets_for: (worker: core/WorkerProcess, limit: Integer) -> List<core/JobTicket>
 
+    -- The hosts that should hold the payload of a complete hub before its
+    -- dependents are assigned to them (RequestHubWarming). Dispatch chooses them.
+    hosts_to_warm: (node: graph/CalculationNode) -> Set<hosts/ComputeHost>
+    -- A host that joins after a hub completed is warmed by dispatch too: before
+    -- dependents of the hub can go to it, dispatch raises HubPayloadWanted.
+
     @invariant AssignOnWarmHost
         -- model: hub_layers.computeHub hub_layers.assignBundle
         -- A ticket whose node needs shared nodes (its prerequisite hubs) goes
@@ -94,7 +100,8 @@ entity SharedLayerDeclaration {
     release: cfg/ConfigurationRelease
     name: String
     rank: Integer
-    models: Set<graph/ModelVersion>
+    -- Code hashes, so a model new in this release needs no ModelVersion yet.
+    models: Set<String>
     subjects: Set<data/InputSeries>
 }
 
@@ -131,20 +138,49 @@ config {
 -- Rules
 ------------------------------------------------------------
 
+-- Declarations are created when a release activates (05), one per layer the
+-- release names. The layers of one release are disjoint (checked when the release
+-- is loaded, 05).
+rule DeclareSharedLayers {
+    when: cfg/ReleaseActivated(release, previous)
+    ensures:
+        for layer in release_shared_layers(release):
+            SharedLayerDeclaration.created(
+                release: release,
+                name: layer_name(layer),
+                rank: layer_rank(layer),
+                models: layer_models(layer),
+                subjects: layer_subjects(layer)
+            )
+}
+
+invariant OneSharedStepPerStep {
+    for a in SharedSteps:
+        for b in SharedSteps where b != a:
+            a.step != b.step
+}
+
 -- A step that matches a declared layer is a hub, by declaration alone. Nothing
--- is counted for it: the USD swap curve is known to be needed everywhere.
+-- is counted for it: the USD swap curve is known to be needed everywhere. A step
+-- matches when its model is among the layer's models and every one of its input
+-- series is among the layer's subjects. The production release's layers apply;
+-- the development release's only where 02 lets a request use its models.
 rule PlanMarksDeclaredHubs {
     when: step: graph/PlannedStep.created
     requires: step.purpose = evaluation
-    let layer = declared_layer_for(step)
-    requires: layer != null
-    ensures: SharedStep.created(
-        step: step,
-        basis: declared,
-        layer: layer,
-        rank: layer.rank,
-        fan_in: null
-    )
+    for layer in SharedLayerDeclaration where (layer.release = cfg/active_release(production)
+                or (step.request.data_class in {golden, synthetic, test}
+                    and not model_in_release(step.model, cfg/active_release(production))
+                    and layer.release = cfg/active_release(development)))
+            and step.model.code_hash in layer.models
+            and step.inputs.all(v => layer.subjects.contains(v.series)):
+        ensures: SharedStep.created(
+            step: step,
+            basis: declared,
+            layer: layer,
+            rank: layer.rank,
+            fan_in: null
+        )
 }
 
 -- Fallback for what nobody declared: once the plan is known, a step that many
@@ -170,15 +206,65 @@ rule HubCompleted {
     ensures: HostPayload.created(host: host, node: node, fetched_at: now)
 }
 
+-- A hub that completes is wanted on the hosts that dispatch chooses to warm, so
+-- the transfer starts before their dependents are assigned, not at run time.
+rule RequestHubWarming {
+    -- model: hub_layers.fetch
+    when: node: graph/CalculationNode.status transitions_to complete
+    requires: node.steps.any(s => is_hub(s))
+    for host in hosts_to_warm(node):
+        ensures: HubPayloadWanted(host, node)
+}
+
 -- A host is about to be given dependents of a complete hub it does not hold:
 -- the payload is transferred once, and stays. The transfer is requested by
--- dispatch before the dependents are assigned, not by the dependent at run time.
+-- RequestHubWarming before the dependents are assigned, not by the dependent at
+-- run time.
 rule PrefetchHubPayload {
     -- model: hub_layers.fetch
     when: HubPayloadWanted(host, node)
     requires: node.status = complete
     requires: not exists HostPayload{host, node}
     ensures: HostPayload.created(host: host, node: node, fetched_at: now)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor ConfigurationOwner {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+-- The declared layers of the active releases, so that their owners see what
+-- is treated as shared and by which models and inputs.
+surface SharedLayerReview {
+    facing owner: ConfigurationOwner
+    context layer: SharedLayerDeclaration where release.status = active
+
+    exposes:
+        layer.release.tag
+        layer.name
+        layer.rank
+        layer.models.count
+        layer.subjects.count
+}
+
+-- Plan steps that became hubs by fan-in, without a declaration: candidates for
+-- the configuration owners to declare (HubCandidateObserved).
+surface HubCandidateReview {
+    facing owner: ConfigurationOwner
+    context candidate: SharedStep where basis = fan_in
+
+    exposes:
+        candidate.step.model.function_name
+        candidate.step.model.version
+        candidate.rank
+        candidate.fan_in
 }
 
 ------------------------------------------------------------

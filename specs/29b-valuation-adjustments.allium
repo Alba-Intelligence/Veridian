@@ -237,6 +237,7 @@ rule RecordConsideration {
         period_end: period_end,
         outcome: outcome,
         reason: reason,
+        adjustment: adjustment,
         considered_by: considerer,
         considered_at: now
     )

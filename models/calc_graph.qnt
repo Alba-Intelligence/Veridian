@@ -139,7 +139,7 @@ module calc_graph {
   }
 
   // A ready step finds no node for its calc_id: exactly one new node is created.
-  // spec: 02b-node-execution#StepBindsToNode
+  // spec: 02-calculation-graph#StepBindsToNode
   action bindNew(r: int, k: int): bool = all {
     reqSt.get(r) == Open,
     stepSt.get((r, k)) == Waiting,
@@ -160,7 +160,7 @@ module calc_graph {
   // rematerialise a purged payload, or inherit a failure. A node that is
   // irreproducible fails its steps at once, and a purged payload is recomputed
   // once however many steps wait for it (D-062).
-  // spec: 02b-node-execution#StepBindsToNode, 02c-payload-retention#RematerialisationDispatched
+  // spec: 02-calculation-graph#StepBindsToNode, 02c-payload-retention#RematerialisationDispatched
   action bindExisting(r: int, k: int): bool = {
     val id = idOf(r, k)
     val ns = nodeSt.get(id)
@@ -325,7 +325,7 @@ module calc_graph {
 
   // A running step ends with its node: done when the result is available,
   // abandoned when the node failed or is irreproducible.
-  // spec: 02b-node-execution#StepCompletesWithNode
+  // spec: 02-calculation-graph#StepCompletesWithNode
   action stepDone(r: int, k: int): bool = all {
     stepSt.get((r, k)) == Running,
     nodeSt.get(stepNode.get((r, k))) == Complete,
@@ -336,7 +336,7 @@ module calc_graph {
     keepReq, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // spec: 02b-node-execution#StepFailsWithNode
+  // spec: 02-calculation-graph#StepFailsWithNode
   action stepAbandon(r: int, k: int): bool = all {
     stepSt.get((r, k)) == Running,
     (nodeSt.get(stepNode.get((r, k))) == Failed
@@ -346,7 +346,7 @@ module calc_graph {
     keepReq, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // spec: 02b-node-execution#RequestCompletes
+  // spec: 02-calculation-graph#RequestCompletes
   action requestFulfil(r: int): bool = all {
     reqSt.get(r) == Open,
     stepsDone(r),
@@ -354,7 +354,7 @@ module calc_graph {
     keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // spec: 02b-node-execution#RequestFails
+  // spec: 02-calculation-graph#RequestFails
   action requestFail(r: int): bool = all {
     reqSt.get(r) == Open,
     anyAbandoned(r),
@@ -370,7 +370,7 @@ module calc_graph {
   }
 
   // Waiting steps of a failed request are cancelled; running ones keep going.
-  // spec: 02b-node-execution#StepCancelledWithRequest
+  // spec: 02-calculation-graph#StepCancelledWithRequest
   action stepCancel(r: int, k: int): bool = all {
     reqSt.get(r) == Unfulfilled,
     stepSt.get((r, k)) == Waiting,

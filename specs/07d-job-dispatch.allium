@@ -180,6 +180,8 @@ rule BundleCommitted {
     let worker = ticket.worker
     requires: worker.lifecycle = busy
     requires: worker.held.count = 0
+    -- Read before the ensures block: its state changes empty reported_pending.
+    let stale = worker.reported_pending.any(t => (t.purpose = computation and t.key != t.node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key))
     ensures:
         for t in worker.reported_pending:
             t.phase = finished
@@ -197,7 +199,7 @@ rule BundleCommitted {
                 -- A recomputation the worker rejects is lost like a crash: the
                 -- retry count and cap of 02c apply.
                 ret/RecomputationCrashed(worker: worker.identity, payload: t.payload, key: t.key, next_key: exec/new_dispatch_key(), reason: t.rejection_reason, log_excerpt: log_tail(worker))
-        if worker.reported_pending.any(t => (t.purpose = computation and t.key != t.node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key)):
+        if stale:
             worker.lifecycle = stopped
             worker.stopped_at = now
             worker.stop_reason = "stale ticket"
@@ -211,7 +213,7 @@ rule TicketFollowsLedger {
     -- model: ledger_fence.computingHasTicket ledger_fence.staleTicketResolving
     when: LedgerWriteNotApplied(node, purpose)
     ensures:
-        if purpose = computation and node.status = computing and core/JobTickets.none(t => t.purpose = computation and t.node = node and t.key = node.dispatch_key and t.phase != finished):
+        if purpose = computation and node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.key = node.dispatch_key and t.phase != finished):
             core/JobTicket.created(
                 node: node,
                 purpose: computation,
@@ -220,7 +222,7 @@ rule TicketFollowsLedger {
                 enqueued_at: now,
                 phase: queued
             )
-        if purpose = recomputation and node.payload.recomputing and core/JobTickets.none(t => t.purpose = recomputation and t.node = node and t.key = node.payload.remat_key and t.phase != finished):
+        if purpose = recomputation and node.payload.recomputing and not core/JobTickets.any(t => t.purpose = recomputation and t.node = node and t.key = node.payload.remat_key and t.phase != finished):
             core/JobTicket.created(
                 node: node,
                 purpose: recomputation,
@@ -351,7 +353,7 @@ rule ComputationTimeoutKillsWorker {
         for t in core/JobTickets:
             if t.purpose = computation and t.node = node and t.phase = assigned and t.started_at != null:
                 WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
-        if core/JobTickets.none(t => t.purpose = computation and t.node = node and t.phase != finished):
+        if not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.phase != finished):
             exec/ComputationCrashed(worker: null, node: node, key: node.dispatch_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
 }
 
@@ -363,7 +365,7 @@ rule RecomputationTimeoutKillsWorker {
         for t in core/JobTickets:
             if t.purpose = recomputation and t.payload = payload and t.phase = assigned and t.started_at != null:
                 WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
-        if core/JobTickets.none(t => t.purpose = recomputation and t.payload = payload and t.phase != finished):
+        if not core/JobTickets.any(t => t.purpose = recomputation and t.payload = payload and t.phase != finished):
             ret/RecomputationCrashed(worker: null, payload: payload, key: payload.remat_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
 }
 

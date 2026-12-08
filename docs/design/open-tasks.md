@@ -282,8 +282,12 @@ Starting plan, to be checked before building:
 Review every warning and plan its correction. A list of accepted warnings is not
 an acceptable end state.
 
-`veridian-spec-check` only requires no errors. On 2026-12-08 `allium check
-specs/*.allium` also gave 45 warnings and 36 informational notes. Not started.
+Done 2026-12-08 (D-109): 45 warnings and 36 notes cleared, and
+`veridian-spec-check` now fails on any diagnostic or finding. The table records
+what there was. Open: report the checker's cross-file typing limit upstream;
+extend `scenario_register.qnt` with closing a scenario set (and a mutant without
+the "none submitted or approved" guard); spec 05 should refuse a release whose
+quality rules or shared layers overlap.
 
 | Count | Code | What it may mean |
 |---|---|---|

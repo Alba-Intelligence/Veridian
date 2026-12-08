@@ -157,6 +157,7 @@ module release_impact {
   // runs of the other waiting releases were based on the old active release.
   // spec: 05-configuration-release#ActivateRelease, 05-configuration-release#ActivateScheduledRelease
   // spec: 05-configuration-release#ActivateAfterImpact, 24-release-impact#StaleOnBaseChange
+  // spec: 24-release-impact#VoidImpactRun
   action activate(r: int): bool = all {
     relSt.get(r) == Received,
     MUTANT == "no_gate" or cleared(r),

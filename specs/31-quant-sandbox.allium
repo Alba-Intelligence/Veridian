@@ -255,7 +255,7 @@ rule RevokeSandboxShare {
 -- ShareChecked is raised by the control plane for every active share whenever
 -- a role grant changes (04) and once a day.
 rule ShareLosesEntitlement {
-    when: ShareChecked(share)
+    when: ShareChecked(monitor, share)
     requires: share.state = active
     requires: not share.request.subjects.all(s => data/permitted(share.shared_with, "input.read", s))
     ensures:
@@ -286,6 +286,10 @@ rule AdoptedByRelease {
 ------------------------------------------------------------
 
 actor Quant {
+    identified_by: data/User
+}
+
+actor EntitlementMonitor {
     identified_by: data/User
 }
 
@@ -323,6 +327,14 @@ surface Sandbox {
         -- Sandbox jobs queue below development work (07, D-090) and never delay
         -- regulatory EOD, interactive requests, recomputation of purged results
         -- or development.
+}
+
+surface ShareEntitlementWatch {
+    facing monitor: EntitlementMonitor
+    context share: SandboxShare where state = active
+
+    provides:
+        ShareChecked(monitor, share)
 }
 
 ------------------------------------------------------------

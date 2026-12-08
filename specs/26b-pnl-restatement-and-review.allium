@@ -25,7 +25,7 @@ rule SupersedeOnRestatement {
     ensures:
         for p in pnl/PnlRuns where status in {pending, computed, unavailable}
                 and (run = pub.run.rerun_of or prior_run = pub.run.rerun_of):
-            p.status = superseded
+            pnl/PnlRunSuperseded(pnl_run: p)
         for p in pnl/PnlRuns where prior_run = pub.run.rerun_of:
             PnlRestartWanted(run: p.run, node_ref: p.node_ref)
 }

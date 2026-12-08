@@ -27,7 +27,6 @@ entity RestoreDrill {
     data_loss: Duration
     objectives_met: Boolean
     evidence_ref: String
-    reviewed_by: data/User?
 }
 
 -- One reading of how full a store is and how fast it grows.

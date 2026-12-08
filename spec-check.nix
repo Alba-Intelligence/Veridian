@@ -259,10 +259,14 @@ in
     if [ "$(grep -c '"spec_file"' "$out")" -ne "$#" ]; then
       echo "allium check: not every spec was checked, see $out"; exit 1
     fi
-    if grep -q '"severity": "error"' "$out"; then
-      echo "allium check: errors, see $out"; exit 1
+    # Completely clean (user requirement, D-109): no diagnostic of any severity.
+    if grep -q '"severity"' "$out"; then
+      echo "allium check: diagnostics, see $out"; exit 1
     fi
-    echo "allium check: no errors"
+    if [ "$(grep -c '"findings": \[\]' "$out")" -ne "$#" ]; then
+      echo "allium check: findings, see $out"; exit 1
+    fi
+    echo "allium check: clean"
     models/trace_check.sh
     tools/reg-trace.sh --check
     veridian-quint-check

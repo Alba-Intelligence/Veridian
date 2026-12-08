@@ -149,7 +149,7 @@ rule ReclassificationTakesEffect {
 -- The first run that uses the new designation is flagged for the schedule owner
 -- (D-029) and carries the before and after totals. The figures are not held back.
 rule FlagFirstRunAfterReclassification {
-    when: RunReflectsReclassification(run, reclassification, total_before, total_after)
+    when: RunReflectsReclassification(monitor, run, reclassification, total_before, total_after)
     requires: reclassification.state = effective
     requires: reclassification.requirement_after = null
     ensures:
@@ -229,7 +229,7 @@ surface ReclassificationRuns {
     context run: batch/BatchRun
 
     provides:
-        RunReflectsReclassification(run, reclassification, total_before, total_after)
+        RunReflectsReclassification(monitor, run, reclassification, total_before, total_after)
 }
 
 ------------------------------------------------------------

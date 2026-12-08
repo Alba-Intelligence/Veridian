@@ -254,7 +254,7 @@ rule CycleOverdue {
 -- A run covering a book with an overdue cycle is flagged for the schedule owner
 -- (D-029). The figures are not held back.
 rule FlagRunOverBookWithOverdueCycle {
-    when: RunCoversOverdueBook(run, cycle)
+    when: RunCoversOverdueBook(planner, run, cycle)
     requires: cycle.state = overdue
     requires: not run.review_flag
     ensures:
@@ -335,7 +335,7 @@ surface VerificationInPlanning {
     facing planner: RunPlanner
 
     provides:
-        RunCoversOverdueBook(run, cycle)
+        RunCoversOverdueBook(planner, run, cycle)
 }
 
 ------------------------------------------------------------

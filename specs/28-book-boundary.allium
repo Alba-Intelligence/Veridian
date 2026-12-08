@@ -45,8 +45,6 @@ use "./16-trade-and-reference-data.allium" as ref
 
 enum RegulatoryBook { trading | banking }
 
-enum BookPurpose { production | test }
-
 -- must_trading: the regulation puts the instrument in the trading book.
 -- must_banking: the regulation keeps it out of the trading book.
 -- presumed_trading: in the trading book unless the supervisor approved a deviation.
@@ -66,7 +64,7 @@ enum DeviationState { proposed | active | withdrawn }
 
 contract BookDesignation {
     designation_of: (book_ref: String, as_of: Timestamp, known_at: Timestamp) -> RegulatoryBook
-    purpose_of: (book_ref: String, as_of: Timestamp, known_at: Timestamp) -> BookPurpose
+    purpose_of: (book_ref: String, as_of: Timestamp, known_at: Timestamp) -> production | test
     designation_series: (book_ref: String) -> data/InputSeries
 
     @invariant DesignationIsVersioned
@@ -177,7 +175,7 @@ entity PresumptionDeviation {
 -- classes (D-018, as for excluded positions in 16).
 -- A mandatory rule cannot be explained away: it is always an open finding.
 rule RecordMandatoryConflict {
-    when: MandatoryConflictFound(run, position_ref, book_ref, designation, rule)
+    when: MandatoryConflictFound(worker, run, position_ref, book_ref, designation, rule)
     requires: rule.kind in {must_trading, must_banking}
     ensures:
         DesignationFinding.created(
@@ -197,7 +195,7 @@ rule RecordMandatoryConflict {
 -- reg: RBC25.10
 -- reg: CRR.Art104
 rule RecordUnexplainedPresumption {
-    when: PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+    when: PresumptionConflictFound(worker, run, position_ref, book_ref, security_ref, rule)
     requires: rule.kind = presumed_trading
     requires: not exists PresumptionDeviation{security_ref: security_ref, class_key: rule.class_key, state: active}
     ensures:
@@ -215,7 +213,7 @@ rule RecordUnexplainedPresumption {
 
 -- The same, with an active deviation on record: listed, and explained by it.
 rule RecordExplainedPresumption {
-    when: PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+    when: PresumptionConflictFound(worker, run, position_ref, book_ref, security_ref, rule)
     requires: rule.kind = presumed_trading
     requires: exists PresumptionDeviation{security_ref: security_ref, class_key: rule.class_key, state: active}
     ensures:
@@ -316,13 +314,29 @@ surface DeviationRegister {
         -- explained which finding.
 }
 
-surface BoundaryPlanning {
-    facing worker: PlanningWorker
+surface DesignationFindings {
+    facing operator: batch/BatchOperator
     context finding: DesignationFinding
 
+    exposes:
+        finding.run.run_ref
+        finding.position_ref
+        finding.book_ref
+        finding.book_designation
+        finding.kind
+        finding.state
+        finding.rule.class_key
+        finding.rule.source_paragraph
+        finding.rule.policy_hash
+        finding.deviation.supervisor_approval_ref
+}
+
+surface BoundaryPlanning {
+    facing worker: PlanningWorker
+
     provides:
-        MandatoryConflictFound(run, position_ref, book_ref, designation, rule)
-        PresumptionConflictFound(run, position_ref, book_ref, security_ref, rule)
+        MandatoryConflictFound(worker, run, position_ref, book_ref, designation, rule)
+        PresumptionConflictFound(worker, run, position_ref, book_ref, security_ref, rule)
 
     @guarantee FindingsTravelWithTheRun
         -- The findings are part of the planner's result, so they are hashed, kept

@@ -343,8 +343,6 @@ surface InputDataManagement {
         InputSeriesRegistered(steward, key, schema_ref, data_class)
         InputVersionSubmitted(steward, series, content_hash, effective_from, effective_to?, lineage_ref?)
         CorrectionProposed(steward, target, content_hash, effective_from, effective_to?)
-        corr/CorrectionApproved(steward, correction)
-        corr/CorrectionRejected(steward, correction, reason)
         CorrectionBatchProposed(steward, corrections)
         CorrectionBatchApproved(steward, batch) when batch.status = awaiting_review
         CorrectionBatchRejected(steward, batch, reason) when batch.status = awaiting_review

@@ -121,6 +121,7 @@ module pnl_explain {
   // A restatement of day d replaces the P&L of day d and of day d + 1 (which
   // compares against it): the old runs are superseded, new ones start.
   // spec: 26b-pnl-restatement-and-review#SupersedeOnRestatement, 26b-pnl-restatement-and-review#RestartPnl
+  // spec: 26-pnl-and-explain#SupersedePnlRun
   action restate(d: int): bool = {
     all {
       published.get(d),

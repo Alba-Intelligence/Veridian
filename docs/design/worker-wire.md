@@ -293,7 +293,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   deterministic: a fixed model gets a new code hash and so a new calc_id
   (D-096; open question (g)).
 - An input that loads but cannot be decoded or validated is a `rejected`
-  (invalid inputs, 02b:165-168).
+  (invalid inputs, 02b rule ComputationRejects).
 - `OutOfMemoryError`, `InterruptException`, and `SystemError` or `IOError` while
   loading inputs or writing the result: the worker exits 70 without a
   `rejected`. This is a crash: every ticket it held or had reported without

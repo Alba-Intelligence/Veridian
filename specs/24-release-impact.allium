@@ -238,9 +238,19 @@ rule StaleOnBaseChange {
     ensures:
         for i in ImpactRuns where status in {running, completed, signed_off}:
             if i.release != release and i.release.status = received:
-                i.status = stale
-                i.reason = "another release was activated"
-                ImpactRestartWanted(release: i.release)
+                ImpactRunVoided(impact: i)
+}
+
+-- A live run whose base has moved becomes stale; the waiting release gets a
+-- new run (RestartImpactRun).
+rule VoidImpactRun {
+    -- model: release_impact.activate
+    when: ImpactRunVoided(impact)
+    requires: impact.status = running or impact.status = completed or impact.status = signed_off
+    ensures:
+        impact.status = stale
+        impact.reason = "another release was activated"
+        ImpactRestartWanted(release: impact.release)
 }
 
 rule RestartImpactRun {

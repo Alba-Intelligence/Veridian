@@ -171,3 +171,27 @@ rule DropBatchMember {
         correction.status = rejected
         correction.rejection_reason = "its batch was rejected"
 }
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+-- A steward reviews one correction waiting for a second person (D-051).
+-- Approval and rejection were provided by InputDataManagement in 01; they
+-- belong here, where the review is shown.
+surface CorrectionReview {
+    facing steward: bt/DataSteward
+    context correction: bt/InputVersion where status = proposed
+
+    exposes:
+        correction.series.key
+        correction.content_hash
+        correction.effective_from
+        correction.effective_to
+        correction.submitted_by
+        correction.supersedes.content_hash
+
+    provides:
+        CorrectionApproved(steward, correction)
+        CorrectionRejected(steward, correction, reason)
+}

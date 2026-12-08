@@ -325,6 +325,7 @@ surface BatchOperations {
         run.status
         run.deadline
         run.publication.state
+        run.publication.replaced_at
         run.review_flag
         run.review_reason
         run.rerun_mode

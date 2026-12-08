@@ -136,6 +136,7 @@ rule SubmitVersion {
     when: VersionSubmitted(author, version)
     requires: version.status = draft
     requires: version.authored_by = author
+    requires: version.scenario_set.status = active
     requires: version.scenario_set.kind = hypothetical
         or version.data_known_at <= now
     ensures:
@@ -181,6 +182,19 @@ rule RetireVersion {
         version.status = retired
         version.retired_at = now
         version.scheduled = false
+}
+
+-- A set is closed by its owner or an approver, and only when none of its
+-- versions is submitted or approved: a closed set takes no new drafts or
+-- submissions, and its drafts stay as they are. Retired and rejected versions
+-- stay in the register, so old results still reproduce.
+rule CloseScenarioSet {
+    when: ScenarioSetClosed(actor, scenario_set)
+    requires: scenario_set.status = active
+    requires: actor = scenario_set.owner
+        or data/permitted(actor, "scenario.approve", scenario_set.name)
+    requires: not scenario_set.versions.any(v => v.status in {submitted, approved})
+    ensures: scenario_set.status = closed
 }
 
 -- Approving a version as scheduled retires any other scheduled version of the
@@ -246,9 +260,24 @@ surface ScenarioRegister {
             v.rejection_reason
 
     provides:
+        ScenarioSetCreated(owner, name, kind, description)
         VersionDrafted(owner, set, scenario_names, definition_hash, data_known_at?) when set.status = active
         VersionSubmitted(owner, version) when version.status = draft
         VersionRetired(owner, version) when version.status = approved
+        ScenarioSetClosed(owner, set) when set.status = active
+}
+
+surface ScenarioSetClosure {
+    facing approver: ScenarioApprover
+    context set: ScenarioSet where status = active
+
+    exposes:
+        set.name
+        set.owner
+        set.kind
+
+    provides:
+        ScenarioSetClosed(approver, set)
 }
 
 surface ScenarioApproval {
@@ -283,5 +312,5 @@ surface ScenarioApproval {
 ------------------------------------------------------------
 
 open question "Should the three correlation scenarios of the capital charge (11) become a governed set, so one register holds every named stress?"
-open question "May an approver of a set also approve a retirement of a set another approver approved, and who closes a set (status closed)?"
+open question "May an approver of a set also approve a retirement of a set another approver approved?"
 open question "Historical windows read market data at a frozen knowledge time: when that data is corrected later, should the owner be told that a newer version would differ?"

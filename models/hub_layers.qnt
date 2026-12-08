@@ -107,7 +107,7 @@ module hub_layers {
   }
 
   // A complete hub payload moves to a host that lacks it, once.
-  // spec: 02e-shared-layers#PrefetchHubPayload
+  // spec: 02e-shared-layers#PrefetchHubPayload, 02e-shared-layers#RequestHubWarming
   action fetch(w: str, x: int): bool = all {
     hubSt.get(x) == HComplete,
     not(cache.get(w).contains(x)),

@@ -7,8 +7,9 @@
 --   immutable nodes keyed by calc_id, memo hits, stampede control, early
 --   cutoff, retries, timeouts and ringfenced failure.
 -- Split (D-065): this file holds the core (model versions, requests, planned
---   steps, the calculation node). Node execution and request outcomes are
---   02b-node-execution, payload retention and recomputation
+--   steps, the calculation node, step binding and request outcomes, D-109).
+--   Node execution (dispatch, retries, timeouts) is 02b-node-execution,
+--   payload retention and recomputation
 --   02c-payload-retention, attempt records and inspection
 --   02d-attempts-and-inspection, shared layers of the plan (hubs, host
 --   payload caches, hub-aware dispatch) 02e-shared-layers (D-077).
@@ -334,6 +335,120 @@ rule AddPlannedStep {
         purpose: evaluation,
         status: waiting
     )
+}
+
+------------------------------------------------------------
+-- Step binding and request outcomes
+------------------------------------------------------------
+
+-- These rules sit in this file, not in 02b-node-execution, because the Allium
+-- checker resolves typed derived triggers (PlannedStep.is_ready and the like)
+-- only within one module (D-109). Node execution stays in 02b.
+
+-- Binding a ready step to its node. Exactly one branch applies:
+--   complete node  -> memo hit, no computation
+--   irreproducible node -> the step is abandoned at once (D-062): the node can
+--                          no longer serve results, a recomputation cannot help
+--   purged payload -> recomputed once (D-062): the first step starts it and
+--                     marks the payload; later steps attach to it
+--   in-flight node -> stampede control: attach, no second computation
+--   failed node    -> failure is terminal for that calc_id
+--   no node        -> miss: exactly one new node is created
+-- Steps of a request that has already failed are not bound (they are cancelled).
+rule StepBindsToNode {
+    -- model: calc_graph.bindNew calc_graph.bindExisting
+    when: step: PlannedStep.is_ready
+    requires: step.status = waiting
+    requires: step.request.status = open
+    let id = calc_id_of(step.model, step.request.as_of, step.inputs, prerequisite_result_hashes(step.prerequisites))
+    let existing = CalculationNode{calc_id: id}
+    ensures:
+        if exists existing:
+            step.calc_id = id
+            step.node = existing
+            step.memo_hit = true
+            if existing.status = complete and not existing.reproducible:
+                step.status = abandoned
+            else if existing.status = complete and existing.payload?.tier = purged:
+                step.status = running
+                if not existing.payload.recomputing:
+                    existing.payload.recomputing = true
+                    existing.payload.recompute_attempts = 1
+                    existing.payload.remat_key = exec/new_dispatch_key()
+                    RematerialisationRequested(payload: existing.payload)
+            else if existing.status = complete:
+                step.status = done
+            else if existing.status = failed:
+                step.status = abandoned
+            else:
+                step.status = running
+        else:
+            let node = CalculationNode.created(
+                calc_id: id,
+                model: step.model,
+                as_of: step.request.as_of,
+                inputs: step.inputs,
+                prerequisite_nodes: prerequisite_nodes(step.prerequisites),
+                -- In a whatif request, a step that touches no whatif input
+                -- (directly or through prerequisites) is a production node:
+                -- calc_id ignores the class, so it is shared with production.
+                data_class: node_class_of(step),
+                created_at: now,
+                attempts: 0,
+                dispatched_at: null,
+                dispatch_key: null,
+                status: pending,
+                reproducible: true
+            )
+            step.status = running
+            step.calc_id = id
+            step.node = node
+            step.memo_hit = false
+}
+
+rule StepCompletesWithNode {
+    -- model: calc_graph.stepDone
+    when: step: PlannedStep.node_available
+    requires: step.status = running
+    requires: not step.node_failed
+    ensures: step.status = done
+}
+
+-- Ringfence: a failure reaches only the steps bound to that node.
+rule StepFailsWithNode {
+    -- model: calc_graph.stepAbandon
+    when: step: PlannedStep.node_failed
+    requires: step.status = running
+    ensures: step.status = abandoned
+}
+
+-- Waiting steps that can no longer run are cancelled. Running siblings keep
+-- going: their nodes are shared and may serve other requests.
+rule StepCancelledWithRequest {
+    -- model: calc_graph.stepCancel
+    when: step: PlannedStep.request_failed
+    requires: step.status = waiting
+    ensures: step.status = cancelled
+}
+
+rule RequestCompletes {
+    -- model: calc_graph.requestFulfil
+    when: request: CalculationRequest.all_done
+    requires: request.status = open
+    requires: not request.any_abandoned
+    ensures:
+        request.status = fulfilled
+        request.completed_at = now
+}
+
+rule RequestFails {
+    -- model: calc_graph.requestFail
+    when: request: CalculationRequest.any_abandoned
+    requires: request.status = open
+    ensures:
+        request.status = unfulfilled
+        request.completed_at = now
+        request.failure_reason = "calculation step abandoned"
 }
 
 ------------------------------------------------------------

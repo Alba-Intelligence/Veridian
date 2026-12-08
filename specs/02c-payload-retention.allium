@@ -87,7 +87,7 @@ rule PayloadPurged {
 -- rule fires once per recomputation (D-062).
 rule RematerialisationDispatched {
     -- model: calc_graph.bindExisting calc_graph.oneRematInFlight
-    when: exec/RematerialisationRequested(payload)
+    when: graph/RematerialisationRequested(payload)
     requires: payload.tier = purged
     ensures: RecomputationDispatched(payload: payload)
 }

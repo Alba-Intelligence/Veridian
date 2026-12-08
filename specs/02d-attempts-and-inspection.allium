@@ -92,7 +92,7 @@ rule RerunRequested {
         node.payload.recomputing = true
         node.payload.recompute_attempts = 1
         node.payload.remat_key = exec/new_dispatch_key()
-        exec/RematerialisationRequested(payload: node.payload)
+        graph/RematerialisationRequested(payload: node.payload)
 }
 
 ------------------------------------------------------------
@@ -101,10 +101,9 @@ rule RerunRequested {
 
 -- At most one dispatch of a node runs at a time (D-064).
 invariant OneOpenAttemptPerNode {
-    for n in graph/CalculationNodes:
-        for a in n.attempt_log:
-            for b in n.attempt_log:
-                a != b implies not (a.outcome = running and b.outcome = running)
+    for a in ComputationAttempts:
+        for b in ComputationAttempts:
+            (a != b and a.node = b.node) implies not (a.outcome = running and b.outcome = running)
 }
 
 -- A complete node names the attempt that produced it (D-064).
@@ -141,15 +140,21 @@ surface NodeInspection {
         node.status
         node.failure_reason
         node.computed_by
+        node.created_at
         for a in node.attempt_log:
             a.sequence
             a.purpose
             a.key
             a.worker
-            a.environment
+            a.environment.build_hash
+            a.environment.julia_version
+            a.environment.release.tag
+            a.environment.threads
+            a.environment.reduction_order
             a.started_at
             a.ended_at
             a.outcome
+            a.result_hash
             a.reason
             a.log_excerpt
 
