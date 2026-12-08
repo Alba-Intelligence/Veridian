@@ -126,6 +126,10 @@ read model; the tags in the repository stay authoritative.
 6. `models/README.md`: what each model covers and what it does not.
 7. `docs/design/decisions.md`: the decision log, with the reasoning.
 
+For a picture first, `docs/diagrams/` holds a state diagram of every state
+machine in the specs. They are generated from the specs, and the checks fail when
+one is out of date.
+
 Large specs are split into parts that sit beside the main file and share its
 number: `02-calculation-graph.allium` is continued in `02b-node-execution`,
 `02c-payload-retention`, `02d-attempts-and-inspection` and `02e-shared-layers`,

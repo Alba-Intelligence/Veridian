@@ -269,6 +269,25 @@ in
     echo "allium check: clean"
     models/trace_check.sh
     tools/reg-trace.sh --check
+    veridian-diagram-check
     veridian-quint-check
+  '';
+
+  # Stale-diagram gate (docs/design/mermaid-plan.md, WP5): regenerates every
+  # diagram into a temporary directory and compares it with docs/diagrams.
+  # A stale file, an orphan (no source) and a missing file all show as diff
+  # lines and fail the check.
+  scripts.veridian-diagram-check.exec = ''
+    set -eu
+    tmp="$(mktemp -d)"
+    report="$(mktemp)"
+    trap 'rm -rf "$tmp" "$report"' EXIT
+    elixir tools/spec_diagrams.exs --out "$tmp"
+    if ! diff -r "$tmp" docs/diagrams > "$report" 2>&1; then
+      cat "$report"
+      echo "diagram check: FAILED (stale, orphan or missing diagram); regenerate with: elixir tools/spec_diagrams.exs"
+      exit 1
+    fi
+    echo "diagram check: clean"
   '';
 }
