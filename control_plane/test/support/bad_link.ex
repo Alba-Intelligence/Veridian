@@ -7,4 +7,7 @@ defmodule Veridian.Test.BadLink do
 
   @doc "Synchronous call into the Dispatcher: a forbidden edge for a worker link."
   def bad_link(dispatcher), do: Veridian.Dispatcher.enqueue(dispatcher, [])
+
+  @doc "Synchronous call into the monitor from a host: a forbidden edge for a host."
+  def bad_host_call(monitor), do: Veridian.Host.Monitor.snapshot(monitor)
 end

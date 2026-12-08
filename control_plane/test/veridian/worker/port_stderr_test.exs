@@ -146,6 +146,8 @@ defmodule Veridian.Worker.PortStderrTest do
 
       # Selective receives would hide the order: take the casts as they arrive,
       # after the registration.
+      # The Port notes its pid before it registers (WP1); that cast comes first.
+      assert_receive {:dispatcher, {:worker_pid, ^ref, _pid}}, 30_000
       assert_receive {:dispatcher, {:register_worker, ^ref, _, _}}, 30_000
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, first}, 30_000

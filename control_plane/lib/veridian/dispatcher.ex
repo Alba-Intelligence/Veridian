@@ -120,7 +120,7 @@ defmodule Veridian.Dispatcher do
   require Logger
 
   alias Veridian.{Clock, Dispatch, Ledger}
-  alias Veridian.Dispatcher.HostLoss
+  alias Veridian.Dispatcher.{HostLoss, Transport}
 
   @type key ::
           {:start_timeout, term()}
@@ -187,6 +187,9 @@ defmodule Veridian.Dispatcher do
   """
   def register_worker(server, worker, build, host_id \\ nil),
     do: GenServer.cast(server, {:register_worker, worker, build, host_id})
+
+  @doc "The pid of worker `worker`, sent by its Port before it registers. A cast (WP1)."
+  def note_worker_pid(server, worker, pid), do: GenServer.cast(server, {:worker_pid, worker, pid})
 
   @doc """
   The worker has started and is ready for a bundle. `handshake` is what its `ready`
@@ -335,6 +338,11 @@ defmodule Veridian.Dispatcher do
   end
 
   @impl true
+  def handle_cast({:worker_pid, worker, pid}, s) do
+    :ok = Transport.note_worker(s.transport, worker, pid)
+    {:noreply, s}
+  end
+
   def handle_cast({:register_worker, worker, build, host}, s) do
     if HostLoss.lost?(s.host_loss, host) do
       # The host was lost before this worker registered: it never takes work.

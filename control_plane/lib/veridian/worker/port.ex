@@ -87,9 +87,9 @@ defmodule Veridian.Worker.Port do
 
   @doc """
   Sends a bundle of `Veridian.Dispatcher.Transport` jobs to the worker, waiting at
-  most `timeout` ms. Answers `{:error, :closed}` when the worker's port is gone or
-  the worker is already being killed, and `{:error, :timeout}` when the call does
-  not answer in time.
+  most `timeout` ms. Answers `{:error, :closed}` when the worker's port is gone,
+  the worker is already being killed or its node cannot be reached, and
+  `{:error, :timeout}` when the call does not answer in time.
   """
   @spec send_bundle(pid(), [map()], timeout()) :: :ok | {:error, term()}
   def send_bundle(pid, jobs, timeout \\ @default_send_timeout_ms) do
@@ -108,6 +108,9 @@ defmodule Veridian.Worker.Port do
   def stop(pid, reason, grace_ms) do
     GenServer.call(pid, {:stop, reason, grace_ms})
   catch
+    # A worker on an unreachable or stalled node is left to host loss: the
+    # Dispatcher must not die with it.
+    :exit, {:timeout, _} when node(pid) != node() -> :ok
     :exit, exit_reason -> if gone?(exit_reason), do: :ok, else: exit(exit_reason)
   end
 
@@ -147,6 +150,7 @@ defmodule Veridian.Worker.Port do
 
   defp gone?({reason, _}) when reason in [:noproc, :normal, :shutdown], do: true
   defp gone?({{:shutdown, _}, _}), do: true
+  defp gone?({{:nodedown, _}, _}), do: true
   defp gone?(_), do: false
 
   # Server ----------------------------------------------------------------------
@@ -190,6 +194,9 @@ defmodule Veridian.Worker.Port do
 
   @impl true
   def handle_continue(:register, s) do
+    # The pid first, so a transport that reaches workers by pid knows it before the
+    # worker is offered work (both casts come from this process, in order).
+    Dispatcher.note_worker_pid(s.dispatcher, s.worker_ref, self())
     # A refused registration is logged by the Dispatcher.
     Dispatcher.register_worker(s.dispatcher, s.worker_ref, s.expected_build, s.host_id)
     {:noreply, s}

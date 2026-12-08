@@ -20,7 +20,19 @@ defmodule Veridian.Dispatcher.Transport do
   # The log tail of a worker, for the attempt log (D-104). Optional: a transport
   # without it has no tails, and `log_tail/2` answers `{:ok, nil}` for it.
   @callback log_tail(handle(), worker_ref()) :: {:ok, String.t() | nil} | {:error, term()}
-  @optional_callbacks log_tail: 2
+
+  # The pid of a worker, noted when it registers (WP1). Optional: a transport that
+  # finds its workers another way (a registry on this node) has no use for it.
+  @callback note_worker(handle(), worker_ref(), pid()) :: :ok
+  @optional_callbacks log_tail: 2, note_worker: 3
+
+  @doc "Notes the pid of worker `worker_ref`, when the transport keeps pids. A no-op otherwise."
+  @spec note_worker(t(), worker_ref(), pid()) :: :ok
+  def note_worker({mod, handle}, worker_ref, pid) do
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :note_worker, 3),
+      do: mod.note_worker(handle, worker_ref, pid),
+      else: :ok
+  end
 
   @doc "Sends the bundle `jobs` to worker `worker_ref`."
   @spec send_bundle(t(), worker_ref(), [job()]) :: :ok | {:error, term()}

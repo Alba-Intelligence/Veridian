@@ -49,12 +49,36 @@ defmodule Veridian.Worker.PortTransport do
   defp grace(%{grace_ms: fun}, reason) when is_function(fun, 1), do: fun.(reason)
   defp grace(_handle, reason), do: grace_for(reason)
 
-  defp lookup(handle, worker_ref) do
+  # A worker on another node is found by the pid its Port noted (WP1); a worker on
+  # this node is found in the registry.
+  defp lookup(%{pids: table} = handle, worker_ref) do
+    case :ets.lookup(table, worker_ref) do
+      [{_ref, pid}] -> pid
+      [] -> registry_lookup(handle, worker_ref)
+    end
+  end
+
+  defp lookup(handle, worker_ref), do: registry_lookup(handle, worker_ref)
+
+  defp registry_lookup(handle, worker_ref) do
     case Registry.lookup(registry(handle), worker_ref) do
       [{pid, _}] -> pid
       [] -> nil
     end
   end
+
+  @doc """
+  Keeps the pid of worker `worker_ref` in the handle's `pids` table (an ETS table,
+  owned by the control plane), so a worker on a host node is reached by its pid.
+  A handle without `pids` keeps nothing.
+  """
+  @impl true
+  def note_worker(%{pids: table}, worker_ref, pid) do
+    true = :ets.insert(table, {worker_ref, pid})
+    :ok
+  end
+
+  def note_worker(_handle, _worker_ref, _pid), do: :ok
 
   defp registry(%{registry: name}), do: name
   defp registry(name) when is_atom(name), do: name

@@ -249,6 +249,16 @@ unchanged. Open: worker start-up time with Arrow loaded is not measured; the
 reader assumes dense union type ids equal child positions (its own files do;
 the hash check guards foreign ones); a Pkg "manifest not resolved" warning.
 
+## Increment 6, left from work package 1 (audit, 2026-12-09)
+
+- The plan asks for casts only on the worker link, but `send_bundle` to a remote
+  Port is still a call with a 5 s timeout. A late delivery after the timeout can
+  run tickets already reverted, and a partitioned host blocks the Dispatcher 5 s
+  per worker. Settle with host-down on disconnect (D-111 (4)), in WP2 and WP5.
+- The pid table keeps entries of workers that have gone.
+- The peer test's cookie is visible in `ps`; an epmd already running is not forced
+  to loopback.
+
 ## Split oversize code files (D-100, after increment 5)
 
 Elixir and Julia files stay under about 500 lines, tests included.

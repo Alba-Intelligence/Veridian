@@ -58,13 +58,15 @@ defmodule Veridian.Application do
     # Lost host ids must outlive the monitor: the application's start process owns
     # the table, so a restarted monitor still fences them.
     gone = :ets.new(:veridian_host_gone, [:set, :public])
+    # The pids of workers on host nodes, noted by their Ports (WP1).
+    pids = :ets.new(:veridian_worker_pids, [:set, :public, read_concurrency: true])
 
     [
       {Group,
        dispatcher: [
          name: Dispatcher,
          recover: true,
-         transport: {PortTransport, %{registry: Veridian.Worker.Registry}}
+         transport: {PortTransport, %{registry: Veridian.Worker.Registry, pids: pids}}
        ]},
       {Monitor,
        name: Monitor,

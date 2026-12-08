@@ -26,6 +26,18 @@ defmodule Veridian.Architecture.CallGraphTest do
   # call, not in the BEAM imports), so it is declared here.
   @declared_edges [{@dispatcher, @port}]
 
+  # Host modules run on a host node, possibly a peer (WP1): their calls into the
+  # control plane (the Dispatcher and the monitor) are casts only.
+  @host_modules [
+    Veridian.Host.Agent,
+    Veridian.Host.Heartbeat,
+    Veridian.Host.Pool,
+    Veridian.Host.Supervisor,
+    Veridian.Host.MemoryWatch,
+    @port
+  ]
+  @control_plane_targets [@dispatcher, @monitor]
+
   # Dummy arguments after the server, keyed by {function, total arity}.
   @dummies %{
     {:register_worker, 4} => [:w, :build, "h"],
@@ -40,6 +52,15 @@ defmodule Veridian.Architecture.CallGraphTest do
     {:worker_exited, 3} => [:w, "exit 1"],
     {:worker_lost, 2} => [:w],
     {:workers_lost, 4} => ["h", [:w], "reason"],
+    {:snapshot, 1} => [],
+    {:note_worker_pid, 3} => [:w, nil]
+  }
+
+  # The monitor's functions a host calls (dummies after the server).
+  @monitor_dummies %{
+    {:heartbeat, 2} => [:h],
+    {:host_joined, 2} => [:h],
+    {:host_ready, 2} => [:h],
     {:snapshot, 1} => []
   }
 
@@ -53,16 +74,18 @@ defmodule Veridian.Architecture.CallGraphTest do
 
   # :cast when the call returns :ok against a missing server, :call when it
   # exits (noproc), :unknown otherwise.
-  defp classify({f, _a} = key) do
-    case Map.fetch(@dummies, key) do
+  defp classify(target, {f, _a} = key) do
+    dummies = if target == @monitor, do: @monitor_dummies, else: @dummies
+
+    case Map.fetch(dummies, key) do
       :error ->
         :unknown
 
       {:ok, args} ->
-        Code.ensure_loaded!(@dispatcher)
+        Code.ensure_loaded!(target)
 
         try do
-          case apply(@dispatcher, f, [:no_such_dispatcher_server | args]) do
+          case apply(target, f, [:no_such_server | args]) do
             :ok -> :cast
             _other -> :unknown
           end
@@ -72,12 +95,12 @@ defmodule Veridian.Architecture.CallGraphTest do
     end
   end
 
-  # Violations of the worker-link rule: Dispatcher functions `module` imports
-  # that are not casts.
-  def violations(module) do
-    for {f, a} <- imports(module, @dispatcher),
-        classify({f, a}) != :cast,
-        do: {module, f, a, classify({f, a})}
+  # Violations of the rule: functions of `target` that `module` imports and that
+  # are not casts. The default target is the Dispatcher (the worker link).
+  def violations(module, target \\ @dispatcher) do
+    for {f, a} <- imports(module, target),
+        classify(target, {f, a}) != :cast,
+        do: {module, f, a, classify(target, {f, a})}
   end
 
   # Synchronous edges between the process modules: static calls that are not
@@ -89,7 +112,7 @@ defmodule Veridian.Architecture.CallGraphTest do
           from != to,
           module <- parts(from),
           {f, a} <- imports(module, to),
-          to != @dispatcher or classify({f, a}) == :call,
+          to != @dispatcher or classify(@dispatcher, {f, a}) == :call,
           do: {from, to}
 
     Enum.uniq(static ++ @declared_edges)
@@ -125,7 +148,7 @@ defmodule Veridian.Architecture.CallGraphTest do
       calls =
         for m <- [@port, @transport],
             {f, a} <- imports(m, @dispatcher),
-            do: {m, f, a, classify({f, a})}
+            do: {m, f, a, classify(@dispatcher, {f, a})}
 
       assert [] == Enum.reject(calls, &match?({_, _, _, :cast}, &1))
     end
@@ -145,6 +168,16 @@ defmodule Veridian.Architecture.CallGraphTest do
 
     test "(d) negative control: the bad link calling Dispatcher.enqueue/2 is flagged" do
       assert [_ | _] = violations(Veridian.Test.BadLink)
+    end
+
+    test "(f) host modules call the Dispatcher and the monitor only by cast (WorkerLinkNeverBlocks)" do
+      for host <- @host_modules, target <- @control_plane_targets do
+        assert [] == violations(host, target), "#{inspect(host)} -> #{inspect(target)}"
+      end
+    end
+
+    test "(g) negative control: a host calling Monitor.snapshot/1 is flagged" do
+      assert [_ | _] = violations(Veridian.Test.BadLink, @monitor)
     end
   end
 end

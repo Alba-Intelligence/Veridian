@@ -1,0 +1,183 @@
+defmodule Veridian.Distributed.HostLinkTest do
+  @moduledoc """
+  A host (its agent, supervisor, pool and worker Ports) runs on a `:peer` node on
+  loopback, while the Dispatcher and the monitor stay on the test node (WP1 of
+  increment 6). The worker link crosses nodes by pid, casts only on the host side.
+
+  Tagged `:distributed`; run with `mix test --only distributed`.
+  """
+  use Veridian.DataCase, async: false
+
+  @moduletag :distributed
+
+  alias Veridian.{Dispatcher, Id, Ledger}
+  alias Veridian.Host.{Agent, Monitor}
+  alias Veridian.Test.Peer
+  alias Veridian.Worker.PortTransport
+
+  @fake_worker Path.expand("../../support/fake_worker.exs", __DIR__)
+  @build "host-link-build"
+  @as_of ~U[2026-11-20 00:00:00.000000Z]
+  @result_hash "result/sha256_v1/" <> String.duplicate("c", 64)
+  @start_timeout 60_000
+
+  defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "host-link-#{n}"))
+
+  defp pending_node(n) do
+    req = Ecto.UUID.generate()
+    step = Ecto.UUID.generate()
+    {:ok, :ok} = Ledger.submit(req, %{step => []})
+    {:ok, :created} = Ledger.bind(step, calc(n), @as_of)
+    calc(n)
+  end
+
+  defp spec do
+    %{
+      model: Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, "model")),
+      as_of: @as_of,
+      inputs: [],
+      prerequisites: []
+    }
+  end
+
+  defp ready_frame do
+    %{
+      "v" => 1,
+      "type" => "ready",
+      "build" => @build,
+      "julia" => "fake",
+      "threads" => 1,
+      "models" => []
+    }
+  end
+
+  # The worker: ready, runs one bundle to a commit, then stops on request.
+  defp run_script do
+    [
+      %{"send" => ready_frame()},
+      %{"expect" => "bundle"},
+      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 1}},
+      %{
+        "send" => %{
+          "v" => 1,
+          "type" => "succeeded",
+          "ticket" => 1,
+          "result_ref" => "file:///tmp/host-link-result-1",
+          "result_hash" => @result_hash,
+          "compute_us" => 5
+        }
+      },
+      %{"expect" => "stop"},
+      %{"exit" => 0}
+    ]
+  end
+
+  defp worker_opts(script) do
+    [
+      executable: System.find_executable("elixir"),
+      args: ["-pa", Path.dirname(to_string(:code.which(Jason))), @fake_worker],
+      env: [{"FAKE_WORKER_SCRIPT", Jason.encode!(script)}],
+      expected_build: @build,
+      worker_start_timeout_ms: @start_timeout
+    ]
+  end
+
+  # Bounded polling for a condition on another node (no sleeps in the assertions).
+  defp wait_until(fun, tries \\ 500) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(20) && wait_until(fun, tries - 1)
+    end
+  end
+
+  setup_all do
+    info = Peer.start_distribution!()
+    on_exit(fn -> Peer.stop_distribution(info) end)
+    %{info: info}
+  end
+
+  setup %{info: info} do
+    {peer, node} = Peer.start_peer!(info, :"host_link_#{System.unique_integer([:positive])}")
+    on_exit(fn -> Peer.stop_peer(peer) end)
+    %{peer: peer, node: node}
+  end
+
+  test "a host on a peer node joins, its worker runs a bundle, and the commit settles", ctx do
+    test = self()
+    table = :ets.new(:host_link_pids, [:set, :public, read_concurrency: true])
+    a = pending_node(1)
+
+    {:ok, d} =
+      Dispatcher.start_link(
+        mode: :auto,
+        bundle_size: 2,
+        queue_capacity: 10,
+        transport: {PortTransport, %{registry: Veridian.Worker.Registry, pids: table}},
+        validate_spec: &Veridian.Worker.Wire.validate_spec/1,
+        on_settled: fn event -> send(test, {:settled, event}) end
+      )
+
+    monitor =
+      start_supervised!(
+        {Monitor,
+         dispatcher: d,
+         on_fence: fn host -> send(test, {:fenced, host}) end,
+         heartbeat_interval: 100,
+         heartbeat_timeout: 5_000}
+      )
+
+    {:ok, agent} =
+      Peer.start_agent!(ctx.node,
+        monitor: monitor,
+        max_workers: 1,
+        heartbeat_interval: 100,
+        port_opts: [dispatcher: d] ++ worker_opts(run_script())
+      )
+
+    host = Agent.host_id(agent)
+    assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, spec()}])
+
+    assert_receive {:settled, {^a, :settled}}, 30_000
+
+    # The worker's pid is on the peer, and the control plane reached it by pid.
+    ref = "#{host}/1"
+    assert [{^ref, pid}] = :ets.lookup(table, ref)
+    assert node(pid) == ctx.node
+    assert Map.has_key?(Monitor.snapshot(monitor), host)
+
+    # A worker whose node cannot be reached answers; it must not exit the caller,
+    # which in production is the Dispatcher.
+    :ok = Peer.stop_peer(ctx.peer)
+    assert {:error, :closed} = Veridian.Worker.Port.send_bundle(pid, [])
+    assert :ok = Veridian.Worker.Port.stop(pid, "recycled", 0)
+  end
+
+  test "stopping the peer makes its host lost once the heartbeat times out", ctx do
+    test = self()
+
+    monitor =
+      start_supervised!(
+        {Monitor,
+         dispatcher: test,
+         on_fence: fn host -> send(test, {:fenced, host}) end,
+         heartbeat_interval: 100,
+         heartbeat_timeout: 1_000}
+      )
+
+    {:ok, agent} =
+      Peer.start_agent!(ctx.node,
+        monitor: monitor,
+        max_workers: 1,
+        heartbeat_interval: 100,
+        port_opts: [dispatcher: test] ++ worker_opts(run_script())
+      )
+
+    host = Agent.host_id(agent)
+    assert wait_until(fn -> Map.has_key?(Monitor.snapshot(monitor), host) end)
+
+    :ok = Peer.stop_peer(ctx.peer)
+
+    assert_receive {:"$gen_cast", {:workers_lost, ^host, _refs, _reason}}, 10_000
+  end
+end
