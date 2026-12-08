@@ -9,7 +9,8 @@
 #   {"expect": "bundle"}   reads one frame from stdin; exits 9 if its "type" differs,
 #                          exits 8 if stdin ends first
 #   {"sleep": ms}          sleeps
-#   {"hang": true}         sleeps forever, never reads stdin again
+#   {"hang": true}         never answers again; reads and discards stdin until EOF
+#                          (parent gone), then exits 0
 #   {"exit": code}         halts with the code
 #   {"stderr": text}       writes the text and a newline to stderr
 # When the script ends the worker reads stdin until EOF and exits 0.
@@ -30,7 +31,7 @@ defmodule FakeWorker do
   defp step(%{"send" => object}), do: write_frame(Jason.encode!(object))
   defp step(%{"send_raw" => text}), do: write_frame(text)
   defp step(%{"sleep" => ms}), do: Process.sleep(ms)
-  defp step(%{"hang" => true}), do: Process.sleep(:infinity)
+  defp step(%{"hang" => true}), do: hang()
   defp step(%{"exit" => code}), do: System.halt(code)
   defp step(%{"stderr" => text}), do: IO.write(:stderr, [text, "\n"])
 
@@ -47,6 +48,14 @@ defmodule FakeWorker do
           _ -> System.halt(9)
         end
     end
+  end
+
+  # Never answers again. The frames the parent still writes are read and discarded
+  # (and logged, as every frame read is). End of stdin, the parent gone, ends the
+  # worker, as it does when the script ends; a live parent keeps it here.
+  defp hang do
+    drain()
+    System.halt(0)
   end
 
   defp drain do

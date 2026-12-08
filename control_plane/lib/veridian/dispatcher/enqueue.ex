@@ -15,6 +15,9 @@ defmodule Veridian.Dispatcher.Enqueue do
   alias Veridian.Dispatcher.{Failures, Fence, HostLoss}
   require Logger
 
+  # Refusals that no retry can fix (D-105): the ledger rolled the write back.
+  @refused [:duplicate_node, :unknown_node, :malformed_item]
+
   # Enqueue ---------------------------------------------------------------------
 
   # A worker registers on a host that is not lost: it is tracked under its host.
@@ -48,17 +51,21 @@ defmodule Veridian.Dispatcher.Enqueue do
     ids = Enum.map(now, &elem(&1, 0))
 
     case take_keys(s, ids) do
-      {:ok, s} -> write_plan(s, pre, plan, now, ids)
+      {:ok, s} -> write_plan(s0, s, pre, plan, now, ids)
       {:error, reason} -> {:error, {:not_accepted, reason}, s0}
     end
   end
 
-  defp write_plan(s, pre, plan, now, ids) do
+  defp write_plan(s0, s, pre, plan, now, ids) do
     case dispatch_each(s, ids) do
       {:ok, answers} ->
         keys = Map.take(s.dispatch_keys, ids)
         {out, s} = queue_plan(plan, answers, keys, settle_keys(s, ids))
         {:ok, merge_answers(pre, out), s}
+
+      # Refused and rolled back: nothing written, nothing kept, no retry (D-105).
+      {:error, reason} when reason in @refused ->
+        {:error, {:not_accepted, reason}, s0}
 
       # The write may or may not have committed: the sent nodes are the
       # dispatcher's to retry; nothing is queued for them until it answers.
@@ -84,10 +91,47 @@ defmodule Veridian.Dispatcher.Enqueue do
         s = s |> Failures.forget(key) |> settle_keys(ids)
         live |> Enum.zip(answers) |> Enum.reduce(s, &release_one(&1, &2, keys))
 
+      # A refusal no retry can fix: the nodes are sent one at a time (D-105).
+      {:error, reason} when reason in @refused ->
+        case send_singly(s, live) do
+          {:done, s} -> Failures.forget(s, key)
+          {:failed, s, rest} -> Failures.ledger_failed(s, key, rest)
+        end
+
       {:error, _} ->
         Failures.ledger_failed(s, key, live)
     end
   end
+
+  # Sends each entry alone, in order, with its own key (D-105). Its answer is
+  # applied as a batch's would be. An entry the ledger refuses for good is dropped,
+  # its key forgotten, and alerted. A failed write stops here: the entries from
+  # it on are returned for a retry.
+  defp send_singly(s, []), do: {:done, s}
+
+  defp send_singly(s, [entry | rest] = entries) do
+    calc = entry.calc_id
+    keys = Map.take(s.dispatch_keys, [calc])
+
+    case dispatch_each(s, [calc]) do
+      {:ok, [answer]} ->
+        s = s |> remove_held([calc]) |> settle_keys([calc])
+        {entry, answer} |> release_one(s, keys) |> send_singly(rest)
+
+      {:error, reason} when reason in @refused ->
+        s
+        |> remove_held([calc])
+        |> settle_keys([calc])
+        |> Failures.alert_event({:ledger_refused, calc, reason})
+        |> send_singly(rest)
+
+      {:error, _} ->
+        {:failed, s, entries}
+    end
+  end
+
+  defp remove_held(s, calcs),
+    do: %{s | held_back: Enum.reject(s.held_back, &(&1.calc_id in calcs))}
 
   # Draws a key for each node that has none waiting for an answer.
   defp take_keys(s, ids) do
@@ -277,8 +321,17 @@ defmodule Veridian.Dispatcher.Enqueue do
     key = {:release, :held_back}
     {pending, fresh} = Enum.split_with(s.held_back, &Map.has_key?(s.dispatch_keys, &1.calc_id))
     room = max(free_room(s.core) - length(pending), 0)
-    {more, _rest} = fresh |> Enum.sort_by(&(-&1.priority)) |> Enum.split(room)
-    taken = Enum.sort_by(pending, &(-&1.priority)) ++ more
+
+    # One entry per node: a node held twice is sent once (its other entries go with it).
+    pending = pending |> Enum.sort_by(&(-&1.priority)) |> Enum.uniq_by(& &1.calc_id)
+
+    {more, _rest} =
+      fresh
+      |> Enum.sort_by(&(-&1.priority))
+      |> Enum.uniq_by(& &1.calc_id)
+      |> Enum.split(room)
+
+    taken = pending ++ more
     ids = Enum.map(taken, & &1.calc_id)
 
     cond do
@@ -298,8 +351,16 @@ defmodule Veridian.Dispatcher.Enqueue do
     case dispatch_each(s, ids) do
       {:ok, answers} ->
         keys = Map.take(s.dispatch_keys, ids)
-        s = %{s | held_back: s.held_back -- taken} |> settle_keys(ids) |> Failures.forget(key)
+        s = s |> remove_held(ids) |> settle_keys(ids) |> Failures.forget(key)
         taken |> Enum.zip(answers) |> Enum.reduce(s, &release_one(&1, &2, keys))
+
+      # A refused held item does not hold up the others (D-105): they are sent
+      # one at a time, and the room the dropped ones leave is released again.
+      {:error, reason} when reason in @refused ->
+        case send_singly(Failures.forget(s, key), taken) do
+          {:done, s} -> release_held(s)
+          {:failed, s, _rest} -> Failures.ledger_failed(s, key, nil)
+        end
 
       {:error, _} ->
         Failures.ledger_failed(s, key, nil)

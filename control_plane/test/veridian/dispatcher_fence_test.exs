@@ -1,90 +1,3 @@
-defmodule Veridian.DispatcherFenceTest.LostReplyLedger do
-  @moduledoc """
-  `Veridian.Ledger` with lost replies on demand (D-104). `lose_next(op, n)` makes
-  the next n calls of `op` run in the database (and commit) and then answer
-  `{:error, :timeout}`, as a database that commits after the client timed out.
-  `fail_keys_next(n)` makes the next n `new_keys/1` calls raise. Every crash
-  charge the ledger applies is counted under the ticket key it carried.
-  """
-  alias Veridian.Ledger
-
-  def start_link,
-    do:
-      Agent.start_link(fn -> %{lose: %{}, fail_keys: 0, charges: %{}, calls: []} end,
-        name: __MODULE__
-      )
-
-  def lose_next(op, n),
-    do: Agent.update(__MODULE__, &%{&1 | lose: Map.update(&1.lose, op, n, fn m -> m + n end)})
-
-  def fail_keys_next(n), do: Agent.update(__MODULE__, &%{&1 | fail_keys: &1.fail_keys + n})
-
-  @doc "Applied crash charges, by the key of the charged ticket."
-  def charges, do: Agent.get(__MODULE__, & &1.charges)
-
-  @doc "The arguments of every call of `op`, in order."
-  def calls(op),
-    do: Agent.get(__MODULE__, fn s -> for {^op, args} <- Enum.reverse(s.calls), do: args end)
-
-  def dispatch_each(items),
-    do: reply(:dispatch_each, [items], Ledger.dispatch_each(items))
-
-  def commit_bundle(items, opts),
-    do: reply(:commit_bundle, [items], Ledger.commit_bundle(items, opts))
-
-  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
-
-  def crash_bundle(items, opts) do
-    result = Ledger.crash_bundle(items, opts)
-
-    with {:ok, answers} <- result do
-      Agent.update(__MODULE__, fn s ->
-        %{s | charges: items |> Enum.zip(answers) |> Enum.reduce(s.charges, &count_charge/2)}
-      end)
-    end
-
-    reply(:crash_bundle, [items], result)
-  end
-
-  def recovery_set, do: Ledger.recovery_set()
-  def lookup(calc_id), do: Ledger.lookup(calc_id)
-  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
-  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
-  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
-
-  def new_keys(n) do
-    fail? =
-      Agent.get_and_update(__MODULE__, fn s ->
-        if s.fail_keys > 0, do: {true, %{s | fail_keys: s.fail_keys - 1}}, else: {false, s}
-      end)
-
-    if fail?, do: raise("key sequence unavailable"), else: Ledger.new_keys(n)
-  end
-
-  defp count_charge({item, answer}, acc) when answer in [:requeue, :settled],
-    do: Map.update(acc, charge_key(item), 1, &(&1 + 1))
-
-  defp count_charge(_pair, acc), do: acc
-
-  defp charge_key({_purpose, _calc, key, _next}), do: key
-  defp charge_key({_purpose, calc}), do: {:unkeyed, calc}
-
-  # The write has run; its reply is lost when a loss is armed for `op`.
-  defp reply(op, args, result) do
-    lose? =
-      Agent.get_and_update(__MODULE__, fn s ->
-        s = %{s | calls: [{op, args} | s.calls]}
-
-        case Map.get(s.lose, op, 0) do
-          0 -> {false, s}
-          n -> {true, %{s | lose: Map.put(s.lose, op, n - 1)}}
-        end
-      end)
-
-    if lose?, do: {:error, :timeout}, else: result
-  end
-end
-
 defmodule Veridian.DispatcherFenceTest do
   # Fencing keys in the dispatcher (D-104, increment 3b work package 5; model
   # ledger_fence.qnt; 07d BundleCommitted, TicketFollowsLedger, WorkerDies,
@@ -94,7 +7,7 @@ defmodule Veridian.DispatcherFenceTest do
   use Veridian.DataCase, async: false
 
   alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.DispatcherFenceTest.LostReplyLedger
+  alias Veridian.Test.LostReplyLedger
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]

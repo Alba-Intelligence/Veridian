@@ -372,6 +372,7 @@ defmodule Veridian.Dispatcher do
   def handle_cast({:report_rejection, worker, ticket_id, reason}, s) do
     reply = Dispatch.report_rejection(s.core, worker, ticket_id, reason)
     s = Veridian.Dispatcher.Starts.reported(s, ticket_id, reply)
+    s = Veridian.Dispatcher.Attempts.rejected_unkeyed(s, worker, ticket_id, reply)
     {:noreply, Veridian.Dispatcher.Work.report_event(s, worker, reply)}
   end
 

@@ -83,24 +83,34 @@ defmodule Veridian.Dispatcher.Failures do
   # ticket is written in one ledger call, then requeued or failed. With nothing
   # charged there is no ledger call. An unknown or stopped worker is ignored.
   @doc false
-  def exit_event(s, worker, reason, mode) do
-    s
-    |> exit_one(worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
-    |> Attempts.drop_logs(worker)
-  end
+  def exit_event(s, worker, reason, mode),
+    do: exit_one(s, worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
 
   # `then_fun` runs on the new state after a successful charge (offer, or nothing).
+  # The gone worker's kept log text is freed here, for every path that ends it
+  # (exit, loss, host loss), after the charge has read what it needs (D-104).
   @doc false
   def exit_one(s, worker, reason, mode, then_fun) do
     key = {:exit, worker}
     s = %{s | host_loss: HostLoss.untrack(s.host_loss, worker)}
+    pending = pending_timeout(s, worker)
 
     case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
       {:error, _} ->
         # A pending charge of this worker stays: its retry runs alone.
-        if Map.has_key?(s.retries, key), do: s, else: forget(s, key)
+        s = if Map.has_key?(s.retries, key), do: s, else: forget(s, key)
+        Attempts.drop_logs(s, worker)
 
       {:ok, core, charged} ->
+        {core, charged, known} = adopt_pending(s, core, charged, pending)
+
+        # The details of a timeout write that failed are kept under its key: its
+        # charge sends them again, as its own retry would have.
+        {details, s} =
+          Attempts.details(s, details_key(pending, key), worker, fn ->
+            entries(charged, reason_text(reason))
+          end)
+
         # Stopped at once, whether or not the charge is written: its reports are
         # refused and it takes no work. Only the charge is retried, with what it held.
         s =
@@ -110,11 +120,8 @@ defmodule Veridian.Dispatcher.Failures do
           |> Veridian.Dispatcher.adopt(core)
           |> stop_exited(worker, reason)
 
-        {details, s} =
-          Attempts.details(s, key, worker, fn -> entries(charged, reason_text(reason)) end)
-
         s =
-          case charge_exit(s, charged, nil, details) do
+          case charge_exit(s, charged, known, details) do
             {:ok, triples} ->
               Veridian.Dispatcher.Work.apply_answers(s, triples)
 
@@ -125,7 +132,53 @@ defmodule Veridian.Dispatcher.Failures do
               |> ledger_failed(key, {:charge, charged, next})
           end
 
-        then_fun.(s)
+        s |> Attempts.drop_logs(worker) |> then_fun.()
+    end
+  end
+
+  # The timeout write of `worker` that failed, and may have committed (D-104): its
+  # key, the culprit's ticket id and the keys it sent. Its culprit is still assigned
+  # to the worker, since the timeout's stop is adopted only once the write is.
+  @doc false
+  def pending_timeout(s, worker) do
+    Enum.find_value([{:start_timeout, worker}, {:compute_timeout, worker}], fn key ->
+      with {:ok, {_token, arg}} <- Map.fetch(s.retries, key),
+           {id, known} <- timeout_culprit(key, arg),
+           %{worker: ^worker, phase: :assigned} <- Map.get(s.core.tickets, id) do
+        {key, id, known}
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  # A start timeout keeps the keys of its one culprit; a compute timeout keeps
+  # `{ticket_id, keys}`. Nothing keyed (a node from before D-104): no culprit.
+  defp timeout_culprit({:start_timeout, _}, %{} = known) when map_size(known) == 1,
+    do: {known |> Map.keys() |> hd(), known}
+
+  defp timeout_culprit({:compute_timeout, _}, {id, %{} = known}) do
+    if Map.has_key?(known, id), do: {id, known}, else: nil
+  end
+
+  defp timeout_culprit(_key, _arg), do: nil
+
+  defp details_key(nil, key), do: key
+  defp details_key({timeout_key, _id, _known}, _key), do: timeout_key
+
+  # The charge of a gone worker with a pending timeout write is that write's
+  # ticket, with the keys it sent: the ledger replays it, or applies it if the
+  # first write never committed. The core requeues the culprit in place when it
+  # charges nobody (a loss with nothing started), with the key it replaced; that
+  # requeue is taken back here (D-104).
+  defp adopt_pending(_s, core, charged, nil), do: {core, charged, nil}
+
+  defp adopt_pending(s, core, charged, {_key, id, known}) do
+    if Enum.any?(charged, &(&1.id == id)) do
+      {core, charged, known}
+    else
+      ticket = Map.fetch!(s.core.tickets, id)
+      {%{core | tickets: Map.delete(core.tickets, id)}, [ticket | charged], known}
     end
   end
 

@@ -87,6 +87,12 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   the `:release` option; (vi) nothing checks that a model keeps the reduction
   order the worker reports (`sequential-v1`), including BLAS threads; (vii) the build hash is the build the worker registered with;
   (viii) the run environment is stored on each attempt row, not shared.
+  Found by the 2026-12-08 review, not implemented: a failed attempt open is
+  alerted, not retried (02b and 02c say it is written at once); no node stores
+  `computed_by`, and no `ReproducibilityBreachDetected` or environment comparison
+  exists (02b, 02c); nothing reads `dispatched_at`, so the 07d timeout branch for
+  a node with no ticket is absent; the specs give the recomputation start events
+  no key, while the code fences them by `remat_key` (spec to be updated).
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,
   `veridian-julia-test` and `veridian-dialyzer`, and by the end-to-end tests in
@@ -218,7 +224,14 @@ Open:
   `test/veridian/dispatcher_fence_test.exs`).
 - Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_ledger.qnt`
   as crash-then-cpRestart; with a lost reply, `ledger_fence.lostReplyRestartTest`.
-  Implementation waits for 3b.
+  Partly closed by 3b (review, 2026-12-08): the ledger keeps the requeue and
+  recovery queues the node with its stored key, but only with a `:recipe`. The
+  application passes none, so recovered nodes wait in `needs_recipe`, computing
+  with no ticket, until enqueued again, and nothing in `lib/` does that. Needs the
+  planner's recipe.
+- A node answered `{:retrying, _}` by enqueue (D-105) is held in memory: if the
+  write had not committed and the control plane restarts, the node stays pending
+  and nothing dispatches it. Same class as `held_back` below.
 - A failed release write is retried by the code; this is covered by unit tests,
   not by the replay.
 - `held_back` is in memory and is lost on a restart. Belongs to open question (b),

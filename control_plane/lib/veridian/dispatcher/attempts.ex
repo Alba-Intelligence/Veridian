@@ -136,6 +136,19 @@ defmodule Veridian.Dispatcher.Attempts do
   end
 
   @doc false
+  # A rejected ticket with no key is never captured by a write, so its kept log
+  # text is freed when the rejection is adopted (D-104). A keyed one keeps it for
+  # its commit's details.
+  def rejected_unkeyed(s, worker, ticket_id, {:ok, _core}) do
+    case s.core.tickets do
+      %{^ticket_id => %{node: node, key: nil}} -> %{s | logs: Map.delete(s.logs, {worker, node})}
+      _ -> s
+    end
+  end
+
+  def rejected_unkeyed(s, _worker, _ticket_id, _reply), do: s
+
+  @doc false
   # Drops what is left of a gone worker's log text.
   def drop_logs(s, worker),
     do: %{s | logs: Map.reject(s.logs, fn {{w, _}, _} -> w == worker end)}
