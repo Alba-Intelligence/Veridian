@@ -46,35 +46,58 @@ defmodule Veridian.Test.Peer do
   @doc """
   Starts a peer node `name@127.0.0.1` with this run's cookie and code path, and
   starts its `:veridian` application. Returns `{peer, node}`.
+
+  The peer runs with `connect_all` false, so it never connects to another peer on
+  its own (WP4): a host reaches the control plane, and only that.
+
+  Option `:cluster` (keyword: `:control_plane`, `:timeout`) is the peer's
+  `:veridian, :cluster` setting: the peer joins the control plane by libcluster.
   """
-  def start_peer!(%{cookie: cookie}, name) do
+  def start_peer!(info, name, opts \\ [])
+
+  def start_peer!(%{cookie: cookie}, name, opts) do
     args = [
       ~c"-kernel",
       ~c"inet_dist_use_interface",
       String.to_charlist(@loopback_text),
+      ~c"-kernel",
+      ~c"connect_all",
+      ~c"false",
       ~c"-setcookie",
       String.to_charlist(cookie)
     ]
 
+    # Setup goes over the standard_io channel (:peer.call), not over distribution:
+    # the test node must not connect to the peer before the peer's own libcluster
+    # does (the join test depends on it).
     {:ok, peer, node} =
-      :peer.start_link(%{name: name, host: ~c"127.0.0.1", longnames: true, args: args})
+      :peer.start_link(%{
+        name: name,
+        host: ~c"127.0.0.1",
+        longnames: true,
+        args: args,
+        connection: :standard_io
+      })
 
-    :ok = :erpc.call(node, :code, :add_pathsa, [:code.get_path()], @call_timeout)
-    {:ok, _} = :erpc.call(node, :application, :ensure_all_started, [:elixir], @call_timeout)
+    :ok = call(peer, :code, :add_pathsa, [:code.get_path()])
+    {:ok, _} = call(peer, :application, :ensure_all_started, [:elixir])
 
     # A host reads the worker settings (Veridian.Worker.Config) from its own
     # application env, which a bare peer does not have: copy the test node's.
     for {key, value} <- [
           env: Application.get_env(:veridian, :env),
-          worker: Application.get_env(:veridian, :worker, [])
+          worker: Application.get_env(:veridian, :worker, []),
+          cluster: Keyword.get(opts, :cluster)
         ],
         value != nil do
-      :ok = :erpc.call(node, Application, :put_env, [:veridian, key, value], @call_timeout)
+      :ok = call(peer, Application, :put_env, [:veridian, key, value])
     end
 
-    {:ok, _} = :erpc.call(node, :application, :ensure_all_started, [:veridian], @call_timeout)
+    {:ok, _} = call(peer, :application, :ensure_all_started, [:veridian])
     {peer, node}
   end
+
+  defp call(peer, m, f, a), do: :peer.call(peer, m, f, a, @call_timeout)
 
   @doc "Stops a peer started by `start_peer!/2`. A peer already gone is not an error."
   def stop_peer(peer) do

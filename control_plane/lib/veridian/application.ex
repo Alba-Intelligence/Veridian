@@ -19,6 +19,10 @@ defmodule Veridian.Application do
 
   The memory limit, the stderr log directory and the worker settings are read from
   `:veridian, :worker` as before.
+
+  A host node (no control plane group) joins the control plane by libcluster when
+  `:veridian, :cluster` is set (`Veridian.Cluster`). The control plane's monitor
+  watches node connections, so a host whose connection drops is lost at once.
   """
   use Application
 
@@ -39,7 +43,7 @@ defmodule Veridian.Application do
       else
         # The Dispatcher is not started here. The worker processes (Veridian.Worker.Port)
         # are registered in the Registry and run under the DynamicSupervisor.
-        repo ++ worker_children()
+        repo ++ worker_children() ++ Veridian.Cluster.children()
       end
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Veridian.Supervisor)
@@ -72,6 +76,7 @@ defmodule Veridian.Application do
        name: Monitor,
        dispatcher: Dispatcher,
        gone: gone,
+       watch_nodes: true,
        heartbeat_interval: interval,
        heartbeat_timeout: Keyword.get(control, :heartbeat_timeout, 5_000),
        on_fence: fn host_id -> Agent.fence_ordered(Agent, host_id) end},

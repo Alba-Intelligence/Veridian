@@ -34,6 +34,9 @@ defmodule Veridian.Host.Monitor do
       5000 ms).
     * `:gone`: the ETS table of gone hosts (default: a table this monitor owns).
     * `:gone_retention_ms` (default 3600000 ms).
+    * `:watch_nodes` (default false): subscribe to node connections
+      (`:net_kernel.monitor_nodes/1`). A host whose node disconnects is lost at once,
+      with the reason "host disconnected" (WP4). Needs a distributed node.
     * `:name`: a registered name for the monitor.
   """
 
@@ -93,6 +96,10 @@ defmodule Veridian.Host.Monitor do
       hosts: hosts
     }
 
+    # A host's connection to the control plane dropping is host down at once
+    # (spec HostDisconnected, D-111 (4)). Only the control plane watches nodes.
+    if Keyword.get(opts, :watch_nodes, false), do: :net_kernel.monitor_nodes(true)
+
     {:ok, arm_check(s)}
   end
 
@@ -148,6 +155,20 @@ defmodule Veridian.Host.Monitor do
     {:noreply, arm_check(s)}
   end
 
+  # The connection to a host's node dropped: every host on that node is lost now.
+  # Host ids start with their node name (Veridian.Host.Agent).
+  def handle_info({:nodedown, node}, s) do
+    prefix = "#{node}/"
+
+    dropped =
+      for {id, %{presence: presence}} <- s.hosts,
+          presence != :gone,
+          String.starts_with?(id, prefix),
+          do: id
+
+    {:noreply, Enum.reduce(Enum.sort(dropped), s, &lose(&1, "host disconnected", &2))}
+  end
+
   def handle_info(_message, s), do: {:noreply, s}
 
   # Losing and fencing ----------------------------------------------------------
@@ -159,21 +180,21 @@ defmodule Veridian.Host.Monitor do
           h.last_heartbeat + s.timeout <= now,
           do: id
 
-    Enum.reduce(Enum.sort(silent), s, &lose/2)
+    Enum.reduce(Enum.sort(silent), s, &lose(&1, "heartbeat lost", &2))
   end
 
-  defp lose(id, s) do
-    Logger.warning("host #{id} lost: heartbeat lost")
-    fence(s, id)
+  defp lose(id, reason, s) do
+    Logger.warning("host #{id} lost: #{reason}")
+    fence(s, id, reason)
   end
 
   # Records `id` as gone, tells the dispatcher its host is lost, and orders the
-  # fence. Called again for every later message from a gone host.
-  defp fence(s, id) do
+  # fence. Called again for every later message from a gone host (as a heartbeat loss).
+  defp fence(s, id, reason \\ "heartbeat lost") do
     now = now(s)
     :ets.insert(s.gone, {id, now})
     s = put(s, id, %{presence: :gone, last_heartbeat: now})
-    Dispatcher.workers_lost(s.dispatcher, id, [], "heartbeat lost")
+    Dispatcher.workers_lost(s.dispatcher, id, [], reason)
     s.on_fence.(id)
     s
   end

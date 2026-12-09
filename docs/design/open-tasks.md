@@ -251,9 +251,20 @@ the hash check guards foreign ones); a Pkg "manifest not resolved" warning.
 
 ## Intermittent test (2026-12-09)
 
-`julia_e2e_test.exs:233` (SIGKILL mid-job) once failed on the 5 s
-`Dispatcher.enqueue` call timeout, with other checks running on the machine; the
-rerun alone passed. Find out whether enqueue can really take that long.
+`julia_e2e_test.exs:233` (SIGKILL mid-job) has failed twice on the 5 s
+`Dispatcher.enqueue` call timeout (once with two failures in that file), both times
+with other work loading the machine; alone, the file passes. Find out whether
+enqueue can really take that long: measure the call, and what the Dispatcher is
+doing during it. Not yet explained.
+
+## Increment 6, work package 4 (libcluster, 2026-12-09)
+
+- libcluster 3.6.1 is in. The host VM must start with `-kernel connect_all false`
+  (the test peers do); the host release does not set it yet.
+- `Monitor` finds a host's node by the prefix of its host id; the spec does not
+  state that id format.
+- `ash` 3.40.0 has advisory EEF-CVE-2026-118894; 3.40.1 exists. Waiting for the
+  user's approval to upgrade.
 `increment6-plan.md` also still describes the deleted restart counter (D-113).
 
 ## Increment 6, left from work package 1 (audit, 2026-12-09)

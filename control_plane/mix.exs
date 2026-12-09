@@ -41,6 +41,8 @@ defmodule Veridian.MixProject do
       {:ash, "~> 3.31"},
       {:ash_postgres, "~> 2.0"},
       {:jason, "~> 1.4"},
+      # Node discovery for hosts (WP4, D-107): hosts connect out to the control plane.
+      {:libcluster, "~> 3.6"},
       # Ash requires it in every environment; our tests also use it.
       {:stream_data, "~> 1.4"},
       # Static analysis of the @specs (D-072: typing). Not a runtime dependency.
