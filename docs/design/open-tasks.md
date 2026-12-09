@@ -254,8 +254,13 @@ the hash check guards foreign ones); a Pkg "manifest not resolved" warning.
 `julia_e2e_test.exs:233` (SIGKILL mid-job) has failed twice on the 5 s
 `Dispatcher.enqueue` call timeout (once with two failures in that file), both times
 with other work loading the machine; alone, the file passes. Find out whether
-enqueue can really take that long: measure the call, and what the Dispatcher is
-doing during it. Not yet explained.
+enqueue can really take that long. Diagnosis 2026-12-09: not reproduced in 11
+runs (enqueue 6 to 38 ms, also under load 25; heavy load instead starves the
+worker, a different symptom). Unproven guess: a Postgres row-lock wait in the
+ledger write (the repo timeout is 300 s, with no `lock_timeout`). Next: on any
+enqueue exit dump `pg_stat_activity`; if lock waits show, give the dispatch
+transactions a `lock_timeout` so they fail into the existing retry path. Do not
+raise the test timeout.
 
 ## Increment 6, work package 4 (libcluster, 2026-12-09)
 
@@ -263,8 +268,8 @@ doing during it. Not yet explained.
   (the test peers do); the host release does not set it yet.
 - `Monitor` finds a host's node by the prefix of its host id; the spec does not
   state that id format.
-- `ash` 3.40.0 has advisory EEF-CVE-2026-118894; 3.40.1 exists. Waiting for the
-  user's approval to upgrade.
+- `ash` upgraded to 3.40.1 (and its dependency `spark` to 2.7.12) for advisory
+  EEF-CVE-2026-118894 (user approved 2026-12-09); the audit reports none.
 `increment6-plan.md` also still describes the deleted restart counter (D-113).
 
 ## Increment 6, left from work package 1 (audit, 2026-12-09)
