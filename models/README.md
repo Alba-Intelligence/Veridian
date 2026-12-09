@@ -77,6 +77,38 @@ workers, bundles of one, 2 dispatches per node. Not modelled: bundles of more
 than one, recomputation, rejections, the start write, capacity. No replay
 adapter yet (increment 3b).
 
+`host_supply.qnt` models the compute hosts of increment 6 (specs 07b, 07c, 07d;
+D-102, D-103, D-111 (4), D-112, D-113): host lifecycle, heartbeat and reply, the
+host's own self-fence, fence orders, loss, rejoin under a new id, allocation
+capacity and release, and one control-plane restart after which every host of
+the previous run is gone. Instance `host_supply` is the behaviour. Each
+`host_supply_mutant_*` is a negative control that must violate the property the
+gate names: `accept_gone_heartbeat` (`goneNeverServes`, `oldRunNeverServes`),
+`no_self_fence` and `timeout_equal_cp` (`selfFenceFirst`),
+`release_on_zero_live` (`releasedOnlyWhenJobEnded`),
+`duplicate_restart_ticket` (`oneOpenTicket`), `restart_keeps_assign`
+(`noTicketOnDeadId`), `room_ignores_retired` (`withinArray`), `thaw_no_fence`
+(`noExecOnGoneAfterDue`). `retired_guard` (the retired guard on a self-fence,
+D-114 resume) is caught by the scenario `resumedRetiredStopsFirstTest`; random
+runs do not reach it. `presence_gated_fence`, `lost_frees_retiring` and
+`count_gone_in_array` are caught by the scenarios in `host_supply_scenarios.qnt`
+(`restartFencesHostTest`, `retiringLostStaysDownTest`, `rejoinAfterFenceTest`);
+`resumedDueStopsFirstTest` and `resumedLostStopsFirstTest` catch `thaw_no_fence`
+(D-114: a resumed host stops itself first). `reply_at_arrival` by `replyArrivalTest` in `host_supply_timing.qnt`, since that
+scenario cannot reach its end on the behaviour (the timer is then due).
+Witnesses (meant to be violated): `notRejoined`, `notArrayServing`,
+`notReleased`, `notRestartedAndServing`, `notFencedByOrder`. Size: 5 host ids,
+2 allocations (one host; an array of two), 2 tickets, one restart. Not modelled:
+more than one worker per host, bundles, priorities, memory, walltime, EOD
+alerts, delays (in-flight messages have no bound), charges and attempts (see
+`ledger_fence.qnt`). Simplifications: the CP's ticket key is the ledger key; a
+frozen host is fenced by its no-reply timer (its supervisor is not frozen); a
+fence order and a connection loss are obeyed by a running host only. Tickets are
+a set of `{t, h, k}` (h = -1 while queued), so a node's open tickets are counted;
+a set cannot hold two tickets with the same key, so `duplicate_restart_ticket`
+mints a fresh key. `noAcceptFromDead` restates the accept guard; the
+`accept_gone_heartbeat` control does not violate it, so it has no control.
+
 Replay: `control_plane/test/veridian/dispatch_ledger_replay_test.exs` drives the
 traces through the real Dispatcher with `Veridian.Test.DispatchLedgerAdapter`
 (20 random and 5 mutant fixtures). The finding that changed the model (the

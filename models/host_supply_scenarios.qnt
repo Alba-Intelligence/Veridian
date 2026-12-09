@@ -1,0 +1,107 @@
+// -*- mode: Quint -*-
+// Scenarios of host_supply_model (host_supply.qnt): the witnesses and the
+// scenarios that the random runs cannot settle. The test instances follow.
+
+module host_supply_scenarios {
+const SCEN: str
+import host_supply_model(MUTANT = SCEN).* from "./host_supply"
+
+// Scenarios.
+// Fenced on a lost link and lost, the host's slot is free for a new id.
+run rejoinAfterFenceTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(partition(0)).then(selfFenceOnLoss(0))
+    .then(cpSeesDisconnect(0)).then(heal(0))
+    .expect(roomFor(0))
+    .then(join(1, 0)).then(ready(1))
+    .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and proc.get(0) == HFenced and safety)
+
+// A restart leaves the old host of the previous run; its heartbeat, once the link
+// is back, is answered with a fence order; the ticket reruns elsewhere.
+run restartFencesHostTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(assignTicket(0, 0))
+    .then(cpRestart).then(heal(0)).then(heartbeat(0))
+    .then(receiveHb({ h: 0, sent: 0 }))
+    .expect(proc.get(0) == HFenced and ghost.fenced and safety)
+    .then(join(1, 0)).then(ready(1))
+    .then(assignTicket(0, 1)).then(report(1, 0, 0))
+    .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
+
+// A host that scaled in and left keeps its place as retired: nothing rejoins.
+run scaleInStaysDownTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(retire(0)).then(leave(0))
+    .expect(not(roomFor(0)))
+    .then(releaseRetired(0))
+    .expect(aState.get(0) == AReleased and not(jobRunning.get(0)) and safety)
+
+// A retiring host that is lost leaves as retired: its place stays taken.
+run retiringLostStaysDownTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(retire(0)).then(partition(0)).then(cpSeesDisconnect(0))
+    .expect(leftBecause.get(0) == "retired" and not(roomFor(0)) and safety)
+
+// A late report is refused: the frozen host's fence is due, so it cannot thaw;
+// its timer fences it; the ticket is accepted once, from the new host.
+run lateReportRejectedTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(assignTicket(0, 0)).then(freeze(0))
+    .then(tick).then(tick).then(tick).then(tick).then(tick)
+    .then(declareSilent(0))
+    .expect(not(thawAllowed(0)) and tix.exists(x => x.t == 0 and x.h == -1 and x.k == 2) and accepts.get(0) == 0 and safety)
+    .then(selfFenceNoReply(0))
+    .expect(proc.get(0) == HFenced and accepts.get(0) == 0 and safety)
+    .then(join(1, 0)).then(ready(1))
+    .then(assignTicket(0, 1)).then(report(1, 0, 2))
+    .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
+
+
+// D-114 (1): a resumed host whose fence is due stops itself at once.
+run resumedDueStopsFirstTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(freeze(0)).then(tick).then(tick).then(tick)
+    .then(thaw(0))
+    .expect(proc.get(0) == HFenced and safety)
+
+// D-114 (1): a lost host that resumes stops itself before any other step: its
+// ticket is already re-queued, so the worker it still holds must not run on.
+run resumedLostStopsFirstTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(assignTicket(0, 0)).then(freeze(0))
+    .then(partition(0)).then(cpSeesDisconnect(0))
+    .then(thaw(0))
+    .expect(proc.get(0) == HFenced and not(execs.exists(e => e.h == 0)) and safety)
+
+// D-114 (1) with D-112 (2): a retired host that loses its connection while it runs
+// and then resumes stops itself; the retired guard must not stop that fence.
+run resumedRetiredStopsFirstTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(assignTicket(0, 0)).then(retire(0))
+    .then(freeze(0)).then(partition(0)).then(cpSeesDisconnect(0))
+    .then(thaw(0))
+    .expect(proc.get(0) == HFenced and not(execs.exists(e => e.h == 0)) and safety)
+}
+
+module host_supply_tests_thaw_no_fence { import host_supply_scenarios(SCEN = "thaw_no_fence").* }
+module host_supply_tests_retired_guard { import host_supply_scenarios(SCEN = "retired_guard").* }
+module host_supply_tests { import host_supply_scenarios(SCEN = "none").* }
+module host_supply_tests_count_gone_in_array { import host_supply_scenarios(SCEN = "count_gone_in_array").* }
+module host_supply_tests_presence_gated_fence { import host_supply_scenarios(SCEN = "presence_gated_fence").* }
+module host_supply_tests_lost_frees_retiring { import host_supply_scenarios(SCEN = "lost_frees_retiring").* }

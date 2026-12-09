@@ -312,6 +312,7 @@ rule WorkerDies {
 -- (07b AllocatedHostJoins). If it is still alive, its heartbeats are fenced by
 -- LostHostFenced (07b).
 rule PreviousRunHostsGone {
+    -- model: host_supply.cpRestart host_supply.oldRunNeverServes
     when: ControlPlaneStarted()
     ensures:
         for host in hosts/ComputeHost:
@@ -347,7 +348,7 @@ rule PreviousRunHostsGone {
 -- planner), as at the first enqueue; the ledger does not keep it. Equal
 -- priorities are taken in a fixed order.
 rule ControlPlaneRecovered {
-    -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart
+    -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart host_supply.oneOpenTicket
     when: ControlPlaneStarted()
     ensures:
         -- The previous run's hosts are marked gone by PreviousRunHostsGone,

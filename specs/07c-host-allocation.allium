@@ -25,6 +25,7 @@ use "./07b-compute-hosts.allium" as hosts
 -- ends with its last host is the grid's report, sent once the host process has
 -- exited.
 rule ReleaseAllocation {
+    -- model: host_supply.jobEnds host_supply.releasedOnlyWhenJobEnded
     when: hosts/AllocationEnded(supervisor, allocation)
     requires: allocation.state = granted
     ensures:
@@ -39,6 +40,7 @@ rule ReleaseAllocation {
 -- nothing is left to run, so the allocation is given back to the grid. The
 -- grid's later AllocationEnded finds it no longer granted and changes nothing.
 rule ReleaseRetiredAllocation {
+    -- model: host_supply.releaseRetired
     when: allocation: hosts/HostAllocation.retired_hosts.count = allocation.array_size
     requires: allocation.state = granted
     requires: allocation.live_hosts.count = 0
@@ -59,6 +61,7 @@ rule ScaleOut {
 }
 
 rule SubmitAllocation {
+    -- model: host_supply.submit
     when: HostRequested(reason)
     ensures: hosts/HostAllocation.created(
         reason: reason,
@@ -75,6 +78,7 @@ rule SubmitAllocation {
 -- the cut-off by the schedule (06, RequestRunCapacity) under the higher
 -- quality of service (D-039, D-045).
 rule SubmitEodArray {
+    -- model: host_supply.submit
     when: batch/RunCapacityNeeded(schedule, workers, needed_by)
     ensures: hosts/HostAllocation.created(
         reason: "regulatory run: " + schedule.name,
@@ -100,6 +104,7 @@ rule EodArrayLate {
 }
 
 rule AllocationGranted {
+    -- model: host_supply.grant
     when: hosts/AllocationStarted(supervisor, allocation, scheduler_ref, walltime_ends_at)
     requires: allocation.state = submitted
     ensures:
@@ -111,6 +116,7 @@ rule AllocationGranted {
 -- Refused or cancelled by the grid: operations are told; the queue keeps
 -- its backpressure and the next pressure signal may ask again.
 rule AllocationRefused {
+    -- model: host_supply.refuse
     when: hosts/AllocationDenied(supervisor, allocation, reason)
     requires: allocation.state = submitted
     ensures:
@@ -129,6 +135,7 @@ rule AllocationSlow {
 }
 
 rule ScaleIn {
+    -- model: host_supply.retire
     when: hosts/IdleCapacityObserved(supervisor, host)
     requires: host.presence = serving
     requires: serving_hosts() > core/config.min_hosts

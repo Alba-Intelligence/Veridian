@@ -244,6 +244,39 @@ in
     must_fail_test ledger_fence ledger_fence_mutant_no_fence lostCrashReplyTest
     must_fail_test ledger_fence ledger_fence_mutant_no_fence lateSuccessTest
 
+    # Compute hosts (specs 07b, 07c, 07d; D-111 (4), D-112, D-113): a fenced, lost
+    # or previous-run host never serves again; the self-fence comes before the CP
+    # declares silence; a lost host frees its place, a retired one does not; a job
+    # is released only when it ends; a computing node has one open ticket after a
+    # restart. Witnesses: an id rejoins, an array serves, an allocation is released,
+    # a host of the new run serves, a host is fenced by an order. Each must_fail
+    # has a fixed seed, verified to reproduce with the rust backend.
+    must_hold host_supply host_supply safety
+    must_hold host_supply host_supply selfFenceFirst
+    must_hold host_supply host_supply noExecOnGoneAfterDue
+    must_fail host_supply host_supply notRejoined --seed=0xf654207cfaa21b9a --backend=rust
+    must_fail host_supply host_supply notArrayServing --seed=0x293ffbff6795fbb6 --backend=rust
+    must_fail host_supply host_supply notReleased --seed=0x5d59fa8c969501be --backend=rust
+    must_fail host_supply host_supply notRestartedAndServing --seed=0x16179b7e5b894a4a --backend=rust
+    must_fail host_supply host_supply notFencedByOrder --seed=0x1bc555effff8c941 --backend=rust
+    must_fail host_supply host_supply_mutant_accept_gone_heartbeat goneNeverServes --seed=0x780727958585ef64 --backend=rust
+    must_fail host_supply host_supply_mutant_accept_gone_heartbeat oldRunNeverServes --seed=0x8d290cf6e13c8566 --backend=rust
+    must_fail host_supply host_supply_mutant_no_self_fence selfFenceFirst --seed=0x355a3a7a22b9bdf2 --backend=rust
+    must_fail host_supply host_supply_mutant_timeout_equal_cp selfFenceFirst --seed=0xaff2b73963cf76bb --backend=rust
+    must_fail host_supply host_supply_mutant_release_on_zero_live releasedOnlyWhenJobEnded --seed=0xc5f9d9c019bc1e30 --backend=rust
+    must_fail host_supply host_supply_mutant_duplicate_restart_ticket oneOpenTicket --seed=0x4ee1c4848c7f6e05 --backend=rust
+    must_fail host_supply host_supply_mutant_restart_keeps_assign noTicketOnDeadId --seed=0x6bb25b0f1f6e8db1 --backend=rust
+    must_fail host_supply host_supply_mutant_room_ignores_retired withinArray --seed=0xdf3ae5b87bf76877 --backend=rust
+    must_fail host_supply host_supply_mutant_thaw_no_fence noExecOnGoneAfterDue --seed=0x132d46bf8da49ffc --backend=rust
+    must_pass_tests host_supply_scenarios host_supply_tests
+    must_fail_test host_supply_scenarios host_supply_tests_count_gone_in_array rejoinAfterFenceTest
+    must_fail_test host_supply_scenarios host_supply_tests_presence_gated_fence restartFencesHostTest
+    must_fail_test host_supply_scenarios host_supply_tests_lost_frees_retiring retiringLostStaysDownTest
+    must_fail_test host_supply_scenarios host_supply_tests_thaw_no_fence resumedDueStopsFirstTest
+    must_fail_test host_supply_scenarios host_supply_tests_thaw_no_fence resumedLostStopsFirstTest
+    must_fail_test host_supply_scenarios host_supply_tests_retired_guard resumedRetiredStopsFirstTest
+    must_fail_test host_supply_timing host_supply_timing_mutant_reply_at_arrival replyArrivalTest
+
     echo "models: all checks as expected"
   '';
 

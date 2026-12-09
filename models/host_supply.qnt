@@ -1,0 +1,480 @@
+// -*- mode: Quint -*-
+// Compute hosts and their allocations (increment 6, WP3; specs 07b, 07c, 07d;
+// D-102, D-103, D-111 (4), D-112, D-113). A host is a BEAM node on a grid
+// allocation; it serves tickets while the control plane (CP) keeps it alive.
+// Modelled: host lifecycle, heartbeats and replies, self-fence (the host's own
+// view), fence orders, loss, rejoin under a new id, allocation capacity and
+// release, and one CP restart after which every host of the previous run is gone.
+// Simplifications (models/README.md): one worker per host; the CP's ticket key
+// is the ledger key (lost replies are in ledger_fence); no charges or attempts;
+// in-flight messages have no delay bound; a frozen host is fenced by its
+// no-reply timer; a fence order and a connection loss are obeyed by a running
+// host only. Tickets are a set of {t, h, k}: h = -1 while queued.
+// Instance `host_supply` is the behaviour. Each `host_supply_mutant_*` is a
+// negative control that weakens one rule and must violate its gate property.
+
+module host_supply_model {
+const MUTANT: str
+
+pure val HOSTS = 0.to(4)
+pure val ALLOCS = Set(0, 1)
+pure val TICKETS = Set(0, 1)
+// Allocation 0: one host. Allocation 1: an end-of-day array of two hosts.
+pure val ARRAY = Map(0 -> 1, 1 -> 2)
+pure val CP_TIMEOUT = 5
+pure val MAX_TIME = 12
+pure val MAX_RESTARTS = 1
+// D-112 (1): the self-fence (3 ticks) comes before the CP's silence (5 ticks).
+val SELF_TIMEOUT = if (MUTANT == "timeout_equal_cp") 5 else 3
+pure val LIVE = Set(PJoining, PServing, PRetiring)
+
+type AState = | ANone | ASubmitted | AGranted | ARefused | AReleased
+type Pres = | PNone | PJoining | PServing | PRetiring | PGone
+type LSt = | LComputing | LComplete
+type HProc = | HOff | HRunning | HFenced | HFrozen
+type Exec = { t: int, k: int, h: int }
+type Msg = { h: int, sent: int }
+// A ticket of a computing node: h is its host, or -1 while it is queued.
+type Ticket = { t: int, h: int, k: int }
+// resumedLost: hosts that were lost and then resumed from a pause (D-114).
+type Ghost = { accFromDead: bool, decl: bool, fenced: bool, resumedLost: Set[int] }
+
+var aState: int -> AState
+var jobRunning: int -> bool
+var hAlloc: int -> int
+var cpPres: int -> Pres
+var leftBecause: int -> str
+var lastHb: int -> int
+var joinRun: int -> int
+var proc: int -> HProc
+var lastReply: int -> int
+var link: int -> bool
+var execs: Set[Exec]
+var hbInFlight: Set[Msg]
+var ackInFlight: Set[Msg]
+var tix: Set[Ticket]
+var status: int -> LSt
+var key: int -> int
+var nextKey: int
+// accepts: results accepted per node. endedByGrid: allocations the grid ended.
+var accepts: int -> int
+var endedByGrid: Set[int]
+var now: int
+var restarts: int
+var ghost: Ghost
+
+// Helpers: defs read the pre-state; an action uses them for all its updates.
+def isLive(h: int): bool = LIVE.contains(cpPres.get(h))
+def liveCount(a: int): int = HOSTS.filter(h => hAlloc.get(h) == a and isLive(h)).size()
+def retiredCount(a: int): int = HOSTS.filter(h => hAlloc.get(h) == a and leftBecause.get(h) == "retired").size()
+// D-111, D-112 (2). Mutants: count_gone_in_array counts every id ever placed (a
+// lost host keeps its place); room_ignores_retired forgets the retired places.
+def roomFor(a: int): bool =
+  if (MUTANT == "count_gone_in_array") HOSTS.filter(h => hAlloc.get(h) == a).size() < ARRAY.get(a)
+  else if (MUTANT == "room_ignores_retired") liveCount(a) < ARRAY.get(a)
+  else liveCount(a) + retiredCount(a) < ARRAY.get(a)
+def thawAllowed(h: int): bool = proc.get(h) == HFrozen and now - lastReply.get(h) < SELF_TIMEOUT
+def started(t: int, h: int): bool = execs.exists(e => e.t == t and e.h == h)
+def queuedOf(t: int): Set[Ticket] = tix.filter(x => x.t == t and x.h == -1)
+def ticketCount(t: int): int = tix.filter(x => x.t == t).size()
+def cpPresAfter(hs: Set[int]): int -> Pres = HOSTS.mapBy(h => if (hs.contains(h)) PGone else cpPres.get(h))
+// D-112 (2): a retiring host that is lost leaves as retired (the mutant: lost).
+def leftAfter(hs: Set[int]): int -> str = HOSTS.mapBy(h => if (hs.contains(h))
+  (if (cpPres.get(h) == PRetiring and MUTANT != "lost_frees_retiring") "retired" else "lost")
+  else leftBecause.get(h))
+// A lost host's tickets are queued again. A started one gets a fresh key (the
+// charge is in the spec); otherwise the key stays.
+def heldBy(hs: Set[int]): Set[Ticket] = tix.filter(x => hs.contains(x.h))
+def tixAfter(hs: Set[int]): Set[Ticket] = tix.filter(x => not(hs.contains(x.h))).union(
+  heldBy(hs).map(x => { t: x.t, h: -1, k: if (started(x.t, x.h)) nextKey + x.t else x.k }))
+def keyAfter(hs: Set[int]): int -> int = TICKETS.mapBy(t =>
+  if (heldBy(hs).exists(x => x.t == t and started(t, x.h))) nextKey + t else key.get(t))
+def nextKeyAfter(hs: Set[int]): int =
+  if (heldBy(hs).exists(x => started(x.t, x.h))) nextKey + TICKETS.size() else nextKey
+def procAfter(offs: Set[int]): int -> HProc = HOSTS.mapBy(h => if (offs.contains(h)) HOff else proc.get(h))
+def execsAfter(offs: Set[int]): Set[Exec] = execs.filter(e => not(offs.contains(e.h)))
+
+// Frames: the variables an action leaves unchanged, by group.
+action keepFA = all { aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc }
+action keepFP = all { cpPres' = cpPres, leftBecause' = leftBecause }
+action keepFL = all { lastHb' = lastHb, joinRun' = joinRun, lastReply' = lastReply, link' = link }
+action keepFX = all { proc' = proc, execs' = execs }
+action keepFT = all { tix' = tix, status' = status, key' = key, nextKey' = nextKey, accepts' = accepts }
+action keepFM = all { hbInFlight' = hbInFlight, ackInFlight' = ackInFlight }
+action keepFK = all { now' = now, restarts' = restarts, ghost' = ghost, endedByGrid' = endedByGrid }
+
+action init = all {
+  aState' = ALLOCS.mapBy(a => ANone), jobRunning' = ALLOCS.mapBy(a => false),
+  hAlloc' = HOSTS.mapBy(h => -1), cpPres' = HOSTS.mapBy(h => PNone),
+  leftBecause' = HOSTS.mapBy(h => ""), lastHb' = HOSTS.mapBy(h => 0),
+  joinRun' = HOSTS.mapBy(h => 0), proc' = HOSTS.mapBy(h => HOff),
+  lastReply' = HOSTS.mapBy(h => 0), link' = HOSTS.mapBy(h => false),
+  execs' = Set(), hbInFlight' = Set(), ackInFlight' = Set(),
+  tix' = TICKETS.map(t => { t: t, h: -1, k: t }),
+  status' = TICKETS.mapBy(t => LComputing), key' = TICKETS.mapBy(t => t),
+  nextKey' = TICKETS.size(), accepts' = TICKETS.mapBy(t => 0), endedByGrid' = Set(),
+  now' = 0, restarts' = 0, ghost' = { accFromDead: false, decl: false, fenced: false, resumedLost: Set() },
+}
+
+// One allocation step: the grid's state moves from fromS to toS.
+action allocMove(a: int, fromS: AState, toS: AState, job: bool): bool = all {
+  aState.get(a) == fromS,
+  aState' = aState.set(a, toS), jobRunning' = jobRunning.set(a, job), hAlloc' = hAlloc,
+  keepFP, keepFL, keepFX, keepFT, keepFM, keepFK,
+}
+
+// spec: 07c-host-allocation#SubmitAllocation, 07c-host-allocation#SubmitEodArray
+action submit(a: int): bool = allocMove(a, ANone, ASubmitted, false)
+
+// spec: 07c-host-allocation#AllocationGranted
+action grant(a: int): bool = allocMove(a, ASubmitted, AGranted, true)
+
+// spec: 07c-host-allocation#AllocationRefused
+action refuse(a: int): bool = allocMove(a, ASubmitted, ARefused, false)
+
+// spec: 07b-compute-hosts#AllocatedHostJoins
+action join(h: int, a: int): bool = all {
+  hAlloc.get(h) == -1, aState.get(a) == AGranted, jobRunning.get(a), roomFor(a),
+  hAlloc' = hAlloc.set(h, a), aState' = aState, jobRunning' = jobRunning,
+  cpPres' = cpPres.set(h, PJoining), leftBecause' = leftBecause,
+  lastHb' = lastHb.set(h, now), joinRun' = joinRun.set(h, restarts),
+  lastReply' = lastReply.set(h, now), link' = link.set(h, true),
+  proc' = proc.set(h, HRunning), execs' = execs,
+  keepFM, keepFT, keepFK,
+}
+
+// A presence step of a host in the CP's view (ready: joining to serving).
+action presMove(h: int, fromP: Pres, toP: Pres): bool = all {
+  cpPres.get(h) == fromP,
+  cpPres' = cpPres.set(h, toP), leftBecause' = leftBecause,
+  keepFA, keepFL, keepFX, keepFT, keepFM, keepFK,
+}
+
+// spec: 07b-compute-hosts#HostStartsServing
+action ready(h: int): bool = all { proc.get(h) == HRunning, presMove(h, PJoining, PServing) }
+
+// The CP does not know whether the host has fenced: it assigns anyway. One
+// worker per host: a host holds one ticket at a time.
+action assignTicket(t: int, h: int): bool = all {
+  status.get(t) == LComputing, cpPres.get(h) == PServing,
+  tix.forall(x => x.h != h), queuedOf(t).size() == 1,
+  tix' = tix.exclude(queuedOf(t)).union(queuedOf(t).map(x => { t: t, h: h, k: x.k })),
+  status' = status, key' = key, nextKey' = nextKey, accepts' = accepts,
+  execs' = if (proc.get(h) == HRunning) execs.union(Set({ t: t, k: key.get(t), h: h })) else execs,
+  proc' = proc, keepFA, keepFP, keepFL, keepFM, keepFK,
+}
+
+// The host reports a result; the CP accepts only from a live, connected host
+// that holds the ticket with the same key (07d owns the commit).
+action report(h: int, t: int, k: int): bool = {
+  val acc = isLive(h) and link.get(h) and tix.exists(x => x.t == t and x.h == h and x.k == k)
+  all {
+    execs.contains({ t: t, k: k, h: h }), proc.get(h) == HRunning,
+    now - lastReply.get(h) < SELF_TIMEOUT,
+    execs' = execs.exclude(Set({ t: t, k: k, h: h })), proc' = proc,
+    status' = status.set(t, if (acc) LComplete else status.get(t)),
+    tix' = if (acc) tix.exclude(Set({ t: t, h: h, k: k })) else tix,
+    key' = key, nextKey' = nextKey,
+    accepts' = accepts.set(t, accepts.get(t) + (if (acc) 1 else 0)),
+    ghost' = { accFromDead: ghost.accFromDead or (acc and leftBecause.get(h) != ""),
+               decl: ghost.decl, fenced: ghost.fenced, resumedLost: ghost.resumedLost },
+    now' = now, restarts' = restarts, endedByGrid' = endedByGrid,
+    keepFA, keepFP, keepFL, keepFM,
+  }
+}
+
+action heartbeat(h: int): bool = all {
+  proc.get(h) == HRunning, link.get(h),
+  hbInFlight' = hbInFlight.union(Set({ h: h, sent: now })), ackInFlight' = ackInFlight,
+  keepFA, keepFP, keepFL, keepFX, keepFT, keepFK,
+}
+
+// A heartbeat from a live host is answered. From a gone host it earns a fence
+// order (a self-fence the host has not taken yet). The mutant registers it again.
+// spec: 07b-compute-hosts#HostHeartbeatReceived, 07b-compute-hosts#LostHostFenced, 07b-compute-hosts#HostObeysFence
+action receiveHb(m: Msg): bool = {
+  val h = m.h
+  val reg = isLive(h) or (MUTANT == "accept_gone_heartbeat" and cpPres.get(h) == PGone)
+  val fence = cpPres.get(h) == PGone and proc.get(h) == HRunning
+    and MUTANT != "presence_gated_fence" and MUTANT != "accept_gone_heartbeat"
+  all {
+    hbInFlight.contains(m), hbInFlight' = hbInFlight.exclude(Set(m)),
+    ackInFlight' = if (reg) ackInFlight.union(Set({ h: h, sent: m.sent })) else ackInFlight,
+    cpPres' = HOSTS.mapBy(x => if (x == h and reg and cpPres.get(x) == PGone) PServing else cpPres.get(x)),
+    lastHb' = HOSTS.mapBy(x => if (x == h and reg) now else lastHb.get(x)),
+    proc' = HOSTS.mapBy(x => if (x == h and fence) HFenced else proc.get(x)),
+    execs' = if (fence) execs.filter(e => e.h != h) else execs,
+    ghost' = { accFromDead: ghost.accFromDead, decl: ghost.decl, fenced: ghost.fenced or fence,
+               resumedLost: ghost.resumedLost },
+    aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, leftBecause' = leftBecause,
+    joinRun' = joinRun, lastReply' = lastReply, link' = link,
+    keepFT, endedByGrid' = endedByGrid, now' = now, restarts' = restarts,
+  }
+}
+
+// The reply counts from the send time of the heartbeat it answers; an older
+// reply never moves the clock back (D-112 (1)). The mutant uses arrival time.
+// spec: 07b-compute-hosts#HostReplyReceived
+action receiveAck(m: Msg): bool = all {
+  ackInFlight.contains(m), ackInFlight' = ackInFlight.exclude(Set(m)), hbInFlight' = hbInFlight,
+  lastReply' = HOSTS.mapBy(x => if (x == m.h and proc.get(x) == HRunning)
+    (if (MUTANT == "reply_at_arrival") now
+     else if (m.sent > lastReply.get(x)) m.sent else lastReply.get(x))
+  else lastReply.get(x)),
+  aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, cpPres' = cpPres,
+  leftBecause' = leftBecause, lastHb' = lastHb, joinRun' = joinRun, link' = link,
+  keepFX, keepFT, keepFK,
+}
+
+// The host's own no-reply timer (run by its supervisor, so a frozen host is
+// fenced too), or the loss of its connection. Not gated on the CP's view.
+// The retired_guard mutant re-adds the guard that the spec no longer has.
+action selfFence(h: int, loss: bool): bool = all {
+  MUTANT != "no_self_fence",
+  MUTANT != "presence_gated_fence" or isLive(h),
+  MUTANT != "retired_guard" or not(cpPres.get(h) == PGone and leftBecause.get(h) == "retired"),
+  if (loss) (not(link.get(h)) and proc.get(h) == HRunning)
+  else ((proc.get(h) == HRunning or proc.get(h) == HFrozen) and now - lastReply.get(h) >= SELF_TIMEOUT),
+  proc' = proc.set(h, HFenced), execs' = execs.filter(e => e.h != h),
+  keepFA, keepFP, keepFL, keepFT, keepFM, keepFK,
+}
+
+// spec: 07b-compute-hosts#HostFencesWithoutReply, 07b-compute-hosts#HostSelfFenceOrdersRejoin
+action selfFenceNoReply(h: int): bool = selfFence(h, false)
+
+// spec: 07b-compute-hosts#HostFencesOnControlPlaneLoss
+action selfFenceOnLoss(h: int): bool = selfFence(h, true)
+
+// A partition drops the messages in flight to and from the host.
+action setLink(h: int, up: bool): bool = all {
+  link.get(h) != up,
+  link' = link.set(h, up),
+  hbInFlight' = if (up) hbInFlight else hbInFlight.filter(m => m.h != h),
+  ackInFlight' = if (up) ackInFlight else ackInFlight.filter(m => m.h != h),
+  lastHb' = lastHb, joinRun' = joinRun, lastReply' = lastReply,
+  keepFA, keepFP, keepFX, keepFT, keepFK,
+}
+
+action partition(h: int): bool = setLink(h, false)
+
+action heal(h: int): bool = setLink(h, true)
+
+// A host is lost: the CP declares it gone and requeues its tickets. why is "disc"
+// (connection lost), "silent" (heartbeat timeout) or "down" (grid, which also
+// stops the process).
+action lose(h: int, why: str): bool = all {
+  isLive(h),
+  if (why == "disc") not(link.get(h))
+  else if (why == "silent") now - lastHb.get(h) >= CP_TIMEOUT
+  else proc.get(h) != HOff,
+  cpPres' = cpPresAfter(Set(h)), leftBecause' = leftAfter(Set(h)),
+  tix' = tixAfter(Set(h)), key' = keyAfter(Set(h)), nextKey' = nextKeyAfter(Set(h)),
+  proc' = if (why == "down") procAfter(Set(h)) else proc,
+  execs' = if (why == "down") execsAfter(Set(h)) else execs,
+  ghost' = { accFromDead: ghost.accFromDead, fenced: ghost.fenced,
+             decl: ghost.decl or (why == "silent" and proc.get(h) == HRunning),
+             resumedLost: ghost.resumedLost },
+  status' = status, accepts' = accepts, now' = now, restarts' = restarts,
+  endedByGrid' = endedByGrid,
+  aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, lastHb' = lastHb,
+  joinRun' = joinRun, lastReply' = lastReply, link' = link, keepFM,
+}
+
+// spec: 07b-compute-hosts#HostDisconnected
+action cpSeesDisconnect(h: int): bool = lose(h, "disc")
+
+// spec: 07b-compute-hosts#HostSilent, 07b-compute-hosts#HostLost
+action declareSilent(h: int): bool = lose(h, "silent")
+
+// spec: 07b-compute-hosts#HostDownReported
+action hostDown(h: int): bool = lose(h, "down")
+
+// spec: 07b-compute-hosts#HostRetires, 07c-host-allocation#ScaleIn
+action retire(h: int): bool = presMove(h, PServing, PRetiring)
+
+// spec: 07b-compute-hosts#RetiredHostLeaves
+action leave(h: int): bool = all {
+  cpPres.get(h) == PRetiring,
+  not(execs.exists(e => e.h == h)),
+  tix.forall(x => x.h != h),
+  cpPres' = cpPres.set(h, PGone), leftBecause' = leftBecause.set(h, "retired"),
+  proc' = procAfter(Set(h)), execs' = execs,
+  keepFA, keepFL, keepFT, keepFM, keepFK,
+}
+
+// The allocation is given back (scancel) once every place has retired. The
+// mutant releases on zero live hosts (the guard only; the job is still given up).
+// spec: 07c-host-allocation#ReleaseRetiredAllocation
+action releaseRetired(a: int): bool = all {
+  aState.get(a) == AGranted, liveCount(a) == 0,
+  MUTANT == "release_on_zero_live" or retiredCount(a) == ARRAY.get(a),
+  aState' = aState.set(a, AReleased), jobRunning' = jobRunning.set(a, false),
+  hAlloc' = hAlloc, keepFP, keepFL, keepFX, keepFT, keepFM, keepFK,
+}
+
+// The grid ends the job: the allocation is released, its live hosts are lost,
+// and its processes stop.
+// spec: 07c-host-allocation#ReleaseAllocation
+action jobEnds(a: int): bool = {
+  val hs = HOSTS.filter(h => hAlloc.get(h) == a and isLive(h))
+  val offs = HOSTS.filter(h => hAlloc.get(h) == a)
+  all {
+    jobRunning.get(a), aState.get(a) == AGranted,
+    aState' = aState.set(a, AReleased), jobRunning' = jobRunning.set(a, false),
+    hAlloc' = hAlloc,
+    cpPres' = cpPresAfter(hs), leftBecause' = leftAfter(hs),
+    tix' = tixAfter(hs), key' = keyAfter(hs), nextKey' = nextKeyAfter(hs),
+    proc' = procAfter(offs), execs' = execsAfter(offs), status' = status, accepts' = accepts,
+    endedByGrid' = endedByGrid.union(Set(a)),
+    keepFL, keepFM, now' = now, restarts' = restarts, ghost' = ghost,
+  }
+}
+
+// A long GC pause (frozen). The Julia worker may compute on during the pause,
+// which only wastes work: the CP has re-queued the ticket under a new key.
+action freeze(h: int): bool = all {
+  proc.get(h) == HRunning,
+  proc' = proc.set(h, HFrozen), execs' = execs,
+  keepFA, keepFP, keepFL, keepFT, keepFM, keepFK,
+}
+
+// D-114 (1): on resuming, a host that has left, or whose fence is due, stops itself
+// before any other step (this one action); otherwise it carries on.
+// spec: 07b-compute-hosts#HostResumesStopped
+action thaw(h: int): bool = {
+  val stop = leftBecause.get(h) != "" or not(thawAllowed(h))
+  val fenceNow = stop and MUTANT != "thaw_no_fence"
+    and (MUTANT != "retired_guard" or not(cpPres.get(h) == PGone and leftBecause.get(h) == "retired"))
+  all {
+    proc.get(h) == HFrozen,
+    proc' = proc.set(h, if (fenceNow) HFenced else HRunning),
+    execs' = if (fenceNow) execs.filter(e => e.h != h) else execs,
+    ghost' = { accFromDead: ghost.accFromDead, decl: ghost.decl, fenced: ghost.fenced,
+               resumedLost: if (leftBecause.get(h) != "") ghost.resumedLost.union(Set(h)) else ghost.resumedLost },
+    tix' = tix, status' = status, key' = key, nextKey' = nextKey, accepts' = accepts,
+    aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, cpPres' = cpPres,
+    leftBecause' = leftBecause, lastHb' = lastHb, joinRun' = joinRun, lastReply' = lastReply,
+    link' = link, hbInFlight' = hbInFlight, ackInFlight' = ackInFlight,
+    now' = now, restarts' = restarts, endedByGrid' = endedByGrid,
+  }
+}
+
+// Time stops while a running host is due to fence (the mutant lets it pass).
+action tick = all {
+  now < MAX_TIME,
+  MUTANT == "no_self_fence" or HOSTS.forall(h =>
+    not(proc.get(h) == HRunning and now - lastReply.get(h) >= SELF_TIMEOUT)),
+  now' = now + 1, restarts' = restarts, ghost' = ghost, endedByGrid' = endedByGrid,
+  keepFA, keepFP, keepFL, keepFX, keepFT, keepFM,
+}
+
+// The CP restarts: every live host is gone (none of the previous run serves),
+// its connection drops, and each computing node gets one queued ticket unless
+// one is already queued (assigned tickets of the old run are finished).
+// Mutants: duplicate_restart_ticket omits the queued check and mints a fresh
+// key; restart_keeps_assign keeps the old assignments.
+// spec: 07d-job-dispatch#PreviousRunHostsGone
+action cpRestart = {
+  val queued = tix.filter(x => x.h == -1)
+  val keep = if (MUTANT == "restart_keeps_assign") tix else queued
+  val fresh = TICKETS.filter(t => status.get(t) == LComputing and (
+    if (MUTANT == "duplicate_restart_ticket") true
+    else if (MUTANT == "restart_keeps_assign") not(tix.exists(x => x.t == t))
+    else not(queued.exists(x => x.t == t))))
+  all {
+    restarts < MAX_RESTARTS,
+    cpPres' = cpPresAfter(HOSTS.filter(h => isLive(h))),
+    leftBecause' = leftAfter(HOSTS.filter(h => isLive(h))),
+    tix' = keep.union(fresh.map(t => { t: t, h: -1,
+      k: if (MUTANT == "duplicate_restart_ticket") nextKey + t else key.get(t) })),
+    nextKey' = if (MUTANT == "duplicate_restart_ticket") nextKey + TICKETS.size() else nextKey,
+    hbInFlight' = Set(), ackInFlight' = Set(), link' = HOSTS.mapBy(h => false),
+    restarts' = restarts + 1,
+    accepts' = accepts, status' = status, key' = key,
+    aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, lastHb' = lastHb,
+    joinRun' = joinRun, proc' = proc, lastReply' = lastReply, execs' = execs,
+    now' = now, ghost' = ghost, endedByGrid' = endedByGrid,
+  }
+}
+
+action step = {
+  nondet a = ALLOCS.oneOf()
+  nondet h = HOSTS.oneOf()
+  nondet t = TICKETS.oneOf()
+  nondet e = execs.union(Set({ t: -1, k: -1, h: -1 })).oneOf()
+  nondet m = hbInFlight.union(Set({ h: -1, sent: -1 })).oneOf()
+  nondet n = ackInFlight.union(Set({ h: -1, sent: -1 })).oneOf()
+  any {
+    submit(a), grant(a), refuse(a), join(h, a), ready(h), assignTicket(t, h),
+    report(e.h, e.t, e.k), heartbeat(h), receiveHb(m), receiveAck(n),
+    selfFenceNoReply(h), selfFenceOnLoss(h), partition(h), heal(h),
+    cpSeesDisconnect(h), declareSilent(h), hostDown(h), retire(h), leave(h),
+    releaseRetired(a), jobEnds(a), freeze(h), thaw(h), tick, cpRestart,
+  }
+}
+
+// Properties.
+// Restates the accept guard (a live, connected host holding the ticket). The
+// accept_gone_heartbeat control does not violate it, so it has no control.
+// spec: 07b-compute-hosts#LivenessFromHeartbeat
+val noAcceptFromDead = not(ghost.accFromDead)
+val oneAcceptPerTicket = TICKETS.forall(t => accepts.get(t) <= 1)
+// A computing node has one open ticket; a finished node has none.
+// spec: 07d-job-dispatch#ControlPlaneRecovered
+val oneOpenTicket = TICKETS.forall(t => ticketCount(t) == (if (status.get(t) == LComputing) 1 else 0))
+// A lost host (or one gone at a restart) never serves again.
+// spec: 07b-compute-hosts#LostHostFenced
+val goneNeverServes = HOSTS.forall(h => leftBecause.get(h) != "" implies not(isLive(h)))
+// Every live host joined in the current control-plane run.
+// spec: 07d-job-dispatch#PreviousRunHostsGone
+val oldRunNeverServes = HOSTS.forall(h => isLive(h) implies joinRun.get(h) == restarts)
+val noTicketOnDeadId = tix.filter(x => x.h >= 0).forall(x => isLive(x.h))
+// A host takes a place (live or retired) in its array only while one is free.
+// spec: 07b-compute-hosts#AllocatedHostJoins
+val withinArray = ALLOCS.forall(a => liveCount(a) + retiredCount(a) <= ARRAY.get(a))
+// An allocation is released only once the grid ended its job or every place retired.
+// spec: 07c-host-allocation#ReleaseAllocation
+val releasedOnlyWhenJobEnded = ALLOCS.forall(a => aState.get(a) == AReleased implies
+  (endedByGrid.contains(a) or retiredCount(a) == ARRAY.get(a)))
+// D-114: a lost host that has resumed from a pause runs no worker while running.
+// spec: 07b-compute-hosts#StoppedWorkerKilled
+val noExecOnGoneAfterDue = execs.forall(e =>
+  not(ghost.resumedLost.contains(e.h) and proc.get(e.h) == HRunning))
+
+val safety = and {
+  noAcceptFromDead, oneAcceptPerTicket, oneOpenTicket, goneNeverServes,
+  oldRunNeverServes, noTicketOnDeadId, withinArray, releasedOnlyWhenJobEnded,
+}
+
+// Checked alone: the CP never declares silent a host whose process runs unfrozen.
+val selfFenceFirst = not(ghost.decl)
+
+// Witnesses, meant to be violated: a host rejoins under a later id after a loss;
+// an array serves with two hosts; an allocation is released; a host of the new
+// run serves; a host is fenced by a fence order.
+val notRejoined = not(HOSTS.exists(h1 => HOSTS.exists(h2 =>
+  h1 < h2 and leftBecause.get(h1) == "lost" and hAlloc.get(h1) == hAlloc.get(h2) and isLive(h2))))
+val notArrayServing = not(HOSTS.filter(h => hAlloc.get(h) == 1 and cpPres.get(h) == PServing).size() == 2)
+val notReleased = not(ALLOCS.exists(a => aState.get(a) == AReleased))
+val notRestartedAndServing = not(restarts == 1 and HOSTS.exists(h => joinRun.get(h) == 1 and cpPres.get(h) == PServing))
+val notFencedByOrder = not(ghost.fenced)
+
+}
+
+// The behaviour.
+module host_supply { import host_supply_model(MUTANT = "none").* }
+
+// Negative controls.
+module host_supply_mutant_accept_gone_heartbeat { import host_supply_model(MUTANT = "accept_gone_heartbeat").* }
+module host_supply_mutant_no_self_fence { import host_supply_model(MUTANT = "no_self_fence").* }
+module host_supply_mutant_presence_gated_fence { import host_supply_model(MUTANT = "presence_gated_fence").* }
+module host_supply_mutant_lost_frees_retiring { import host_supply_model(MUTANT = "lost_frees_retiring").* }
+module host_supply_mutant_count_gone_in_array { import host_supply_model(MUTANT = "count_gone_in_array").* }
+module host_supply_mutant_room_ignores_retired { import host_supply_model(MUTANT = "room_ignores_retired").* }
+module host_supply_mutant_release_on_zero_live { import host_supply_model(MUTANT = "release_on_zero_live").* }
+module host_supply_mutant_duplicate_restart_ticket { import host_supply_model(MUTANT = "duplicate_restart_ticket").* }
+module host_supply_mutant_restart_keeps_assign { import host_supply_model(MUTANT = "restart_keeps_assign").* }
+module host_supply_mutant_retired_guard { import host_supply_model(MUTANT = "retired_guard").* }
+module host_supply_mutant_thaw_no_fence { import host_supply_model(MUTANT = "thaw_no_fence").* }
+module host_supply_mutant_timeout_equal_cp { import host_supply_model(MUTANT = "timeout_equal_cp").* }
+module host_supply_mutant_reply_at_arrival { import host_supply_model(MUTANT = "reply_at_arrival").* }
