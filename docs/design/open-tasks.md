@@ -280,6 +280,18 @@ Open points from the implementation:
 - Remote `send_bundle` and `stop` are now casts; the pids table forgets dead
   entries (WP1 leftovers closed).
 
+## Shared entities (D-117) done; open points (2026-12-10)
+
+- Model files over the 500-line rule: dispatch_ledger.qnt 573 (558 before),
+  host_supply.qnt 561, bundled_dispatch.qnt 536 (535 before), calc_graph.qnt 501.
+  Split them (a Quint file's basename must equal its tag prefix, so split by
+  moving scenarios and mutant instances out, as host_supply does).
+- `quint verify` (Apalache 0.63.0, command `apalache`) works on host_supply with
+  the id aliases (`--invariant=withinArray --max-steps=2`, 21 s). Not in the gate;
+  consider a bounded Apalache check of the key safety properties.
+- Regenerated random traces expose old model gaps (F-086): after any model change,
+  read replay diffs before blaming the code.
+
 ## Grace period (D-116) built; gaps (2026-12-10)
 
 - No durable place records exist yet (no `HostAllocation`, WP8): the Monitor's

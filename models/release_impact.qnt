@@ -24,8 +24,10 @@
 // `no_open_check` (sign-off with open findings; noOpenAtSignOff).
 
 module release_impact {
-  const RELEASES: Set[int]
-  const USERS: Set[str]
+  import entities.* from "./entities"
+
+  const RELEASES: Set[ReleaseId]
+  const USERS: Set[UserId]
   const MUTANT: str
 
   type RelSt = | NoRel | Received | Active | Superseded | Refused

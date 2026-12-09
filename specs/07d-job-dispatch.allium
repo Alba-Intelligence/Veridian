@@ -279,7 +279,8 @@ rule WorkerExitReported {
 -- A worker that is gone (process exit or host loss) crashes only its culprit,
 -- charged once (D-094). Every other ticket it held or reported is queued again,
 -- uncharged, with its attempts unchanged. A host loss with nothing started has
--- no culprit, so nothing is charged. The culprit's crash write carries its key
+-- no culprit, so nothing is charged, unless a timeout's crash write is pending;
+-- that write's culprit is charged (D-104). The culprit's crash write carries its key
 -- and the next ticket's key, allocated before the write (D-104). A reported ticket
 -- whose commit is in doubt follows the ledger instead of being requeued in place (D-106).
 rule WorkerDies {

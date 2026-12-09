@@ -89,6 +89,44 @@ in
         echo "$log"; echo "FAILED: no verdict on scenario $3 in $2"; exit 1
       fi
     }
+    # Shared entities (D-117): models/entities.qnt holds the entity types and the
+    # universes. No other model redefines one of its types or declares a const
+    # there; each model in entities_migrated imports it and declares each
+    # registered universe it has as NAME: Set[Type]. Every model file is listed;
+    # the instance, scenario and timing files import entities through their model.
+    entities_migrated="host_supply dispatch_ledger ledger_fence bundled_dispatch calc_graph ephemeral_tier hub_layers pnl_explain release_gate release_impact scenario_register"
+    ent=models/entities.qnt
+    if grep -Eq '^[[:space:]]*const ' "$ent"; then
+      echo "entities: a const in $ent (QNT404 when re-exported)"; exit 1
+    fi
+    ent_types="$(sed -n 's/^  type \([A-Za-z]*\) =.*/\1/p' "$ent")"
+    uni="$(mktemp)"
+    sed -n 's%^// universe: \([A-Z_]*\) \([A-Za-z]*\)$%\1 \2%p' "$ent" > "$uni"
+    if [ ! -s "$uni" ]; then echo "entities: no universe registry in $ent"; exit 1; fi
+    for m in models/*.qnt; do
+      [ "$m" = "$ent" ] && continue
+      for t in $ent_types; do
+        if grep -Eq "^[[:space:]]*type $t([[:space:]=]|\$)" "$m"; then
+          echo "entities: $m redefines the entity type $t"; exit 1
+        fi
+      done
+    done
+    for name in $entities_migrated; do
+      m="models/$name.qnt"
+      if ! grep -Eq '^[[:space:]]*import entities\.\* from "\./entities"' "$m"; then
+        echo "entities: $m does not import entities"; exit 1
+      fi
+      while read -r u t; do
+        decl="$(grep -E "^[[:space:]]*(pure )?(val|const) $u\b" "$m" || true)"
+        bad="$(echo "$decl" | grep -Ev "(val|const) $u: Set\[$t\]" || true)"
+        if [ -n "$bad" ]; then
+          echo "entities: $m declares $u other than as $u: Set[$t]:"; echo "$bad"; exit 1
+        fi
+      done < "$uni"
+    done
+    rm -f "$uni"
+    echo "entities: clean"
+
     for m in models/*.qnt; do
       quint typecheck "$m"
     done

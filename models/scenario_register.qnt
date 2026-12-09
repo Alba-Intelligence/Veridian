@@ -22,8 +22,10 @@
 // `no_replace` (two scheduled versions at once; oneScheduled).
 
 module scenario_register {
+  import entities.* from "./entities"
+
   const VERSIONS: Set[int]
-  const USERS: Set[str]
+  const USERS: Set[UserId]
   const MUTANT: str
 
   type St = | NoVer | Draft | Submitted | Approved | Rejected | Retired

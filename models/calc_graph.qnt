@@ -30,7 +30,9 @@
 // longer purged is dropped.
 
 module calc_graph {
-  const REQS: Set[int]
+  import entities.* from "./entities"
+
+  const REQS: Set[ReqId]
   const INPUT: int -> int          // input version (content hash) of each request
   const RESULT: int -> int         // result_hash of the A node, by input
   const MAX_ATTEMPTS: int
@@ -46,7 +48,7 @@ module calc_graph {
   val STEPS: Set[(int, int)] = REQS.map(r => (r, 0)).union(REQS.map(r => (r, 1)))
   val A_IDS: Set[int] = REQS.map(r => INPUT.get(r))
   val B_IDS: Set[int] = A_IDS.map(i => 100 + RESULT.get(i))
-  val NODES: Set[int] = A_IDS.union(B_IDS)
+  val NODES: Set[NodeId] = A_IDS.union(B_IDS)
   val ALL: Set[int] = NODES.union(Set(0))        // 0 stands for "no node"
 
   var reqSt: int -> ReqSt

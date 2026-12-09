@@ -151,7 +151,7 @@ in
     rm -r "$tmp"
     # The traces are valid for exactly these model files; a test compares.
     # Bytewise file order, as the test sorts them (the shell glob is locale-sorted).
-    ls models/calc_graph*.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+    ls models/calc_graph*.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/calc_graph.models.sha256"
     # Dispatch (D-044, D-056, D-092): random runs of the bundled model, and one
     # violating run of the mutant that drops the reaping of reported tickets.
@@ -191,7 +191,7 @@ in
       done
       rm -r "$tmp"
     done
-    ls models/bundled_dispatch.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+    ls models/bundled_dispatch.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/bundled_dispatch.models.sha256"
     # Dispatch with the ledger split (spec 07d, 02b; D-095): random runs of the
     # behaviour with deepStep, so that runs settle, and one violating run per

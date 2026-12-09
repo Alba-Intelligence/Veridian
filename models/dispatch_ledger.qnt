@@ -31,11 +31,14 @@
 // must break the property that guards it (see models/README.md).
 
 module dispatch_ledger_model {
+  import entities.* from "./entities"
+  export entities.*
+
   // The one parameter: "none" is the behaviour; each other value removes one
   // control (see the instances at the bottom).
   const MUTANT: str
-  pure val NODES = Set(0, 1, 2)
-  pure val WORKERS = Set("w1", "w2")
+  pure val NODES: Set[NodeId] = nodesOf(3)
+  pure val WORKERS: Set[WorkerId] = workersOf
   pure val BUNDLE = 2                // config.bundle_size
   pure val MAX_ATTEMPTS = 2          // dispatches a node may take before it fails
   pure val QUEUE_CAP = 1             // config.queue_capacity
@@ -52,13 +55,12 @@ module dispatch_ledger_model {
   // A control-plane restart requeues the computing nodes (off in mutant no_recover).
   val RECOVER = MUTANT != "no_recover"
 
-  type LSt = | LPending | LComputing | LComplete | LFailed
+  type LedgerSt = | LPending | LComputing | LComplete | LFailed
   type Phase = | NoTicket | Queued | Assigned | Reported
-  type Life = | Idle | Busy | Stopped
   type Timer = | TNone | TStart | TCompute
 
   // Ledger.
-  var ledger: int -> LSt
+  var ledger: int -> LedgerSt
   var attempts: int -> int           // dispatches of the node (DispatchNode)
   var blamed: int -> int             // ghost: charges for a crash or timeout of its ticket
   // Dispatcher.
@@ -295,10 +297,12 @@ module dispatch_ledger_model {
   }
 
   // A host loss: the heartbeat timed out. The culprit is the running ticket only;
-  // with nothing started nobody is charged, and every held ticket is requeued.
+  // with nothing started and no timeout write pending nobody is charged, and every
+  // held ticket is requeued. A pending timeout write is completed (D-104): its
+  // culprit is charged.
   // spec: 07d-job-dispatch#WorkerDies
   action hostLost(w: str): bool = {
-    val rule = culprit(w).filter(n => running.get(w))
+    val rule = culprit(w).filter(n => running.get(w) or retry.get(w) == epoch.get(w))
     val charged = if (CHARGE_ALL) held(w) else rule
     all {
       life.get(w) != Stopped,
@@ -525,6 +529,17 @@ module dispatch_ledger_model {
       .then(cpRestart)
       .expect(ledger.get(0) == LComputing and phase.get(0) == Queued
               and attempts.get(0) == 2 and blamed.get(0) == 1 and safety)
+
+  // D-104: a timeout's ledger write failed and is pending; the host is lost
+  // before the retry. The pending write is completed, so its culprit is charged.
+  run hostLostAfterFailedTimeoutWriteTest =
+    init
+      .then(enqueue(0))
+      .then(takeBundle("w1"))
+      .then(timeoutWriteFails("w1"))
+      .then(hostLost("w1"))
+      .expect(attempts.get(0) == 2 and blamed.get(0) == 1 and phase.get(0) == Queued
+              and safety)
 }
 
 // The behaviour is MUTANT "none": capacity 1, two workers, bundles of two, two

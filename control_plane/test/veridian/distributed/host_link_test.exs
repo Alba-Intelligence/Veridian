@@ -211,4 +211,38 @@ defmodule Veridian.Distributed.HostLinkTest do
 
     assert_receive {:"$gen_cast", {:workers_lost, ^host, _refs, _reason}}, 10_000
   end
+
+  # D-117: the control plane is not a host. Its own node never names a host, and
+  # the monitor never tracks it: a host id names the node its agent runs on.
+  test "the control plane's own node is never a host", ctx do
+    test = self()
+    own = Atom.to_string(node())
+    assert ctx.node != node()
+
+    monitor =
+      start_supervised!(
+        {Monitor,
+         dispatcher: test,
+         on_fence: fn host -> send(test, {:fenced, host}) end,
+         heartbeat_interval: 100,
+         heartbeat_timeout: 5_000}
+      )
+
+    {:ok, agent} =
+      Peer.start_agent!(ctx.node,
+        monitor: monitor,
+        max_workers: 1,
+        heartbeat_interval: 100,
+        port_opts: [dispatcher: test] ++ worker_opts(run_script())
+      )
+
+    host = Agent.host_id(agent)
+    assert String.starts_with?(host, Atom.to_string(ctx.node) <> "/")
+    refute String.starts_with?(host, own <> "/")
+
+    assert wait_until(fn -> Map.has_key?(Monitor.snapshot(monitor), host) end)
+    hosts = Map.keys(Monitor.snapshot(monitor))
+    refute Enum.any?(hosts, &String.starts_with?(&1, own <> "/"))
+    refute own in hosts
+  end
 end

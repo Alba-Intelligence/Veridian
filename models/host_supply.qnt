@@ -15,11 +15,14 @@
 // negative control that weakens one rule and must violate its gate property.
 
 module host_supply_model {
+  import entities.* from "./entities"
+  export entities.*
+
 const MUTANT: str
 
-pure val HOSTS = 0.to(4)
-pure val ALLOCS = Set(0, 1)
-pure val TICKETS = Set(0, 1)
+pure val HOSTS: Set[HostId] = hostsOf(5)
+pure val ALLOCS: Set[AllocId] = allocsOf(2)
+pure val TICKETS: Set[TicketId] = ticketsOf(2)
 // Allocation 0: one host. Allocation 1: an end-of-day array of two hosts.
 pure val ARRAY = Map(0 -> 1, 1 -> 2)
 pure val CP_TIMEOUT = 5

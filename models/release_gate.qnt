@@ -26,9 +26,11 @@
 // known to have teeth.
 
 module release_gate {
-  const RELEASES: Set[int]
+  import entities.* from "./entities"
+
+  const RELEASES: Set[ReleaseId]
   const MODELS: Set[str]
-  const USERS: Set[str]
+  const USERS: Set[UserId]
   const VALIDATORS: Set[str]        // users permitted "model.validate"
   const OWNER: str -> str           // owner of each model's inventory entry
   const FIRST_AUTHOR: str -> str    // author of the release that first carried the version

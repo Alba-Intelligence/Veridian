@@ -23,8 +23,10 @@
 // `no_supersede` (a restatement leaves two current runs; oneCurrent).
 
 module pnl_explain {
+  import entities.* from "./entities"
+
   const DAYS: Set[int]
-  const USERS: Set[str]
+  const USERS: Set[UserId]
   const RESP: str                 // the person responsible for the book
   const TOL: int                  // absolute tolerance of the residual
   const MUTANT: str

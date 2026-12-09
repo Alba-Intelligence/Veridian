@@ -34,16 +34,18 @@
 // a committed crash write charges the node a second time (chargedOncePerKey).
 
 module ledger_fence_model {
+  import entities.* from "./entities"
+  export entities.*
+
   const MUTANT: str
-  pure val NODES = Set(0, 1)
-  pure val WORKERS = Set("w1", "w2")
+  pure val NODES: Set[NodeId] = nodesOf(2)
+  pure val WORKERS: Set[WorkerId] = workersOf
   pure val MAX_ATTEMPTS = 2          // dispatches a node may take before it fails
   // The ledger compares the write's key with the node's (off in mutant no_fence).
   val FENCE = MUTANT != "no_fence"
 
-  type LSt = | LPending | LComputing | LComplete | LFailed
+  type LedgerSt = | LPending | LComputing | LComplete | LFailed
   type Phase = | NoTicket | Queued | Running
-  type Life = | Idle | Busy | Stopped
   // Ok: the dispatcher has the answer. LostCommitted: the ledger evaluated the
   // write, the reply was lost. LostUncommitted: the write did not commit.
   type Reply = | Ok | LostCommitted | LostUncommitted
@@ -55,7 +57,7 @@ module ledger_fence_model {
   pure val NOWRITE: Write = { kind: "none", node: -1, key: 0, next: 0 }
 
   // Ledger (kept across a restart).
-  var status: int -> LSt
+  var status: int -> LedgerSt
   var attempts: int -> int
   var key: int -> int                // dispatch_key of the node, 0 before any
   var nextKey: int                   // the key sequence: never reused
@@ -98,7 +100,7 @@ module ledger_fence_model {
   }
 
   // The node's state after the ledger evaluates the write.
-  def stAfter(wr: Write): LSt =
+  def stAfter(wr: Write): LedgerSt =
     if (answerOf(wr) != Applied) status.get(wr.node)
     else if (wr.kind == "release") LComputing
     else if (wr.kind == "commit") LComplete

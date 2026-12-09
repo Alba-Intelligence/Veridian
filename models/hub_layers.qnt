@@ -24,11 +24,13 @@
 // the gate requires each to violate the property that guards the control.
 
 module hub_layers {
+  import entities.* from "./entities"
+
   const HUBS: Set[int]
   const HUB_DEPS: int -> Set[int]     // hubs a hub needs (all of a lower layer)
   const POSITIONS: Set[int]
   const NEEDS: int -> Set[int]        // hubs a position needs
-  const HOSTS: Set[str]
+  const WORKERS: Set[WorkerId]
   const BUNDLE: int                   // config.bundle_size
   const CHECK_LAYERS: bool            // a hub starts only after its prerequisites, on a host holding them
   const ONE_RUN: bool                 // a hub is computed once, not once per host
@@ -71,7 +73,7 @@ module hub_layers {
     hubSt' = HUBS.mapBy(h => HPending),
     hubHost' = HUBS.mapBy(h => ""),
     hubRuns' = HUBS.mapBy(h => 0),
-    cache' = HOSTS.mapBy(w => Set()),
+    cache' = WORKERS.mapBy(w => Set()),
     fetchLog' = List(),
     posSt' = POSITIONS.mapBy(p => PWaiting),
     posHost' = POSITIONS.mapBy(p => ""),
@@ -156,7 +158,7 @@ module hub_layers {
   }
 
   action step = {
-    nondet w = HOSTS.oneOf()
+    nondet w = WORKERS.oneOf()
     nondet h = HUBS.oneOf()
     nondet p = POSITIONS.oneOf()
     nondet x = HUBS.oneOf()
@@ -198,15 +200,15 @@ module hub_layers {
 
   // The positions of a bundle need the same hubs.
   // spec: 02e-shared-layers#BundleSharesHubs
-  val bundleSharesHubs = HOSTS.forall(w =>
+  val bundleSharesHubs = WORKERS.forall(w =>
     assignedTo(w).map(p => NEEDS.get(p)).size() <= 1)
 
-  val bundleWithinLimit = HOSTS.forall(w => assignedTo(w).size() <= BUNDLE)
+  val bundleWithinLimit = WORKERS.forall(w => assignedTo(w).size() <= BUNDLE)
 
   // A started position has all its hubs complete; a cache holds only complete hubs.
   val positionAfterHubs = POSITIONS.forall(p =>
     or { posSt.get(p) == PWaiting, NEEDS.get(p).subseteq(completeHubs) })
-  val cacheHoldsCompleteHubs = HOSTS.forall(w => cache.get(w).subseteq(completeHubs))
+  val cacheHoldsCompleteHubs = WORKERS.forall(w => cache.get(w).subseteq(completeHubs))
 
   val safety = and {
     oneComputationPerHub, hubAfterPrerequisites, payloadFetchedOncePerHost,
@@ -231,7 +233,7 @@ module hubs {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = true,
     ONE_RUN = true,
@@ -250,7 +252,7 @@ module hubs_mutant_no_layers {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = false,
     ONE_RUN = true,
@@ -269,7 +271,7 @@ module hubs_mutant_every_host_computes {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = true,
     ONE_RUN = false,
@@ -288,7 +290,7 @@ module hubs_mutant_cold_hosts {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = true,
     ONE_RUN = true,
@@ -307,7 +309,7 @@ module hubs_mutant_mixed_bundles {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = true,
     ONE_RUN = true,
@@ -326,7 +328,7 @@ module hubs_mutant_no_cache {
       0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
-    HOSTS = Set("w1", "w2"),
+    WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     CHECK_LAYERS = true,
     ONE_RUN = true,

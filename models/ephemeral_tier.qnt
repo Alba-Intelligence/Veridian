@@ -26,7 +26,9 @@
 // `no_evict` (no eviction at the cap, capHolds).
 
 module ephemeral_tier {
-  const NODES: Set[int]
+  import entities.* from "./entities"
+
+  const NODES: Set[NodeId]
   const PRE: int -> Set[int]       // prerequisite nodes recorded on each node
   const CAP: int                   // most ephemeral nodes
   const MUTANT: str                // "" in the system; names one removed control

@@ -30,8 +30,10 @@
 // every held ticket on any stop and must break `bystanderUncharged`.
 
 module bundled_dispatch {
-  const NODES: Set[int]
-  const WORKERS: Set[str]
+  import entities.* from "./entities"
+
+  const NODES: Set[NodeId]
+  const WORKERS: Set[WorkerId]
   const BUNDLE: int                 // config.bundle_size
   const MAX_ATTEMPTS: int           // crashes a node may take before it fails
   const REAP_UNCOMMITTED: bool      // true in the system; false only in the mutant
@@ -39,7 +41,6 @@ module bundled_dispatch {
   const REFUND_BYSTANDERS: bool     // true in the system; false only in a mutant
 
   type NodeSt = | Queued | Assigned | Reported | Complete | Failed
-  type Life = | Idle | Busy | Stopped
 
   // Control plane.
   var nodeSt: int -> NodeSt

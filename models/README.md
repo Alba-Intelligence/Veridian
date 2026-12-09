@@ -5,6 +5,24 @@ Rules for models and specs, authority and the traceability tags:
 `devenv shell -- veridian-spec-check`; `models/trace_check.sh` is its
 traceability part.
 
+## Shared entities (`entities.qnt`, D-117)
+
+`entities.qnt` holds the entity types (ids are `int` aliases; workers and users
+are `str`), the sentinels, the shared `Life` enum and the universe builders. An
+alias erases to its base type in ITF traces, so the traces do not change.
+Each model imports it and exports it: `import entities.* from "./entities"`,
+`export entities.*` inside the model module, then sizes its universes with a
+builder, e.g. `val HOSTS: Set[HostId] = hostsOf(5)`, or declares a `const` of an
+entity universe as `NAME: Set[Type]` (USERS and RELEASES are instance constants).
+The module has no `const`: a parameterised shared module cannot be re-exported
+(QNT404/QNT500). The registry comments `// universe: NAME Type` in `entities.qnt`
+name the universes the gate checks; a model may not redefine an entity type.
+The gate is in `spec-check.nix` (`veridian-quint-check`): no `const` in
+`entities.qnt`, no model redefines one of its types, and each model in
+`entities_migrated` imports it and declares each registered universe it has as
+`NAME: Set[Type]`. Instance, scenario and timing files import entities through
+their model.
+
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
 tickets, workers, results in flight, heartbeat loss declaration (including a
 false timeout), process death and one ledger transaction per bundle. A stop
