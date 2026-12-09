@@ -133,8 +133,10 @@ entity ComputeHost {
     walltime_ends_at: Timestamp?
     presence: joining | serving | retiring | gone
     left_at: Timestamp when presence = gone
-    -- Why the host left (D-112 (2)): retired (scale-in or walltime) or lost.
-    left_as: retired | lost when presence = gone
+    -- Why the host left (D-112 (2)): retired (scale-in or walltime) or lost;
+    -- previous_run when an earlier control-plane run's host is declared gone at
+    -- its first contact (D-115).
+    left_as: retired | lost | previous_run when presence = gone
     -- When the host fenced itself (D-112 (3)); it fences only once.
     self_fenced_at: Timestamp?
 
@@ -173,7 +175,9 @@ rule HostJoins {
 
 -- A host started inside a granted grid allocation. A place is taken by a live
 -- host or by a retired one (D-112 (2)); a host lost (gone, left_as lost) frees
--- its place for the host that rejoins under a new name (D-102, D-111). No host
+-- its place for the host that rejoins under a new name (D-102, D-111). A host of
+-- an earlier control-plane run holds its place until it is declared gone (D-115) or
+-- the grace ends (D-116, PreviousRunGraceEnds). No host
 -- joins within walltime_drain_margin of the allocation's walltime end.
 rule AllocatedHostJoins {
     -- model: host_supply.join host_supply.withinArray
@@ -195,9 +199,14 @@ rule AllocatedHostJoins {
     )
 }
 
+-- Hosts of this control-plane run are those that joined after its start
+-- (core/config.run_started_at). A host of an earlier run is not known to
+-- this run: its heartbeats and readies are answered by PreviousRunHostsGone and
+-- PreviousRunHostReady (07d), and no CP-side rule below acts on it until then (D-115).
 rule HostStartsServing {
     -- model: host_supply.ready
     when: HostReady(supervisor, host)
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence = joining
     -- A host that stopped itself (a fence, or a resume from a pause, D-114) cannot
     -- announce ready.
@@ -209,6 +218,7 @@ rule HostStartsServing {
 rule HostRetires {
     -- model: host_supply.retire
     when: HostRetirementRequested(supervisor, host)
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence = serving
     ensures:
         host.presence = retiring
@@ -221,6 +231,7 @@ rule HostRetires {
 -- grace period arrives as HostRetirementRequested; a hard kill as HostDown.
 rule WalltimeApproaching {
     when: host: ComputeHost.walltime_ends_at - core/config.walltime_drain_margin <= now
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence = serving
     ensures:
         host.presence = retiring
@@ -231,6 +242,7 @@ rule WalltimeApproaching {
 rule RetiredHostLeaves {
     -- model: host_supply.leave
     when: host: ComputeHost.is_empty
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence = retiring
     ensures:
         host.presence = gone
@@ -244,6 +256,7 @@ rule RetiredHostLeaves {
 rule HostHeartbeatReceived {
     -- model: host_supply.receiveHb
     when: HostHeartbeat(supervisor, host, sent_at)
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence in {joining, serving, retiring}
     ensures:
         host.last_heartbeat = now
@@ -293,7 +306,7 @@ rule HostResumesStopped {
     -- model: host_supply.thaw
     when: HostResumed(supervisor, host)
     requires: host.self_fenced_at = null
-    requires: host.presence = gone or host.last_reply + core/config.self_fence_timeout <= now
+    requires: host.presence = gone or host.joined_at < core/config.run_started_at or host.last_reply + core/config.self_fence_timeout <= now
     ensures: HostSelfFenced(host: host, reason: "resumed")
 }
 
@@ -331,6 +344,7 @@ rule HostObeysFence {
 rule HostSilent {
     -- model: bundled_dispatch.declareLost host_supply.declareSilent
     when: host: ComputeHost.last_heartbeat + core/config.heartbeat_timeout <= now
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence in {joining, serving, retiring}
     ensures: HostLostDeclared(host: host, reason: "heartbeat lost")
 }
@@ -339,6 +353,7 @@ rule HostSilent {
 rule HostDownReported {
     -- model: host_supply.hostDown
     when: HostDown(supervisor, host)
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence in {joining, serving, retiring}
     ensures: HostLostDeclared(host: host, reason: "host down reported")
 }
@@ -349,6 +364,7 @@ rule HostDownReported {
 rule HostDisconnected {
     -- model: host_supply.cpSeesDisconnect
     when: HostConnectionLost(host)
+    requires: host.joined_at >= core/config.run_started_at
     requires: host.presence in {joining, serving, retiring}
     ensures: HostLostDeclared(host: host, reason: "host disconnected")
 }
@@ -426,6 +442,7 @@ surface Supervision {
         IdleCapacityObserved(supervisor, host)
         disp/WorkerExited(supervisor, worker, reason)
         disp/ControlPlaneStarted()
+        disp/PreviousRunGraceEnded()
         WorkerOverMemory(supervisor, worker, rss_mb)
 
     contracts:

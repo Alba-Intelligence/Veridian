@@ -80,8 +80,11 @@ adapter yet (increment 3b).
 `host_supply.qnt` models the compute hosts of increment 6 (specs 07b, 07c, 07d;
 D-102, D-103, D-111 (4), D-112, D-113): host lifecycle, heartbeat and reply, the
 host's own self-fence, fence orders, loss, rejoin under a new id, allocation
-capacity and release, and one control-plane restart after which every host of
-the previous run is gone. Instance `host_supply` is the behaviour. Each
+capacity and release, and one control-plane restart after which the hosts of the
+previous run are not marked gone: each is declared gone (reason `previous_run`,
+charging nothing, no list of earlier ids kept, D-115) when its first heartbeat or
+ready arrives, and is fenced then. A host is known to a run once it joined in it.
+Instance `host_supply` is the behaviour. Each
 `host_supply_mutant_*` is a negative control that must violate the property the
 gate names: `accept_gone_heartbeat` (`goneNeverServes`, `oldRunNeverServes`),
 `no_self_fence` and `timeout_equal_cp` (`selfFenceFirst`),
@@ -97,7 +100,12 @@ runs do not reach it. `presence_gated_fence`, `lost_frees_retiring` and
 (D-114: a resumed host stops itself first). `reply_at_arrival` by `replyArrivalTest` in `host_supply_timing.qnt`, since that
 scenario cannot reach its end on the behaviour (the timer is then due).
 Witnesses (meant to be violated): `notRejoined`, `notArrayServing`,
-`notReleased`, `notRestartedAndServing`, `notFencedByOrder`. Size: 5 host ids,
+`notReleased`, `notRestartedAndServing`, `notFencedByOrder`. Finding (D-115, not
+fixed; the user decides): `notStaleFencedPlaceFreed` is violated. A host of the
+previous run that fences itself at the restart (its connection drops) never
+contacts the control plane again, so nothing declares it gone and its place
+stays taken; a restart can then leave an allocation with no free place until the
+grid ends the job. Size: 5 host ids,
 2 allocations (one host; an array of two), 2 tickets, one restart. Not modelled:
 more than one worker per host, bundles, priorities, memory, walltime, EOD
 alerts, delays (in-flight messages have no bound), charges and attempts (see

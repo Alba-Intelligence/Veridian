@@ -14,6 +14,8 @@ defmodule Veridian.Application do
     * `:max_workers` (default 4): workers on the local host.
     * `:heartbeat_interval` (default 1000 ms) and `:heartbeat_timeout` (default
       5000 ms): the host's heartbeat and the monitor's silence test.
+    * `:previous_run_grace` (default 30000 ms): after a start, the places of the
+      previous run that no host has spoken for are freed (D-116).
     * `:worker_command`: extra Port options (keyword), for example a launch command
       for tests. Default none: the Port launches Julia from `:veridian, :worker`.
 
@@ -72,20 +74,32 @@ defmodule Veridian.Application do
          recover: true,
          transport: {PortTransport, %{registry: Veridian.Worker.Registry, pids: pids}}
        ]},
-      {Monitor,
-       name: Monitor,
-       dispatcher: Dispatcher,
-       gone: gone,
-       watch_nodes: true,
-       heartbeat_interval: interval,
-       heartbeat_timeout: Keyword.get(control, :heartbeat_timeout, 5_000),
-       on_fence: fn host_id -> Agent.fence_ordered(Agent, host_id) end},
+      {
+        Monitor,
+        # A fence order goes to the agent on the host's own node (its id starts with it).
+        name: Monitor,
+        dispatcher: Dispatcher,
+        gone: gone,
+        watch_nodes: true,
+        heartbeat_interval: interval,
+        heartbeat_timeout: Keyword.get(control, :heartbeat_timeout, 5_000),
+        previous_run_grace_ms: Keyword.get(control, :previous_run_grace, 30_000),
+        on_fence: fn host_id -> Agent.fence_ordered({Agent, host_node(host_id)}, host_id) end
+      },
       {Agent,
        name: Agent,
        monitor: Monitor,
        max_workers: Keyword.get(control, :max_workers, 4),
        heartbeat_interval: interval,
+       self_fence_timeout: Keyword.get(control, :self_fence_timeout, 3_000),
        port_opts: [dispatcher: Dispatcher] ++ worker_command}
     ]
+  end
+
+  # Host ids are "<node>/<incarnation>". A cluster has few node names, so the atom
+  # made here is bounded.
+  defp host_node(host_id) do
+    [node_name | _] = String.split(host_id, "/", parts: 2)
+    String.to_atom(node_name)
   end
 end

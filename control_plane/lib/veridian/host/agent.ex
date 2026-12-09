@@ -27,6 +27,8 @@ defmodule Veridian.Host.Agent do
     * `:pool_name`: the registered name of the pool (default `Veridian.Host.Pool`).
     * `:registry`, `:supervisor`: the worker registry and DynamicSupervisor.
     * `:clock` and `:heartbeat_interval`: as for the host supervisor.
+    * `:self_fence_timeout` (default 3000 ms): a host with no heartbeat reply for
+      this long fences itself (the heartbeat orders the fence to this agent).
     * `:name`: a registered name for the agent.
   """
 
@@ -75,6 +77,7 @@ defmodule Veridian.Host.Agent do
       supervisor: Keyword.get(opts, :supervisor, Veridian.Worker.Supervisor),
       clock: Keyword.get(opts, :clock, Clock.system()),
       heartbeat_interval: Keyword.get(opts, :heartbeat_interval, 1_000),
+      self_fence_timeout: Keyword.get(opts, :self_fence_timeout, 3_000),
       host_id: nil,
       sup: nil,
       pool_pid: nil,
@@ -190,7 +193,10 @@ defmodule Veridian.Host.Agent do
       registry: s.registry,
       supervisor: s.supervisor,
       clock: s.clock,
-      heartbeat_interval: s.heartbeat_interval
+      heartbeat_interval: s.heartbeat_interval,
+      # The heartbeat orders a self-fence to this agent (D-112 (3)).
+      agent: self(),
+      self_fence_timeout: s.self_fence_timeout
     ]
 
     case HostSupervisor.start_link(opts) do

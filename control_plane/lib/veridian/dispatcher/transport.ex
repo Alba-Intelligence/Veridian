@@ -24,13 +24,25 @@ defmodule Veridian.Dispatcher.Transport do
   # The pid of a worker, noted when it registers (WP1). Optional: a transport that
   # finds its workers another way (a registry on this node) has no use for it.
   @callback note_worker(handle(), worker_ref(), pid()) :: :ok
-  @optional_callbacks log_tail: 2, note_worker: 3
+
+  # Drops what was noted for a worker that has left the dispatcher (the pid table
+  # would otherwise keep it). Optional, like note_worker.
+  @callback forget_worker(handle(), worker_ref()) :: :ok
+  @optional_callbacks log_tail: 2, note_worker: 3, forget_worker: 2
 
   @doc "Notes the pid of worker `worker_ref`, when the transport keeps pids. A no-op otherwise."
   @spec note_worker(t(), worker_ref(), pid()) :: :ok
   def note_worker({mod, handle}, worker_ref, pid) do
     if Code.ensure_loaded?(mod) and function_exported?(mod, :note_worker, 3),
       do: mod.note_worker(handle, worker_ref, pid),
+      else: :ok
+  end
+
+  @doc "Forgets worker `worker_ref` once it has left the dispatcher. A no-op otherwise."
+  @spec forget_worker(t(), worker_ref()) :: :ok
+  def forget_worker({mod, handle}, worker_ref) do
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :forget_worker, 2),
+      do: mod.forget_worker(handle, worker_ref),
       else: :ok
   end
 

@@ -93,6 +93,8 @@ defmodule Veridian.Dispatcher.Failures do
   def exit_one(s, worker, reason, mode, then_fun) do
     key = {:exit, worker}
     s = %{s | host_loss: HostLoss.untrack(s.host_loss, worker)}
+    # The worker has left: the transport drops its pid (WP1 leftover).
+    :ok = Transport.forget_worker(s.transport, worker)
     pending = pending_timeout(s, worker)
     # D-106: the reported tickets of a worker whose commit is in doubt follow the ledger.
     in_doubt = if Map.has_key?(s.retries, {:commit, worker}), do: reported_of(s, worker), else: []

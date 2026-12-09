@@ -18,7 +18,8 @@ config :veridian, :control_plane,
   start_group: false,
   max_workers: 4,
   heartbeat_interval: 1_000,
-  heartbeat_timeout: 5_000
+  heartbeat_timeout: 5_000,
+  previous_run_grace: 30_000
 
 # The Julia workers (Veridian.Worker.Port, docs/design/worker-wire.md), launched as
 #   julia --startup-file=no --history-file=no --color=no --project=<project> <project>/bin/worker.jl

@@ -302,39 +302,60 @@ rule WorkerDies {
                 ticket.phase = queued
 }
 
--- Control plane start: every host not yet gone belongs to the previous run, as
--- none has joined in this one (D-112 (4)). Each is marked gone as lost and
--- charges nothing. Its workers are stopped here, and no WorkerGone is emitted:
--- ControlPlaneRecovered below queues every computing node again (unless one of
--- its tickets is queued), and WorkerDies
--- (through HostLost) would queue the same tickets a second time. The old tickets
--- are finished, not crashed, for the same reason. A lost host frees its place
--- (07b AllocatedHostJoins). If it is still alive, its heartbeats are fenced by
--- LostHostFenced (07b).
+-- The control plane keeps no list of the previous run's hosts (D-115). A host
+-- that joined before this run started (core/config.run_started_at) is
+-- declared gone the first time one of its heartbeats arrives: reason
+-- previous_run, charging nothing. Until then its place stays taken, which is
+-- conservative: the host may still be alive. If it never speaks, the grace of
+-- PreviousRunGraceEnds frees the place (D-116). The fence that follows
+-- (LostHostFenced, HostObeysFence) stops its workers, and no WorkerGone is emitted:
+-- ControlPlaneRecovered queues every computing node again (unless one of its
+-- tickets is queued), and WorkerDies (through HostLost) would queue the same
+-- tickets a second time. The old tickets are finished, not crashed, for the same
+-- reason. A host declared gone frees its place (07b AllocatedHostJoins).
 rule PreviousRunHostsGone {
-    -- model: host_supply.cpRestart host_supply.oldRunNeverServes
-    when: ControlPlaneStarted()
+    -- model: host_supply.receiveHb host_supply.oldRunNeverServes
+    when: HostHeartbeat(supervisor, host, sent_at)
+    requires: host.joined_at < core/config.run_started_at
+    requires: host.presence in {joining, serving, retiring}
+    ensures:
+        host.presence = gone
+        host.left_at = now
+        host.left_as = previous_run
+        HostFenceOrdered(supervisor: supervisor, host: host)
+}
+
+-- D-116: when the grace period (config previous_run_grace, started by
+-- ControlPlaneStarted) ends, every place still held by a host that has not spoken
+-- since the start is declared gone: reason previous_run, charging nothing, and the
+-- place is freed. No fence is ordered: such a host cannot be reached, and its
+-- lost connection makes it fence itself (07b HostFencesOnControlPlaneLoss). A host
+-- that spoke earlier was declared gone already (PreviousRunHostsGone, PreviousRunHostReady).
+rule PreviousRunGraceEnds {
+    -- model: host_supply.graceEnds
+    when: PreviousRunGraceEnded()
     ensures:
         for host in hosts/ComputeHost:
-            -- Workers first, while the host is still live. A host that was
-            -- retiring leaves as retired, not lost (D-112 (2)): the two
-            -- presence guards below test disjoint states, so neither sees
-            -- the other's result.
-            if host.presence in {joining, serving, retiring}:
-                for w in host.live_workers:
-                    w.lifecycle = stopped
-                    w.stopped_at = now
-                    w.stop_reason = "control plane restarted"
-                    for t in w.held + w.reported_pending:
-                        t.phase = finished
-            if host.presence = retiring:
+            if host.joined_at < core/config.run_started_at and host.presence in {joining, serving, retiring}:
                 host.presence = gone
                 host.left_at = now
-                host.left_as = retired
-            if host.presence in {joining, serving}:
-                host.presence = gone
-                host.left_at = now
-                host.left_as = lost
+                host.left_as = previous_run
+}
+
+-- A ready from a host of the previous run (D-115) is handled as a heartbeat is:
+-- the host is declared gone at once, charging nothing, and fenced. A host that
+-- has stopped itself cannot announce ready (HostStartsServing).
+rule PreviousRunHostReady {
+    -- model: host_supply.readyStale
+    when: HostReady(supervisor, host)
+    requires: host.joined_at < core/config.run_started_at
+    requires: host.presence = joining
+    requires: host.self_fenced_at = null
+    ensures:
+        host.presence = gone
+        host.left_at = now
+        host.left_as = previous_run
+        HostFenceOrdered(supervisor: supervisor, host: host)
 }
 
 -- After a control-plane restart the dispatcher's memory is gone and the ledger is
@@ -348,11 +369,12 @@ rule PreviousRunHostsGone {
 -- planner), as at the first enqueue; the ledger does not keep it. Equal
 -- priorities are taken in a fixed order.
 rule ControlPlaneRecovered {
-    -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart host_supply.oneOpenTicket
+    -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart host_supply.cpRestart host_supply.oneOpenTicket
     when: ControlPlaneStarted()
     ensures:
-        -- The previous run's hosts are marked gone by PreviousRunHostsGone,
-        -- which queues nothing. A queued ticket that survived the restart is
+        -- The previous run's hosts are not marked gone here (D-115): each is
+        -- declared gone when first heard from (PreviousRunHostsGone), which queues
+        -- nothing. A queued ticket that survived the restart is
         -- kept: no second ticket is made for the same node or payload.
         for node in graph/CalculationNodes:
             if node.status = computing:
@@ -483,6 +505,14 @@ invariant BundleWithinLimit {
     -- model: bundled_dispatch.bundleWithinLimit
     for w in core/WorkerProcesses:
         w.held.count <= core/config.bundle_size
+}
+
+-- D-116: once the grace has passed, no host of the previous run holds a place.
+invariant UnheardPlacesFreedAfterGrace {
+    -- model: host_supply.unheardFreedAfterGrace
+    for host in hosts/ComputeHost:
+        if host.joined_at < core/config.run_started_at and core/config.run_started_at + core/config.previous_run_grace <= now:
+            host.presence = gone
 }
 
 ------------------------------------------------------------

@@ -17,10 +17,14 @@ defmodule Veridian.Worker.PortTransport do
 
   @default_registry Veridian.Worker.Registry
 
+  # A worker on another node is reached by casts only (WP1 leftover): the Dispatcher
+  # never waits on a host's link. A send or stop lost with the link is recovered as
+  # a host loss (or a start timeout), so the cast's outcome needs no answer.
   @impl true
   def send_bundle(handle, worker_ref, jobs) do
     case lookup(handle, worker_ref) do
       nil -> {:error, :unknown_worker}
+      pid when node(pid) != node() -> Port.send_bundle_async(pid, jobs)
       pid -> Port.send_bundle(pid, jobs, send_timeout(handle))
     end
   end
@@ -29,9 +33,23 @@ defmodule Veridian.Worker.PortTransport do
   def stop_worker(handle, worker_ref, reason) do
     case lookup(handle, worker_ref) do
       nil -> :ok
+      pid when node(pid) != node() -> Port.stop_async(pid, reason, grace(handle, reason))
       pid -> Port.stop(pid, reason, grace(handle, reason))
     end
   end
+
+  @doc """
+  Drops the pid noted for worker `worker_ref`, once the worker has left (the pid
+  table would otherwise keep every worker that ever ran). A handle without `pids`
+  keeps nothing.
+  """
+  @impl true
+  def forget_worker(%{pids: table}, worker_ref) do
+    true = :ets.delete(table, worker_ref)
+    :ok
+  end
+
+  def forget_worker(_handle, _worker_ref), do: :ok
 
   @doc """
   The grace, in milliseconds, before a stopped worker is killed. A recycled worker

@@ -115,6 +115,17 @@ defmodule Veridian.Worker.Port do
   end
 
   @doc """
+  `send_bundle/3` for a worker on another node: a cast, so no caller waits on a cut
+  link (WP1 leftover). A bundle lost with its link is a host loss, or a start timeout.
+  """
+  @spec send_bundle_async(pid(), [map()]) :: :ok
+  def send_bundle_async(pid, jobs), do: GenServer.cast(pid, {:send_bundle, jobs})
+
+  @doc "`stop/3` for a worker on another node: a cast."
+  @spec stop_async(pid(), String.t(), non_neg_integer()) :: :ok
+  def stop_async(pid, reason, grace_ms), do: GenServer.cast(pid, {:stop, reason, grace_ms})
+
+  @doc """
   The tail of the worker's stderr: its last 8 KiB as valid UTF-8, or `nil` when the
   file is missing or empty (`Veridian.Worker.StderrLog.tail/2`).
   """
@@ -203,39 +214,19 @@ defmodule Veridian.Worker.Port do
   end
 
   @impl true
-  def handle_call({:send_bundle, _jobs}, _from, %{terminal: terminal} = s)
-      when terminal != nil,
-      do: {:reply, {:error, :closed}, s}
+  def handle_call({:send_bundle, jobs}, _from, s), do: {:reply, send_now(s, jobs), s}
 
-  def handle_call({:send_bundle, jobs}, _from, s) do
-    case Wire.encode_bundle(jobs) do
-      {:ok, body} -> {:reply, write(s, body), s}
-      {:error, reason} -> {:reply, {:error, reason}, s}
-    end
-  end
-
-  def handle_call({:stop, reason, grace_ms}, _from, s) do
-    s =
-      if s.terminal == nil do
-        _ = write(s, Wire.encode_stop(reason))
-
-        if grace_ms > 0,
-          do: Process.send_after(self(), :kill_now, grace_ms),
-          else: kill_os(s)
-
-        %{s | stop_reason: reason}
-      else
-        s
-      end
-
-    {:reply, :ok, s}
-  end
+  def handle_call({:stop, reason, grace_ms}, _from, s),
+    do: {:reply, :ok, stop_now(s, reason, grace_ms)}
 
   def handle_call(:os_pid, _from, s), do: {:reply, s.os_pid, s}
-
   def handle_call(:log_tail, _from, s), do: {:reply, StderrLog.tail(s.log_path), s}
 
+  # The casts of a worker on another node (send_bundle_async/2, stop_async/3).
   @impl true
+  def handle_cast({:send_bundle, jobs}, s), do: {:noreply, tap(s, &send_now(&1, jobs))}
+  def handle_cast({:stop, reason, grace_ms}, s), do: {:noreply, stop_now(s, reason, grace_ms)}
+
   def handle_cast({:kill_for, reason}, %{terminal: nil} = s), do: fail(s, reason)
   def handle_cast({:kill_for, _reason}, s), do: {:noreply, s}
 
@@ -392,6 +383,28 @@ defmodule Veridian.Worker.Port do
       _ -> nil
     end
   end
+
+  # Sends the bundle: {:error, :closed} once the worker is gone or being killed.
+  defp send_now(%{terminal: terminal}, _jobs) when terminal != nil, do: {:error, :closed}
+
+  defp send_now(s, jobs) do
+    case Wire.encode_bundle(jobs) do
+      {:ok, body} -> write(s, body)
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp stop_now(%{terminal: nil} = s, reason, grace_ms) do
+    _ = write(s, Wire.encode_stop(reason))
+
+    if grace_ms > 0,
+      do: Process.send_after(self(), :kill_now, grace_ms),
+      else: kill_os(s)
+
+    %{s | stop_reason: reason}
+  end
+
+  defp stop_now(s, _reason, _grace_ms), do: s
 
   # Stderr ---------------------------------------------------------------------
 

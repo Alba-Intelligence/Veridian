@@ -59,6 +59,7 @@ defmodule Veridian.Architecture.CallGraphTest do
   # The monitor's functions a host calls (dummies after the server).
   @monitor_dummies %{
     {:heartbeat, 2} => [:h],
+    {:heartbeat, 4} => [:h, 0, nil],
     {:host_joined, 2} => [:h],
     {:host_ready, 2} => [:h],
     {:snapshot, 1} => []

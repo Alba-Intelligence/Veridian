@@ -262,6 +262,49 @@ enqueue exit dump `pg_stat_activity`; if lock waits show, give the dispatch
 transactions a `lock_timeout` so they fail into the existing retry path. Do not
 raise the test timeout.
 
+## Increment 6, work package 5 (host liveness, 2026-12-09)
+
+Open points from the implementation:
+- Design question for the user: spec 07d/D-112 says the previous run's hosts are
+  marked gone "at start" (model: eager). The code is lazy: a heartbeat from an id
+  this run never joined is fenced at once, reason "previous run", no charge. Safety
+  is the same. Either reword the spec to lazy, or keep a durable list and go eager.
+- Self-fence is checked on each heartbeat (1 s), so it can come up to 1 s after
+  the 3 s mark; the margin to the control plane's silence limit is 2 s. Arm a
+  dedicated timer if the margin shrinks.
+- A real host node runs no Agent yet (only the control plane does): fence orders
+  and rejoin reach none outside tests. WP7 to WP9.
+- No partition-then-reconnect test: the lost `host_joined` after a partition is
+  recovered only through the control plane's next fence order.
+- The model blocks time while a fence is due; the code checks on every message.
+- Remote `send_bundle` and `stop` are now casts; the pids table forgets dead
+  entries (WP1 leftovers closed).
+
+## Grace period (D-116) built; gaps (2026-12-10)
+
+- No durable place records exist yet (no `HostAllocation`, WP8): the Monitor's
+  `previous_run_places` defaults to none, so the grace frees nothing in production
+  until WP8 supplies it.
+- The grace arms at the Monitor's start, not the control plane's: a Monitor
+  restart alone would re-arm it. Fix when WP8 lands.
+- Question for the user (not urgent, WP9): when every place of an allocation is
+  previous-run gone, should the grid allocation be released? 07c
+  `ReleaseRetiredAllocation` counts retired places only (same open point as 07b).
+- `Monitor.host_joined` accepts any unknown id as a new joining host. That is
+  right: a rejoining host always has a fresh id. No previous-run check is needed
+  there.
+
+## Lazy previous-run rule (D-115): capacity gap (closed by D-116)
+
+After a control-plane restart, hosts self-fence and rejoin with fresh ids; the old
+ids never speak, so under the lazy rule their places stay taken (model witness
+`notStaleFencedPlaceFreed`, reachable; no safety property fails). Options put to
+the user: (A, recommended) a configurable grace period after restart, then places
+held by unheard hosts are freed; (B) the restarted control plane asks connected
+hosts for their ids. Also: the Julia e2e enqueue timeout and a 60 s
+`DispatchLedgerReplayTest` timeout each failed once at load about 15; both pass on
+rerun.
+
 ## Increment 6, work package 4 (libcluster, 2026-12-09)
 
 - libcluster 3.6.1 is in. The host VM must start with `-kernel connect_all false`

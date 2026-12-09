@@ -8,7 +8,7 @@ defmodule Veridian.Host.AgentTest do
 
   alias Veridian.Dispatcher
   alias Veridian.Host.Agent
-  alias Veridian.Worker.{Port, PortTransport}
+  alias Veridian.Worker.PortTransport
 
   @build "agent-test-build"
   @start_timeout 60_000
@@ -55,17 +55,22 @@ defmodule Veridian.Host.AgentTest do
     ctx
   end
 
-  defp start_agent(ctx, max_workers) do
+  defp start_agent(ctx, max_workers, extra \\ []) do
     agent =
       start_supervised!(
         {Agent,
-         monitor: self(),
-         max_workers: max_workers,
-         pool_name: ctx.pool_name,
-         registry: ctx.registry,
-         supervisor: ctx.supervisor,
-         heartbeat_interval: 1_000_000,
-         port_opts: port_opts(ctx)},
+         Keyword.merge(
+           [
+             monitor: self(),
+             max_workers: max_workers,
+             pool_name: ctx.pool_name,
+             registry: ctx.registry,
+             supervisor: ctx.supervisor,
+             heartbeat_interval: 1_000_000,
+             port_opts: port_opts(ctx)
+           ],
+           extra
+         )},
         id: {:agent, make_ref()}
       )
 
@@ -169,5 +174,37 @@ defmodule Veridian.Host.AgentTest do
     # Exactly one join for the new id, none for the old one again.
     assert_received {:"$gen_cast", {:host_joined, ^new_id}}
     refute_received {:"$gen_cast", {:host_joined, ^old_id}}
+  end
+
+  test "no reply to its heartbeats for 3 s: the host kills its workers and rejoins under a new id",
+       ctx do
+    {:ok, clock} = Veridian.Test.ManualClock.start_link()
+    clock_t = Veridian.Test.ManualClock.clock(clock)
+    agent = start_agent(ctx, 2, clock: clock_t, heartbeat_interval: 1_000)
+    old_id = Agent.host_id(agent)
+
+    assert_receive {:"$gen_cast", {:worker_spawned, ^old_id, _}}, @wait
+    assert_receive {:"$gen_cast", {:worker_spawned, ^old_id, _}}, @wait
+    old_pool = Process.whereis(ctx.pool_name)
+    pool_ref = Process.monitor(old_pool)
+    worker_refs = for {_, pid} <- workers_of(ctx, old_id), do: Process.monitor(pid)
+    assert length(worker_refs) == 2
+
+    # The beats at 1 s and 2 s go unanswered; the beat at 3 s finds the fence due.
+    for _ <- 1..2 do
+      :ok = Veridian.Test.ManualClock.advance(clock, 1_000)
+      assert_receive {:"$gen_cast", {:heartbeat, ^old_id, _, _}}, @wait
+    end
+
+    :ok = Veridian.Test.ManualClock.advance(clock, 1_000)
+    assert_receive {:DOWN, ^pool_ref, :process, _, :normal}, @wait
+    for ref <- worker_refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, @wait)
+
+    # The agent is replaced: a new host id joins, the old one never beats again.
+    new_id = Agent.host_id(agent)
+    assert new_id != old_id
+    assert_received {:"$gen_cast", {:host_joined, ^new_id}}
+    refute_received {:"$gen_cast", {:heartbeat, ^old_id, _, _}}
+    assert is_pid(Process.whereis(ctx.pool_name))
   end
 end

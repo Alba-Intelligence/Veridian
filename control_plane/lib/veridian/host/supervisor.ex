@@ -63,7 +63,9 @@ defmodule Veridian.Host.Supervisor do
       monitor: monitor,
       pool: pool_name,
       clock: clock,
-      interval: Keyword.get(opts, :heartbeat_interval, 1_000)
+      interval: Keyword.get(opts, :heartbeat_interval, 1_000),
+      agent: Keyword.get(opts, :agent),
+      self_fence_timeout: Keyword.get(opts, :self_fence_timeout, 3_000)
     ]
 
     pool_opts = [

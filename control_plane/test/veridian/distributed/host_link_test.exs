@@ -146,11 +146,42 @@ defmodule Veridian.Distributed.HostLinkTest do
     assert node(pid) == ctx.node
     assert Map.has_key?(Monitor.snapshot(monitor), host)
 
+    # The worker has left: its pid entry is pruned (the WP1 leftover).
+    assert :ok = Veridian.Worker.Port.stop(pid, "recycled", 0)
+    assert wait_until(fn -> :ets.lookup(table, ref) == [] end)
+
     # A worker whose node cannot be reached answers; it must not exit the caller,
     # which in production is the Dispatcher.
     :ok = Peer.stop_peer(ctx.peer)
     assert {:error, :closed} = Veridian.Worker.Port.send_bundle(pid, [])
-    assert :ok = Veridian.Worker.Port.stop(pid, "recycled", 0)
+  end
+
+  test "a send to a worker on a frozen host does not hold the caller", ctx do
+    test = self()
+    table = :ets.new(:host_link_stall_pids, [:set, :public, read_concurrency: true])
+
+    {:ok, _agent} =
+      Peer.start_agent!(ctx.node,
+        monitor: test,
+        max_workers: 1,
+        heartbeat_interval: 100,
+        port_opts: [dispatcher: test] ++ worker_opts(run_script())
+      )
+
+    assert_receive {:"$gen_cast", {:worker_pid, ref, pid}}, @start_timeout
+    # The Dispatcher would have noted the pid; the test notes it the same way.
+    true = :ets.insert(table, {ref, pid})
+
+    # A frozen worker: its node is up, but its Port does not answer a call.
+    :ok = :peer.call(ctx.peer, :sys, :suspend, [pid], 60_000)
+    handle = %{registry: Veridian.Worker.Registry, pids: table}
+
+    {micros, result} = :timer.tc(fn -> PortTransport.send_bundle(handle, ref, []) end)
+    :ok = :peer.call(ctx.peer, :sys, :resume, [pid], 60_000)
+
+    # A remote send is a cast: it returns at once instead of waiting out the 5 s call.
+    assert result == :ok
+    assert micros < 1_000_000
   end
 
   test "stopping the peer makes its host lost once the heartbeat times out", ctx do

@@ -59,17 +59,22 @@ defmodule Veridian.Host.MonitorRestartTest do
     assert_received {:fenced, "A"}
   end
 
-  test "a heartbeat from an unknown host is accepted as serving, with its clock restarted", ctx do
+  # A host of a previous control-plane run never joins this run, so its heartbeat
+  # finds no entry: it is gone at once (PreviousRunHostsGone), with no clock restarted
+  # and nothing charged (its workers are none: the run's tickets were re-queued).
+  test "a heartbeat from a host this run never joined is a previous run's host: gone", ctx do
     m = start_monitor(ctx, :m)
-    Monitor.heartbeat(m, "B")
-    assert %{"B" => %{presence: :serving}} = Monitor.snapshot(m)
+    Monitor.heartbeat(m, "B", 0, self())
 
-    # Heard at 0 ms: serving at 4000 ms, silent at 5000 ms.
-    for _ <- 1..3, do: tick(ctx, m)
-    assert %{"B" => %{presence: :serving}} = tick(ctx, m)
-    assert %{"B" => %{presence: :gone}} = tick(ctx, m)
-    assert_received {:"$gen_cast", {:workers_lost, "B", [], "heartbeat lost"}}
+    assert %{"B" => %{presence: :gone}} = Monitor.snapshot(m)
+    assert_received {:"$gen_cast", {:workers_lost, "B", [], "previous run"}}
     assert_received {:fenced, "B"}
+    refute_received {:heartbeat_ack, _}
+
+    # It stays gone however often it is heard.
+    Monitor.heartbeat(m, "B", 1_000, self())
+    assert %{"B" => %{presence: :gone}} = Monitor.snapshot(m)
+    refute_received {:heartbeat_ack, _}
   end
 
   test "a gone host unseen for the retention time is forgotten, and its table entry too", ctx do

@@ -171,4 +171,34 @@ defmodule Veridian.Host.MonitorTest do
     assert %{"A" => %{presence: :gone}} = tick(ctx)
     assert_received {:fenced, "A"}
   end
+
+  test "a live host's heartbeat is acknowledged to its sender with the send time", ctx do
+    join_ready(ctx, "A")
+    Monitor.heartbeat(ctx.monitor, "A", 1_234, self())
+    Monitor.snapshot(ctx.monitor)
+
+    assert_received {:heartbeat_ack, 1_234}
+    refute_received {:"$gen_cast", {:fence, _}}
+  end
+
+  test "a lost host's heartbeat gets a fence order and no acknowledgement", ctx do
+    join_ready(ctx, "A")
+    for _ <- 1..5, do: tick(ctx)
+    assert_received {:fenced, "A"}
+
+    Monitor.heartbeat(ctx.monitor, "A", 99, self())
+    assert %{"A" => %{presence: :gone}} = Monitor.snapshot(ctx.monitor)
+    refute_received {:heartbeat_ack, 99}
+    assert_received {:fenced, "A"}
+  end
+
+  test "a lost host's ready announcement is refused: it is fenced and never serves", ctx do
+    join_ready(ctx, "A")
+    for _ <- 1..5, do: tick(ctx)
+    assert_received {:fenced, "A"}
+
+    Monitor.host_ready(ctx.monitor, "A")
+    assert %{"A" => %{presence: :gone}} = Monitor.snapshot(ctx.monitor)
+    assert_received {:fenced, "A"}
+  end
 end

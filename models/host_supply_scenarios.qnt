@@ -18,8 +18,9 @@ run rejoinAfterFenceTest =
     .then(join(1, 0)).then(ready(1))
     .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and proc.get(0) == HFenced and safety)
 
-// A restart leaves the old host of the previous run; its heartbeat, once the link
-// is back, is answered with a fence order; the ticket reruns elsewhere.
+// A restart leaves the old host of the previous run, undeclared; its heartbeat, once
+// the link is back, declares it gone (previous_run) and fences it (D-115); the
+// ticket reruns elsewhere.
 run restartFencesHostTest =
   init
     .then(submit(0)).then(grant(0))
@@ -67,6 +68,22 @@ run lateReportRejectedTest =
     .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
 
 
+// D-116: a host of the previous run that fenced itself at the restart never speaks.
+// Its place is held until the grace ends; then it is declared gone (previous_run)
+// and freed, and a new host takes the place.
+run graceFreesPlaceTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(cpRestart).then(selfFenceOnLoss(0))
+    .expect(not(roomFor(0)) and not(grace.ended) and safety)
+    .then(tick).then(tick).then(tick)
+    .then(graceEnds)
+    .expect(leftBecause.get(0) == "previous_run" and cpPres.get(0) == PGone and roomFor(0)
+      and grace.released.contains(0) and proc.get(0) == HFenced and safety)
+    .then(join(1, 0)).then(ready(1))
+    .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and safety)
+
 // D-114 (1): a resumed host whose fence is due stops itself at once.
 run resumedDueStopsFirstTest =
   init
@@ -102,6 +119,7 @@ run resumedRetiredStopsFirstTest =
 module host_supply_tests_thaw_no_fence { import host_supply_scenarios(SCEN = "thaw_no_fence").* }
 module host_supply_tests_retired_guard { import host_supply_scenarios(SCEN = "retired_guard").* }
 module host_supply_tests { import host_supply_scenarios(SCEN = "none").* }
+module host_supply_tests_no_grace_release { import host_supply_scenarios(SCEN = "no_grace_release").* }
 module host_supply_tests_count_gone_in_array { import host_supply_scenarios(SCEN = "count_gone_in_array").* }
 module host_supply_tests_presence_gated_fence { import host_supply_scenarios(SCEN = "presence_gated_fence").* }
 module host_supply_tests_lost_frees_retiring { import host_supply_scenarios(SCEN = "lost_frees_retiring").* }

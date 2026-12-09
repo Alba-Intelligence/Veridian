@@ -303,6 +303,9 @@ config {
     -- itself. Shorter than heartbeat_timeout, so the host fences before the
     -- control plane declares it lost.
     self_fence_timeout: Duration = 3.seconds
+    -- Grace after a control-plane start (D-116): a place still held by a host that
+    -- has not spoken since the start is freed when the grace ends (07d).
+    previous_run_grace: Duration = 30.seconds
 }
 
 ------------------------------------------------------------

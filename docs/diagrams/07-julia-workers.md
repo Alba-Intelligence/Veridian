@@ -13,14 +13,14 @@ stateDiagram-v2
     direction LR
     [*] --> starting
     starting --> idle : WorkerBecomesReady
-    starting --> stopped : PreviousRunHostsGone, WorkerDies, WorkerFailsToStart, WorkerStoppedForTimeout
+    starting --> stopped : WorkerDies, WorkerFailsToStart, WorkerStoppedForTimeout
     idle --> busy : AssignJob
     idle --> draining : DrainIdleWorker
-    idle --> stopped : PreviousRunHostsGone, WorkerDies, WorkerStoppedForTimeout
+    idle --> stopped : WorkerDies, WorkerStoppedForTimeout
     busy --> idle : FreeWorker
     busy --> draining : FreeWorker
-    busy --> stopped : BundleCommitted, BundleNotDelivered, PreviousRunHostsGone, WorkerDies, WorkerStoppedForTimeout
-    draining --> stopped : DrainedWorkerStops, PreviousRunHostsGone, WorkerDies, WorkerStoppedForTimeout
+    busy --> stopped : BundleCommitted, BundleNotDelivered, WorkerDies, WorkerStoppedForTimeout
+    draining --> stopped : DrainedWorkerStops, WorkerDies, WorkerStoppedForTimeout
     stopped --> [*]
 ```
 
@@ -32,9 +32,9 @@ stateDiagram-v2
     [*] --> queued
     queued --> assigned : AssignJob
     assigned --> reported : JobRejected, JobSucceeds
-    assigned --> finished : PreviousRunHostsGone, WorkerDies, WorkerStoppedForTimeout
+    assigned --> finished : WorkerDies, WorkerStoppedForTimeout
     assigned --> queued : BundleNotDelivered, WorkerDies, WorkerStoppedForTimeout
-    reported --> finished : BundleCommitted, PreviousRunHostsGone, WorkerDies, WorkerStoppedForTimeout
+    reported --> finished : BundleCommitted, WorkerDies, WorkerStoppedForTimeout
     reported --> queued : WorkerDies, WorkerStoppedForTimeout
     finished --> [*]
 ```

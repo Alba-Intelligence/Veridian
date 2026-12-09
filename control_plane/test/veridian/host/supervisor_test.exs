@@ -43,10 +43,10 @@ defmodule Veridian.Host.SupervisorTest do
 
     assert_received {:"$gen_cast", {:host_joined, "A"}}
     assert_received {:"$gen_cast", {:host_ready, "A"}}
-    refute_received {:"$gen_cast", {:heartbeat, _}}
+    refute_received {:"$gen_cast", {:heartbeat, _, _, _}}
 
     ManualClock.advance(ctx.clock_pid, @interval)
-    assert_receive {:"$gen_cast", {:heartbeat, "A"}}
+    assert_receive {:"$gen_cast", {:heartbeat, "A", _sent_at, _from}}
   end
 
   test "a fence stops the pool and the heartbeat, and nothing restarts under the same id", ctx do
