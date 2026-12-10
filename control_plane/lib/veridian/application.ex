@@ -41,7 +41,8 @@ defmodule Veridian.Application do
 
     children =
       if Keyword.get(control, :start_group, false) and repo != [] do
-        repo ++ control_plane_children(control)
+        # Oban (D-111) runs on the control-plane node only; hosts never start it.
+        repo ++ oban_children() ++ control_plane_children(control)
       else
         # The Dispatcher is not started here. The worker processes (Veridian.Worker.Port)
         # are registered in the Registry and run under the DynamicSupervisor.
@@ -57,6 +58,9 @@ defmodule Veridian.Application do
       {DynamicSupervisor, strategy: :one_for_one, name: Veridian.Worker.Supervisor}
     ]
   end
+
+  # Oban needs the Repo, so it is started after it and only with the control plane group.
+  defp oban_children, do: [{Oban, Application.fetch_env!(:veridian, Oban)}]
 
   defp control_plane_children(control) do
     interval = Keyword.get(control, :heartbeat_interval, 1_000)

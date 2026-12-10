@@ -41,6 +41,9 @@ defmodule Veridian.MixProject do
       {:ash, "~> 3.31"},
       {:ash_postgres, "~> 2.0"},
       {:jason, "~> 1.4"},
+      # Job queue on the control-plane node only (D-107, D-111): run-level and
+      # host-supply jobs; calculation nodes are never Oban jobs.
+      {:oban, "~> 2.24"},
       # Node discovery for hosts (WP4, D-107): hosts connect out to the control plane.
       {:libcluster, "~> 3.6"},
       # Ash requires it in every environment; our tests also use it.

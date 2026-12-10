@@ -7,6 +7,14 @@ config :veridian,
 # Counts unicode codepoints, as SQL data layers do (Ash's recommended setting).
 config :ash, default_string_length_count: :codepoints
 
+# Oban (WP7, D-107, D-111): started only on the control-plane node (Veridian.Application).
+# Its tables come from priv/repo/migrations/20261210120000_add_oban.exs. No plugins yet;
+# testing: :manual is set in config/test.exs.
+config :veridian, Oban,
+  repo: Veridian.Repo,
+  queues: [supply: 1],
+  plugins: []
+
 # Read by Veridian.Worker.Config (the test defaults apply in the test environment).
 config :veridian, env: config_env()
 

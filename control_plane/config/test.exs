@@ -21,6 +21,9 @@ config :veridian, max_attempts: 2
 
 config :logger, level: :warning
 
+# Oban in manual testing mode: no queue runs; tests use Oban.Testing.perform_job/3.
+config :veridian, Oban, testing: :manual
+
 # The worker tests launch the scripted fake worker, so these values are only the
 # defaults the default launch would use.
 config :veridian, :worker,
