@@ -24,7 +24,7 @@
 module scenario_register {
   import entities.* from "../entities"
 
-  const VERSIONS: Set[int]
+  const VERSIONS: Set[VersionId]
   const USERS: Set[UserId]
   const MUTANT: str
 
@@ -155,7 +155,11 @@ module scenario_register {
   // A set is stressed once a day: at most one scheduled version.
   val oneScheduled = VERSIONS.filter(v => sched.get(v)).size() <= 1
 
+  // The version universe is the dense 0-based ids (D-121).
+  val universeDense = VERSIONS == versionsOf(VERSIONS.size())
+
   val safety = and {
+    universeDense,
     approverIndependent, contentFrozen, runsOnlyApproved, scheduledApproved, oneScheduled,
   }
 
@@ -164,25 +168,31 @@ module scenario_register {
 }
 
 module register {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "").*
 }
 
 module register_mutant_no_signer_check {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "no_signer_check").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "no_signer_check").*
 }
 
 module register_mutant_edit_after_submit {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "edit_after_submit").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "edit_after_submit").*
 }
 
 module register_mutant_run_any_status {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "run_any_status").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "run_any_status").*
 }
 
 module register_mutant_no_retire_clear {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "no_retire_clear").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "no_retire_clear").*
 }
 
 module register_mutant_no_replace {
-  import scenario_register(VERSIONS = Set(1, 2, 3), USERS = Set("ann", "bo"), MUTANT = "no_replace").*
+  import entities.* from "../entities"
+  import scenario_register(VERSIONS = versionsOf(3), USERS = Set("ann", "bo"), MUTANT = "no_replace").*
 }

@@ -85,9 +85,42 @@ defmodule Veridian.Test.Traces do
     @dir |> Path.join("host_supply.models.sha256") |> File.read!() |> String.trim()
   end
 
+  # The named constants of models/entities.qnt that a scenario may pass as an
+  # argument. Mirrors entities.qnt: firstId = 0, NO_* = -1. An unknown word raises:
+  # it is never read as 0.
+  @named_constants %{
+    "firstId" => 0,
+    "NO_HOST" => -1,
+    "NO_NODE" => -1,
+    "NO_KEY" => -1,
+    "NO_ALLOC" => -1,
+    "NO_TICKET" => -1
+  }
+
+  defp int!(text) do
+    text = String.trim(text)
+
+    case Integer.parse(text) do
+      {n, ""} ->
+        n
+
+      _ ->
+        case Map.fetch(@named_constants, text) do
+          {:ok, n} ->
+            n
+
+          :error ->
+            raise ArgumentError,
+                  "scenario argument #{inspect(text)} is neither an integer nor a " <>
+                    "named constant of entities.qnt"
+        end
+    end
+  end
+
   @doc """
   The `.then(...)` actions of a run of `models/compute/host_supply_scenarios.qnt`, in
-  order, as `{action, [int_args]}`.
+  order, as `{action, [int_args]}`. Arguments are integers or named constants
+  (see `int!/1`).
   """
   def scenario_actions(name) do
     src = File.read!(Path.expand("../../../models/compute/host_supply_scenarios.qnt", __DIR__))
@@ -103,7 +136,7 @@ defmodule Veridian.Test.Traces do
       [_, action, ""] ->
         {action, []}
 
-      # A record literal, as receiveHb({ h: 0, sent: 0 }): one map argument, keyed as the ITF record.
+      # A record literal, as receiveHb({ h: firstId, sent: 0 }): one map argument.
       [_, action, "{" <> rest] ->
         fields =
           rest
@@ -111,14 +144,13 @@ defmodule Veridian.Test.Traces do
           |> String.split(",")
           |> Map.new(fn field ->
             [k, v] = String.split(field, ":")
-            {String.trim(k), v |> String.trim() |> String.to_integer()}
+            {String.trim(k), int!(v)}
           end)
 
         {action, [fields]}
 
       [_, action, args] ->
-        {action,
-         args |> String.split(",") |> Enum.map(&(&1 |> String.trim() |> String.to_integer()))}
+        {action, args |> String.split(",") |> Enum.map(&int!/1)}
     end)
   end
 end

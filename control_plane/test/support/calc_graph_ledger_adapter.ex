@@ -14,8 +14,9 @@ defmodule Veridian.Test.CalcGraphLedgerAdapter do
   alias Veridian.{Id, Ledger, Repo}
   alias Veridian.Test.CalcGraphAdapter, as: Pure
 
-  @reqs [1, 2, 3]
-  @input %{1 => 1, 2 => 2, 3 => 1}
+  # Model request ids are 0-based (D-121); the node ids in @input are not renumbered.
+  @reqs [0, 1, 2]
+  @input %{0 => 1, 1 => 2, 2 => 1}
   @result %{1 => 7, 2 => 7}
   @nodes [1, 2, 107]
   @results [7, 1107]

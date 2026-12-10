@@ -49,7 +49,11 @@ module calc_graph {
   val A_IDS: Set[int] = REQS.map(r => INPUT.get(r))
   val B_IDS: Set[int] = A_IDS.map(i => 100 + RESULT.get(i))
   val NODES: Set[NodeId] = A_IDS.union(B_IDS)
-  val ALL: Set[int] = NODES.union(Set(0))        // 0 stands for "no node"
+  // "No node" and "no result" are named negative constants, never 0 (D-121).
+  // Node ids are content-derived (A: the input version, B: 100 + result hash), so
+  // they are not a dense universe and are exempt from the ordinal lint.
+  pure val NO_RESULT = -1
+  val ALL: Set[int] = NODES.union(Set(NO_NODE))
 
   var reqSt: int -> ReqSt
   var stepSt: (int, int) -> StepSt
@@ -112,10 +116,10 @@ module calc_graph {
   action init = all {
     reqSt' = REQS.mapBy(r => NoReq),
     stepSt' = STEPS.mapBy(s => NoStep),
-    stepNode' = STEPS.mapBy(s => 0),
+    stepNode' = STEPS.mapBy(s => NO_NODE),
     nodeSt' = ALL.mapBy(n => NoNode),
     attempts' = ALL.mapBy(n => 0),
-    resultHash' = ALL.mapBy(n => 0),
+    resultHash' = ALL.mapBy(n => NO_RESULT),
     reproducible' = ALL.mapBy(n => true),
     tier' = ALL.mapBy(n => NoPayload),
     rematInFlight' = ALL.mapBy(n => 0),
@@ -383,7 +387,7 @@ module calc_graph {
 
   action step = {
     nondet r = REQS.oneOf()
-    nondet k = Set(0, 1).oneOf()
+    nondet k = idsOf(2).oneOf()
     nondet n = NODES.oneOf()
     nondet same = Set(true, false).oneOf()
     any {
@@ -467,7 +471,7 @@ module calc_graph {
   // result exactly when it is complete, and a complete node has a payload tier.
   val resultIffComplete = NODES.forall(n =>
     and {
-      (nodeSt.get(n) == Complete) == (resultHash.get(n) != 0),
+      (nodeSt.get(n) == Complete) == (resultHash.get(n) != NO_RESULT),
       nodeSt.get(n) != Complete or tier.get(n) != NoPayload,
     })
 
@@ -475,7 +479,11 @@ module calc_graph {
   val countersNotNegative = NODES.forall(n =>
     and { attempts.get(n) >= 0, rematInFlight.get(n) >= 0, rematAttempts.get(n) >= 0 })
 
+  // The request universe is the dense 0-based ids (D-121).
+  val universeDense = REQS == reqsOf(REQS.size())
+
   val safety = and {
+    universeDense,
     attemptsBounded, oneNodePerCalcId, oneInFlight, oneRematInFlight,
     noRematOnBroken, doneIsSound, abandonedHasCause, purgedWaiterHasRemat,
     requestStatesAgree, resultIffComplete, countersNotNegative,
@@ -496,6 +504,6 @@ module calc_graph {
   val notEarlyCutoff = not(REQS.exists(r1 => REQS.exists(r2 =>
     r1 != r2
     and INPUT.get(r1) != INPUT.get(r2)
-    and stepNode.get((r1, 1)) != 0
+    and stepNode.get((r1, 1)) != NO_NODE
     and stepNode.get((r1, 1)) == stepNode.get((r2, 1)))))
 }

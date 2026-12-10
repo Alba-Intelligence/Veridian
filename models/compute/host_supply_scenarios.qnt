@@ -14,9 +14,9 @@ run rejoinAfterFenceTest =
     .then(join(0, 0)).then(ready(0))
     .then(partition(0)).then(selfFenceOnLoss(0))
     .then(cpSeesDisconnect(0)).then(heal(0))
-    .expect(roomFor(0))
+    .expect(roomFor(firstId))
     .then(join(1, 0)).then(ready(1))
-    .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and proc.get(0) == HFenced and safety)
+    .expect(cpPres.get(1) == PServing and cpPres.get(firstId) == PGone and proc.get(firstId) == HFenced and safety)
 
 // D-112 (3): a self-fenced host that is still present rejoins at once under a fresh
 // id when its array has room (the join rule): the new incarnation (id 1) joins at the
@@ -26,7 +26,7 @@ run selfFenceRejoinsAtOnceTest =
     .then(submit(1)).then(grant(1))
     .then(join(0, 1)).then(ready(0))
     .then(partition(0)).then(selfFenceOnLoss(0))
-    .expect(proc.get(0) == HFenced and proc.get(1) == HRunning and hAlloc.get(1) == 1
+    .expect(proc.get(firstId) == HFenced and proc.get(1) == HRunning and hAlloc.get(1) == 1
       and cpPres.get(1) == PJoining and joinRun.get(1) == restarts and safety)
     .then(ready(1))
     .expect(cpPres.get(1) == PServing and safety)
@@ -40,12 +40,12 @@ run restartFencesHostTest =
     .then(join(0, 0)).then(ready(0))
     .then(assignTicket(0, 0))
     .then(cpRestart).then(heal(0)).then(heartbeat(0))
-    .then(receiveHb({ h: 0, sent: 0 }))
-    .expect(proc.get(0) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
+    .then(receiveHb({ h: firstId, sent: 0 }))
+    .expect(proc.get(firstId) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
       and cpPres.get(1) == PJoining and safety)
     .then(ready(1))
     .then(assignTicket(0, 1)).then(report(1, 0, 0))
-    .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
+    .expect(accepts.get(firstId) == 1 and status.get(firstId) == LComplete and safety)
 
 // A host that scaled in and left keeps its place as retired: nothing rejoins.
 run scaleInStaysDownTest =
@@ -53,9 +53,9 @@ run scaleInStaysDownTest =
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
     .then(retire(0)).then(leave(0))
-    .expect(not(roomFor(0)))
+    .expect(not(roomFor(firstId)))
     .then(releaseRetired(0))
-    .expect(aState.get(0) == AReleased and not(jobRunning.get(0)) and safety)
+    .expect(aState.get(firstId) == AReleased and not(jobRunning.get(firstId)) and safety)
 
 // A retiring host that is lost leaves as retired: its place stays taken.
 run retiringLostStaysDownTest =
@@ -63,7 +63,7 @@ run retiringLostStaysDownTest =
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
     .then(retire(0)).then(partition(0)).then(cpSeesDisconnect(0))
-    .expect(leftBecause.get(0) == "retired" and not(roomFor(0)) and safety)
+    .expect(leftBecause.get(firstId) == "retired" and not(roomFor(firstId)) and safety)
 
 // A late report is refused: the paused host is declared lost while frozen (the tick
 // to 5), and on resuming it fences itself before any other step (D-114); the ticket
@@ -74,13 +74,13 @@ run lateReportRejectedTest =
     .then(join(0, 0)).then(ready(0))
     .then(assignTicket(0, 0)).then(freeze(0))
     .then(tick).then(tick).then(tick).then(tick).then(tick)
-    .expect(not(thawAllowed(0)) and tix.exists(x => x.t == 0 and x.h == -1 and x.k == 2) and accepts.get(0) == 0 and safety)
+    .expect(not(thawAllowed(firstId)) and tix.exists(x => x.t == firstId and x.h == NO_HOST and x.k == 2) and accepts.get(firstId) == 0 and safety)
     .then(thaw(0))
-    .expect(proc.get(0) == HFenced and accepts.get(0) == 0 and proc.get(1) == HRunning
+    .expect(proc.get(firstId) == HFenced and accepts.get(firstId) == 0 and proc.get(1) == HRunning
       and hAlloc.get(1) == 0 and safety)
     .then(ready(1))
     .then(assignTicket(0, 1)).then(report(1, 0, 2))
-    .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
+    .expect(accepts.get(firstId) == 1 and status.get(firstId) == LComplete and safety)
 
 
 // D-116: a host of the previous run that fenced itself at the restart never speaks.
@@ -91,13 +91,13 @@ run graceFreesPlaceTest =
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
     .then(cpRestart).then(selfFenceOnLoss(0))
-    .expect(not(roomFor(0)) and not(grace.ended) and safety)
+    .expect(not(roomFor(firstId)) and not(grace.ended) and safety)
     .then(tick).then(tick).then(tick)
     .then(graceEnds)
-    .expect(leftBecause.get(0) == "previous_run" and cpPres.get(0) == PGone and roomFor(0)
-      and grace.released.contains(0) and proc.get(0) == HFenced and safety)
+    .expect(leftBecause.get(firstId) == "previous_run" and cpPres.get(firstId) == PGone and roomFor(firstId)
+      and grace.released.contains(firstId) and proc.get(firstId) == HFenced and safety)
     .then(join(1, 0)).then(ready(1))
-    .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and safety)
+    .expect(cpPres.get(1) == PServing and cpPres.get(firstId) == PGone and safety)
 
 // D-119 (07b HostObeysFence): a host declared lost while running is fenced by a fence
 // order when its beat arrives, and rejoins with a fresh id, as a self-fence does.
@@ -106,9 +106,9 @@ run orderFenceRejoinsTest =
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
     .then(partition(0)).then(cpSeesDisconnect(0)).then(heal(0))
-    .then(heartbeat(0)).then(receiveHb({ h: 0, sent: 0 }))
-    .expect(proc.get(0) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
-      and cpPres.get(0) == PGone and cpPres.get(1) == PJoining and safety)
+    .then(heartbeat(0)).then(receiveHb({ h: firstId, sent: 0 }))
+    .expect(proc.get(firstId) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
+      and cpPres.get(firstId) == PGone and cpPres.get(1) == PJoining and safety)
 
 // D-119 (07c ReleaseRetiredAllocation): a place held by a host of an earlier run is
 // gone once the grace ends; with no live host left, the allocation is released.
@@ -120,7 +120,7 @@ run releasedAfterPreviousRunGoneTest =
     .then(tick).then(tick).then(tick)
     .then(graceEnds)
     .then(releaseRetired(0))
-    .expect(aState.get(0) == AReleased and not(jobRunning.get(0)) and safety)
+    .expect(aState.get(firstId) == AReleased and not(jobRunning.get(firstId)) and safety)
 
 // D-114 (1): a resumed host whose fence is due stops itself at once.
 run resumedDueStopsFirstTest =
@@ -129,7 +129,7 @@ run resumedDueStopsFirstTest =
     .then(join(0, 0)).then(ready(0))
     .then(freeze(0)).then(tick).then(tick).then(tick)
     .then(thaw(0))
-    .expect(proc.get(0) == HFenced and safety)
+    .expect(proc.get(firstId) == HFenced and safety)
 
 // D-114 (1): a lost host that resumes stops itself before any other step: its
 // ticket is already re-queued, so the worker it still holds must not run on.
@@ -140,7 +140,7 @@ run resumedLostStopsFirstTest =
     .then(assignTicket(0, 0)).then(freeze(0))
     .then(partition(0)).then(cpSeesDisconnect(0))
     .then(thaw(0))
-    .expect(proc.get(0) == HFenced and not(execs.exists(e => e.h == 0)) and safety)
+    .expect(proc.get(firstId) == HFenced and not(execs.exists(e => e.h == firstId)) and safety)
 
 // D-114 (1) with D-112 (2): a retired host that loses its connection while it runs
 // and then resumes stops itself; the retired guard must not stop that fence.
@@ -151,7 +151,7 @@ run resumedRetiredStopsFirstTest =
     .then(assignTicket(0, 0)).then(retire(0))
     .then(freeze(0)).then(partition(0)).then(cpSeesDisconnect(0))
     .then(thaw(0))
-    .expect(proc.get(0) == HFenced and not(execs.exists(e => e.h == 0)) and safety)
+    .expect(proc.get(firstId) == HFenced and not(execs.exists(e => e.h == firstId)) and safety)
 }
 
 module host_supply_tests_thaw_no_fence { import host_supply_scenarios(SCEN = "thaw_no_fence").* }

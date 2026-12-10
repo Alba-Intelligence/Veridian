@@ -94,7 +94,10 @@ defmodule Veridian.DispatchReplayTest do
   test "the mutant trace (no reaping of reported tickets) diverges from the code" do
     [trace] = Traces.dispatch_mutant_traces()
     error = assert_raise ExUnit.AssertionError, fn -> Replay.named(DispatchAdapter, trace) end
-    # It parts from the code where a worker stops, not for some other reason.
-    assert error.message =~ ~r/\((declareLost|computeTimeout|startTimeout)\)/
+    # It parts from the code where a worker stops, not for some other reason. The
+    # four worker-stop actions all go through stopWith and hit, which requeues
+    # reported tickets only when REAP_UNCOMMITTED is true (the system), so the
+    # mutant's first divergence can be any of them (bundled_dispatch.qnt:90, :243).
+    assert error.message =~ ~r/\((declareLost|computeTimeout|startTimeout|procDies)\)/
   end
 end

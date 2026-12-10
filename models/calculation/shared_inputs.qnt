@@ -215,7 +215,12 @@ module shared_inputs {
     or { posSt.get(p) == PWaiting, NEEDS.get(p).subseteq(completeSharedInputs) })
   val cacheHoldsCompleteSharedInputs = WORKERS.forall(w => cache.get(w).subseteq(completeSharedInputs))
 
+  // The universes are the dense 0-based ids (D-121).
+  val universeDense = SHARED_INPUTS == idsOf(SHARED_INPUTS.size())
+    and POSITIONS == idsOf(POSITIONS.size())
+
   val safety = and {
+    universeDense,
     oneComputationPerSharedInput, sharedInputAfterPrerequisites, payloadFetchedOncePerHost,
     dependentsRunOnWarmHosts, bundleSharesSharedInputs, bundleWithinLimit,
     positionAfterSharedInputs, cacheHoldsCompleteSharedInputs,
@@ -230,12 +235,13 @@ module shared_inputs {
 // bumped sets (stage 1). Positions 0-2 use the first family, 3-4 the second,
 // 5 both.
 module inputs {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),
@@ -249,12 +255,13 @@ module inputs {
 }
 
 module inputs_mutant_no_stages {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),
@@ -268,12 +275,13 @@ module inputs_mutant_no_stages {
 }
 
 module inputs_mutant_every_host_computes {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),
@@ -287,12 +295,13 @@ module inputs_mutant_every_host_computes {
 }
 
 module inputs_mutant_cold_hosts {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),
@@ -306,12 +315,13 @@ module inputs_mutant_cold_hosts {
 }
 
 module inputs_mutant_mixed_bundles {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),
@@ -325,12 +335,13 @@ module inputs_mutant_mixed_bundles {
 }
 
 module inputs_mutant_no_cache {
+  import entities.* from "../entities"
   import shared_inputs(
-    SHARED_INPUTS = Set(0, 1, 2, 3),
-    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),
-    POSITIONS = Set(0, 1, 2, 3, 4, 5),
+    SHARED_INPUTS = idsOf(4),
+    SHARED_INPUT_DEPS = Map(0 -> Set(), 1 -> Set(), 2 -> Set(0), 3 -> Set(1)),  // ordinal-ok: literal shared-input ids (0-based)
+    POSITIONS = idsOf(6),
     NEEDS = Map(
-      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),
+      0 -> Set(0, 2), 1 -> Set(0, 2), 2 -> Set(0, 2),  // ordinal-ok: literal position ids (0-based) of NEEDS
       3 -> Set(1, 3), 4 -> Set(1, 3), 5 -> Set(0, 1, 2, 3)
     ),
     WORKERS = Set("w1", "w2"),

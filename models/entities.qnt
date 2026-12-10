@@ -3,6 +3,19 @@
 // and none redefines its types. The aliases erase to their base type in ITF
 // traces, so the traces are unchanged by the aliases.
 //
+// Counting convention (D-121, amended 2026-12-11), enforced by the lint in the
+// entities gate (spec-check.nix):
+// - Ordinals and entity ids are 0-based: the first id is 0. Every dense id
+//   universe is built by idsOf(count) (or a typed wrapper such as hostsOf), never
+//   a literal Set(...) in an instance and never 1.to(n).
+// - "none" is a named negative constant (NO_HOST, NO_NODE, NO_KEY: -1). Zero
+//   NEVER means "none": 0 is always the first entity.
+// - A first or last id is tested only through firstId, lastOf(count) and
+//   isFirst(id), never `== 0` or `== 1` on an id.
+// - The lint rejects a violation unless its line carries the allow tag
+//   `// ordinal-ok: <reason>`. Tags are for counts, attempts, epochs, times and
+//   fault-selector rolls, which are not ids.
+//
 // No `const` here: a parameterised shared module cannot be re-exported
 // (QNT404/QNT500), so each model sizes its universe by calling a builder with
 // its own count, `val HOSTS: Set[HostId] = hostsOf(5)`. Quint has no
@@ -32,22 +45,38 @@ module entities {
   type FenceKey = int
   type ReqId = int
   type ReleaseId = int
+  type VersionId = int
   type WorkerId = str
   type UserId = str
 
   // Lifecycle of a worker process (shared by the dispatch and ledger models).
   type Life = | Idle | Busy | Stopped
 
-  // Sentinels: a ticket that is queued has no host; a bundle with no worker.
+  // The first id, and the id of the last of `count` entities.
+  pure val firstId: int = 0
+  pure def lastOf(count: int): int = count - 1
+  pure def isFirst(id: int): bool = id == firstId
+
+  // Sentinels: "none" is a negative constant, never 0. A ticket that is queued
+  // has no host; a bundle with no worker; a step with no node; a fence with no key.
   pure val NO_HOST: HostId = -1
+  pure val NO_NODE: NodeId = -1
+  pure val NO_KEY: FenceKey = -1
+  pure val NO_ALLOC: AllocId = -1      // a host not yet placed in an allocation
+  pure val NO_TICKET: TicketId = -1    // a host record that names no ticket
   pure val NO_WORKER: WorkerId = ""
 
-  // Int universes: the ids 0 to count - 1.
-  pure def hostsOf(count: int): Set[HostId] = 0.to(count - 1)
-  pure def nodesOf(count: int): Set[NodeId] = 0.to(count - 1)
-  pure def ticketsOf(count: int): Set[TicketId] = 0.to(count - 1)
-  pure def allocsOf(count: int): Set[AllocId] = 0.to(count - 1)
-  pure def reqsOf(count: int): Set[ReqId] = 0.to(count - 1)
+  // The dense universe of the ids 0 to count - 1. Every builder below is this.
+  pure def idsOf(count: int): Set[int] = 0.to(lastOf(count))
+
+  // Int universes, typed. Each is idsOf(count).
+  pure def hostsOf(count: int): Set[HostId] = idsOf(count)
+  pure def nodesOf(count: int): Set[NodeId] = idsOf(count)
+  pure def ticketsOf(count: int): Set[TicketId] = idsOf(count)
+  pure def allocsOf(count: int): Set[AllocId] = idsOf(count)
+  pure def reqsOf(count: int): Set[ReqId] = idsOf(count)
+  pure def releasesOf(count: int): Set[ReleaseId] = idsOf(count)
+  pure def versionsOf(count: int): Set[VersionId] = idsOf(count)
 
   // String universe: literal lists.
   pure def workersOf: Set[WorkerId] = Set("w1", "w2")

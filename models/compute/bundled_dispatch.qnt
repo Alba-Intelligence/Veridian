@@ -349,7 +349,7 @@ module bundled_dispatch {
   action deepStep = {
     nondet w = WORKERS.oneOf()
     nondet n = NODES.oneOf()
-    nondet k = 1.to(12).oneOf()
+    nondet k = 1.to(12).oneOf()  // ordinal-ok: fault-selector roll 1..12, not an id or an attempt count
     any {
       takeBundle(w),
       workerStarts(w, n),
@@ -386,7 +386,11 @@ module bundled_dispatch {
   val oneRunning = WORKERS.forall(w =>
     assignedTo(w).filter(n => cpStarted.get(n)).size() <= 1)
 
+  // The node universe is the dense 0-based ids (D-121).
+  val universeDense = NODES == nodesOf(NODES.size())
+
   val safety = and {
+    universeDense,
     bundleWithinLimit, completeStaysComplete, committedOnce, assignedToLive,
     oneRunning,
   }
@@ -422,7 +426,7 @@ module bundled_dispatch {
       .then(workerFinishes("w1", 0))
       .then(receive("w1", 0))
       .then(declareLost("w1"))
-      .expect(nodeSt.get(0) == Queued and nodeSt.get(1) == Queued)
+      .expect(nodeSt.get(firstId) == Queued and nodeSt.get(1) == Queued)
       .then(takeBundle("w2"))
       .then(workerStarts("w2", 0))
       .then(receiveStarted("w2", 0))
@@ -447,7 +451,7 @@ module bundled_dispatch {
       .then(workerStarts("w1", 1))
       .then(receiveStarted("w1", 1))
       .then(computeTimeout("w1", 1))
-      .expect(nodeSt.get(0) == Queued and attempts.get(0) == 0 and attempts.get(1) == 1)
+      .expect(nodeSt.get(firstId) == Queued and attempts.get(firstId) == 0 and attempts.get(1) == 1)
       .then(takeBundle("w2"))
       .then(workerStarts("w2", 0))
       .then(receiveStarted("w2", 0))
@@ -465,7 +469,7 @@ module bundled_dispatch {
     init
       .then(takeBundle("w1"))
       .then(startTimeout("w1", 0))
-      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued)
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued)
 
   // A process exit with a running ticket counts that ticket only; the next
   // ticket of the bundle is requeued uncounted.
@@ -475,7 +479,7 @@ module bundled_dispatch {
       .then(workerStarts("w1", 0))
       .then(receiveStarted("w1", 0))
       .then(procDies("w1"))
-      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(0) == Queued
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(firstId) == Queued
               and nodeSt.get(1) == Queued and unattributedUncounted)
 
   // A process exit with nothing started counts an attempt against the ticket due next (the lowest).
@@ -483,7 +487,7 @@ module bundled_dispatch {
     init
       .then(takeBundle("w1"))
       .then(procDies("w1"))
-      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
               and unattributedUncounted)
 
   // A host loss with a running ticket counts that ticket only.
@@ -493,7 +497,7 @@ module bundled_dispatch {
       .then(workerStarts("w1", 0))
       .then(receiveStarted("w1", 0))
       .then(declareLost("w1"))
-      .expect(attempts.get(0) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
               and unattributedUncounted)
 
   // A host loss with nothing started counts no attempt: both tickets are requeued.
@@ -501,13 +505,14 @@ module bundled_dispatch {
     init
       .then(takeBundle("w1"))
       .then(declareLost("w1"))
-      .expect(attempts.get(0) == 0 and attempts.get(1) == 0 and nodeSt.get(0) == Queued
+      .expect(attempts.get(firstId) == 0 and attempts.get(1) == 0 and nodeSt.get(firstId) == Queued
               and nodeSt.get(1) == Queued and unattributedUncounted)
 }
 
 module dispatch_mutant_no_reap {
+  import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = Set(0, 1, 2, 3, 4),
+    NODES = nodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
@@ -518,8 +523,9 @@ module dispatch_mutant_no_reap {
 }
 
 module dispatch {
+  import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = Set(0, 1, 2, 3, 4),
+    NODES = nodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
@@ -530,8 +536,9 @@ module dispatch {
 }
 
 module dispatch_mutant_count_all {
+  import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = Set(0, 1, 2, 3, 4),
+    NODES = nodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,

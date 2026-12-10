@@ -137,6 +137,96 @@ in
     rm -f "$uni"
     echo "entities: clean"
 
+    # Ordinal lint (D-121, amended): ids are 0-based. A line is a violation unless
+    # it carries `// ordinal-ok: <reason>` (read from the original line). Rules:
+    # dotto: `.to(` outside entities (use idsOf); universe: a literal int Set for a
+    # registered universe, typed or not (use a builder); get0: `.get(0)`; tuple0:
+    # a tuple key `((0, ...))`, as in get((0, n)); map0: a Map key `Map(0 -> ...)`,
+    # `, 0 ->` or a line starting `0 ->`; field0:
+    # a record field `t: 0`; eqfirst: `id == 0|1` (and != >= <= < >) on an id-like
+    # name; mirror: `0 == id`, `1 <= id` and the other comparators. Id-like names:
+    # n h w node host alloc ticket t req r release version id key rel tid rid, and
+    # any camelCase name ending in Id or Key (nodeId, nextKey). Comments are stripped
+    # before matching. grep status 2 (error) fails the gate; status 1 (no match) is fine.
+    # Not seen: literal non-first ids (`== Set(1)`), other bare names (k, d, time),
+    # aliases (`val x = 0` then `x == id`), and ids built by arithmetic.
+    ordinal_lint() {
+      ol_bad=0
+      ol_wd="$(mktemp -d)" || return 2
+      ol_names='n|h|w|node|host|alloc|ticket|t|req|r|release|version|id|key|rel|tid|rid'
+      ol_id="(($ol_names)|[a-z][A-Za-z0-9]*(Id|Key))"
+      ol_b='(^|[^A-Za-z0-9_])'
+      ol_e='([^A-Za-z0-9_]|$)'
+      ol_n='([^0-9]|$)'
+      ol_cmp='(==|!=|>=|<=|<|>)'
+      ol_check() { # ol_check <rule> <ERE>: untagged matches in the comment-free $ol_f
+        ol_rc=0
+        grep -nE "$2" "$ol_wd/code" > "$ol_wd/hit" || ol_rc=$?
+        if [ "$ol_rc" -gt 1 ]; then echo "ordinal lint: grep failed (status $ol_rc) on $ol_f, rule $1"; return 2; fi
+        # FILENAME, not NR==FNR: with an empty tag file NR==FNR stays true for the
+        # hit file and every hit would be taken for a tag (no violation ever shown).
+        awk -F: 'FILENAME == ARGV[1] { tagged[$1] = 1; next } !($1 in tagged)' "$ol_wd/tag" "$ol_wd/hit" > "$ol_wd/viol"
+        if [ -s "$ol_wd/viol" ]; then sed "s|^|$ol_f:$1:|" "$ol_wd/viol"; ol_bad=1; fi
+        return 0
+      }
+      for ol_f in "$@"; do
+        sed 's://.*$::' "$ol_f" > "$ol_wd/code" || return 2
+        ol_rc=0
+        grep -nE 'ordinal-ok:' "$ol_f" > "$ol_wd/tag" || ol_rc=$?
+        if [ "$ol_rc" -gt 1 ]; then echo "ordinal lint: grep failed (status $ol_rc) on $ol_f"; return 2; fi
+        ol_check dotto '\.to\(' || return 2
+        ol_check universe '\b(HOSTS|ALLOCS|TICKETS|NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
+        ol_check get0 '\.get\([[:space:]]*0[[:space:]]*\)' || return 2
+        ol_check tuple0 '\(\([[:space:]]*0[[:space:]]*,' || return 2
+        ol_check map0 '(Map\(|,|^)[[:space:]]*0[[:space:]]*->' || return 2
+        ol_check field0 "$ol_b$ol_id[[:space:]]*:[[:space:]]*[01]$ol_n" || return 2
+        ol_check eqfirst "$ol_b$ol_id[[:space:]]*$ol_cmp[[:space:]]*[01]$ol_n" || return 2
+        ol_check mirror "$ol_b[01][[:space:]]*$ol_cmp[[:space:]]*$ol_id$ol_e" || return 2
+      done
+      rm -rf "$ol_wd"
+      return "$ol_bad"
+    }
+    # The gate: every model but entities (status 1 = violations, 2 = lint error).
+    # ol_status, not ol_rc: the function uses ol_rc inside and leaves it at 1.
+    ol_status=0
+    ordinal_lint $(ls models/*/*.qnt) || ol_status=$?
+    if [ "$ol_status" -ne 0 ]; then
+      echo "ordinal lint: failed (status $ol_status): violations above, or a lint error (0-based ids: idsOf, firstId, isFirst, NO_*)"; exit 1
+    fi
+    # Self-test: every rule class has a negative control that must be rejected
+    # with status 1 exactly (a lint error, status 2, must not count as a rejection),
+    # and a clean file with a comment and a tagged line must pass.
+    ol_tmp="$(mktemp -d)"
+    printf '%s\n' 'module dotto {' '  val U = 1.to(3)' '}' > "$ol_tmp/dotto.qnt"
+    printf '%s\n' 'module universe_typed {' '  pure val HOSTS: Set[HostId] = Set(1, 2)' '}' > "$ol_tmp/universe_typed.qnt"
+    printf '%s\n' 'module universe_plain {' '  const REQS = Set(1, 2, 3)' '}' > "$ol_tmp/universe_plain.qnt"
+    printf '%s\n' 'module get0 {' '  val g = st.get(0) > 0' '}' > "$ol_tmp/get0.qnt"
+    printf '%s\n' 'module tuple0 {' '  val s = stepSt.get((0, 1))' '}' > "$ol_tmp/tuple0.qnt"
+    printf '%s\n' 'module map0 {' '  val m = Map(0 -> 1)' '}' > "$ol_tmp/map0.qnt"
+    printf '%s\n' 'module field0 {' '  val x = { t: 0, h: NO_HOST }' '}' > "$ol_tmp/field0.qnt"
+    printf '%s\n' 'module eqfirst {' '  val isFirst = host == 1' '}' > "$ol_tmp/eqfirst.qnt"
+    printf '%s\n' 'module eqfirst_camel {' '  val f = nodeId == 1' '}' > "$ol_tmp/eqfirst_camel.qnt"
+    printf '%s\n' 'module mirror {' '  val f = 1 <= hostId' '}' > "$ol_tmp/mirror.qnt"
+    printf '%s\n' 'module clean {' '  val U = idsOf(3)' '  // a comment: nodeId == 1 and 1.to(3) are not code' '  val c = n == 0  // ordinal-ok: n is a count here, not an id' '}' > "$ol_tmp/clean.qnt"
+    ol_self() { # ol_self <file> <reject|pass>
+      ol_status=0; ordinal_lint "$1" > /dev/null || ol_status=$?
+      if [ "$2" = reject ] && [ "$ol_status" -ne 1 ]; then echo "ordinal lint self-test: $1 not rejected (status $ol_status)"; rm -rf "$ol_tmp"; exit 1; fi
+      if [ "$2" = pass ] && [ "$ol_status" -ne 0 ]; then echo "ordinal lint self-test: $1 not accepted (status $ol_status)"; rm -rf "$ol_tmp"; exit 1; fi
+    }
+    ol_self "$ol_tmp/dotto.qnt" reject
+    ol_self "$ol_tmp/universe_typed.qnt" reject
+    ol_self "$ol_tmp/universe_plain.qnt" reject
+    ol_self "$ol_tmp/get0.qnt" reject
+    ol_self "$ol_tmp/tuple0.qnt" reject
+    ol_self "$ol_tmp/map0.qnt" reject
+    ol_self "$ol_tmp/field0.qnt" reject
+    ol_self "$ol_tmp/eqfirst.qnt" reject
+    ol_self "$ol_tmp/eqfirst_camel.qnt" reject
+    ol_self "$ol_tmp/mirror.qnt" reject
+    ol_self "$ol_tmp/clean.qnt" pass
+    rm -rf "$ol_tmp"
+    echo "ordinal lint: clean; 11 self-test controls behaved (10 rejected, 1 accepted)"
+
     for m in models/entities.qnt models/*/*.qnt; do
       quint typecheck "$m"
     done

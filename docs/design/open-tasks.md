@@ -35,14 +35,18 @@ all positions), 03 run instants (Julia), 06 schedules, deadlines and escalation,
 ## 0-based ordinals: state it, enforce it (D-121, user 2026-12-11)
 
 Planned after the restructure lands; one small increment, cheap steps first.
+Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented on
+`worktree-ordinals-zero-based` and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
+bijection tests) are open; increment B covers the wire and persisted attempt numbers (D-121).
 1. State: D-121 (done), header of `models/entities.qnt`, policy doc, glossary entry
    "ordinal (0-based)" in `vocabulary.md`, a "conventions" section in
    `docs/design/worker-wire.md` listing every ordinal field as 0-based.
 2. Models: `firstId`, `lastOf(count)`, `isFirst(id)` in `entities.qnt`; no raw `.to(`
-   or `== 0` / `== 1` on an id outside `entities.qnt`; name the two `1.to(12)` attempt
-   ranges (`bundled_dispatch.qnt:352`, `dispatch_ledger.qnt:412`) so they cannot be
-   mistaken for id ranges; a universe invariant in each model (universe equals
-   `idsOf(size)`); lint in the entities gate with an allow tag; two negative controls
+   or `== 0` / `== 1` on an id outside `entities.qnt`; tag the two `1.to(12)` fault-selector
+   rolls (`bundled_dispatch.qnt:352`, `dispatch_ledger.qnt:412`) with `ordinal-ok`: they
+   roll a fault, they are neither ids nor attempt counts; a universe invariant (universe equals `idsOf(size)`) in each model whose universe is a
+   literal or an instance parameter (seven models; host_supply, dispatch_ledger and ledger_fence
+   build theirs in a pure val, so the invariant would be a tautology and is not added); lint in the entities gate with an allow tag; two negative controls
    that must fail the gate (a `1.to(n)` universe, `== 1` as first-entity test).
 3. Wire: shared golden JSON vectors read by Elixir and Julia, always including
    ordinal 0, each side asserting the first element maps to its own first slot;
@@ -54,6 +58,19 @@ Planned after the restructure lands; one small increment, cheap steps first.
    model id 0 maps to the first real entity created.
 First check which ordinals really cross the wire (the Julia scan so far covered
 19 of 34 files and found none; `worker-wire.md` mentions none).
+
+## Vocabulary rename of core concepts (D-123, user 2026-12-11), queued after ordinals
+
+Rename as one increment, like vocabulary steps 1 and 2 (table, one Haiku agent,
+independent audit against the table, gates, traces regenerated, never hand-edited):
+node to calculation node (`calc_node`, `calcNode`); the dispatcher's queue to work
+queue (dispatch queue until "ticket" becomes "work item", vocabulary group 1);
+ledger to calculation store (specs 02b/02c/07d, models `dispatch_ledger`,
+`ledger_fence`, `ledger.ex`, adapters, tests, file and module names, mutant names);
+result files named result store; worker defined in the glossary with host and
+allocation. Heavy: `ledger` appears in many file names, so plan the file renames
+(`git mv`) and the trace and fixture directory names together with the Veridian
+port. Sequence: after the 0-based ordinals increments A and B.
 
 ## Next increments after the vocabulary step 2 (D-120, 2026-12-10)
 

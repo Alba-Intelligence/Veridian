@@ -29,6 +29,50 @@ The gate is in `spec-check.nix` (`veridian-quint-check`): no `const` in
 `NAME: Set[Type]`. Instance, scenario and timing files import entities through
 their model.
 
+## Ordinals are 0-based (D-121, amended)
+
+Every dense id universe in a model is 0-based and built by `idsOf(count)` (or a
+typed builder such as `reqsOf(3)`), never a literal `Set(...)` and never `1.to(n)`.
+Instance files pass builder calls, e.g. `NODES = nodesOf(4)`.
+A `universeDense` invariant (universe equals `idsOf(size)`, in `safety`) exists only
+where the universe is a literal or an instance parameter: ephemeral_tier,
+shared_inputs, bundled_dispatch, calc_graph, release_gate, release_impact,
+scenario_register. host_supply, dispatch_ledger and ledger_fence build their
+universes with a builder in a `pure val`, so the invariant would be a tautology
+there and is not added.
+
+"None" is a named negative constant: `NO_HOST`, `NO_ALLOC`, `NO_TICKET`, `NO_NODE`,
+`NO_KEY` (all -1, entities.qnt) and `NO_RESULT` (calc_graph, -1). Zero is never
+"none". A first id is tested through `firstId`, `isFirst(id)` or `lastOf(count)`.
+Counts, attempts, epochs, times and fault-selector rolls are not ids; a line that
+the lint would flag but that is one of these carries `// ordinal-ok: <reason>`.
+Tags in use: the two fault rolls (`bundled_dispatch.qnt:352`,
+`dispatch_ledger.qnt:412`), and the literal id maps (`Map(0 -> ...)`: calc_graph
+INPUT, ephemeral_tier PRE, shared_inputs SHARED_INPUT_DEPS and NEEDS, host_supply
+ARRAY), 25 lines in all.
+
+The lint is `ordinal_lint` in the entities block of `spec-check.nix`. It strips
+comments before matching and reads the tag from the original line. It rejects an
+untagged: `.to(` outside `entities.qnt`; literal int `Set` for a registered
+universe, typed or not; `.get(0)`; tuple key `((0, ...))`; Map key `Map(0 ->`,
+`, 0 ->` or a line starting `0 ->`; record field `name: 0|1`; comparison
+`id ==|!=|>=|<=|<|> 0|1` and the mirrored `0|1 op id`. Id-like names: `n h w node
+host alloc ticket t req r release version id key rel tid rid`, plus any camelCase
+name ending in `Id` or `Key`. A grep error (status 2) fails the gate; no match
+(status 1) is normal. Its self-test has one negative control per rule class, each
+of which must be rejected with status 1, and a clean line with a comment and a tag
+which must pass.
+
+What the lint cannot see: a literal non-first id such as `== Set(1)`; a first id
+held in an alias (`val z = 0` then `x == z`); bare names outside the list (`k`, `d`,
+`time`), which are step ordinals or time by policy; ids built by arithmetic; a
+two-line comparison; and any name not in the list. Its patterns are checked by
+the self-test only for the listed forms.
+
+Request and version ids are 0-based. The INPUT and RESULT values of calc_graph are
+content (input versions, result hashes), not ids, and keep their values.
+`DAYS` in pnl_explain is calendar time and keeps its literal range.
+
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
 tickets, workers, results in flight, heartbeat loss declaration (including a
 false timeout), process death and one ledger transaction per bundle. A stop

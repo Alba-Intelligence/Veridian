@@ -164,4 +164,5 @@ are those of control frameworks.
 | **witness** (`notAllDone`, `notAllSettled`) | A property meant to be violated; its violation is an example run showing the protocol can finish. Planned: "reachability example". |
 | **ghost** variable | Bookkeeping used only by checks, not system state. Planned: "check-only variable". |
 | scenario / `*Test` | A scripted run with expected values at fixed points. |
+| **ordinal (0-based)** | A rank, sequence number or entity id counted from 0: the first is 0. Every id universe in `models/` is 0-based (`idsOf`); "none" is a named negative constant (`NO_HOST`, `NO_KEY`, ...), never 0 (D-121). Not "index" or "position" where an ordinal is meant. |
 | gate (CI) | `devenv shell -- veridian-spec-check`, which must pass before a commit touching `specs/` or `models/`. |

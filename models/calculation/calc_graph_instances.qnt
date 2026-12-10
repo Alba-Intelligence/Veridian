@@ -15,9 +15,10 @@
 // input but their A results are equal (early cutoff, one shared B node).
 
 module calc_graph_fixed {
+  import entities.* from "../entities"
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = "fixed"
@@ -25,9 +26,10 @@ module calc_graph_fixed {
 }
 
 module calc_graph_mutant_no_stampede {
+  import entities.* from "../entities"
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = "mutant_no_stampede"
@@ -35,9 +37,10 @@ module calc_graph_mutant_no_stampede {
 }
 
 module calc_graph_mutant_dup_remat {
+  import entities.* from "../entities"
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = "mutant_dup_remat"
@@ -45,9 +48,10 @@ module calc_graph_mutant_dup_remat {
 }
 
 module calc_graph_mutant_remat_broken {
+  import entities.* from "../entities"
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = "mutant_remat_broken"
@@ -55,9 +59,10 @@ module calc_graph_mutant_remat_broken {
 }
 
 module calc_graph_mutant_remat_lost {
+  import entities.* from "../entities"
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = "mutant_remat_lost"

@@ -84,7 +84,10 @@ defmodule Veridian.DispatcherReplayTest do
         DispatcherLedgerAdapter.replay_named(trace)
       end
 
-    assert error.message =~ ~r/after step \d+ \((declareLost|computeTimeout|startTimeout)\)/
+    # A process exit (procDies) is a worker stop too: it requeues reported tickets in
+    # the code (dispatch.ex worker_gone/4, mode :exit) and in the model (stopWith).
+    assert error.message =~
+             ~r/after step \d+ \((declareLost|computeTimeout|startTimeout|procDies)\)/
   end
 
   # Planted bug: a ledger that answers a count without counting the node. The

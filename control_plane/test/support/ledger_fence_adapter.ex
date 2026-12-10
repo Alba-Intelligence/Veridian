@@ -33,7 +33,7 @@ defmodule Veridian.Test.LedgerFenceAdapter do
 
   Keys are compared up to a bijection built by first appearance: the first code
   key a step shows is bound to the model key shown at that step, and later steps
-  must agree. `nil` is the model's 0. Not compared: `nextKey`, `restarts`, the
+  must agree. `nil` is the model's NO_KEY (-1). Not compared: `nextKey`, `restarts`, the
   timers, ids, result hashes, alerts and persisted start times.
   """
   import ExUnit.Assertions, only: [flunk: 1]

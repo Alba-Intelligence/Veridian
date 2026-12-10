@@ -13,8 +13,8 @@ run replyArrivalTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
-    .then(tick).then(heartbeat(0)).then(receiveHb({ h: 0, sent: 1 }))
-    .then(tick).then(tick).then(receiveAck({ h: 0, sent: 1 }))
+    .then(tick).then(heartbeat(0)).then(receiveHb({ h: firstId, sent: 1 }))
+    .then(tick).then(tick).then(receiveAck({ h: firstId, sent: 1 }))
     .then(tick).then(tick).then(tick)
     .expect(selfFenceFirst)
 }

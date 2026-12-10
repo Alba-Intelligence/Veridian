@@ -59,20 +59,21 @@ module ledger_fence_model {
   type Answer = | Applied | Replayed | Stale
 
   // kind: "release" (first dispatch), "count" (crash write), "commit"
-  // (success). next: the key of the requeued ticket (count only, else 0).
+  // (success). next: the key of the requeued ticket (count only, else NO_KEY).
+  // Keys are 0-based (D-121); NO_KEY is the named "no key", never 0.
   type Write = { kind: str, node: int, key: int, next: int }
-  pure val NOWRITE: Write = { kind: "none", node: -1, key: 0, next: 0 }
+  pure val NOWRITE: Write = { kind: "none", node: -1, key: NO_KEY, next: NO_KEY }
 
   // Ledger (kept across a restart).
   var status: int -> LedgerSt
   var attempts: int -> int
-  var key: int -> int                // dispatch_key of the node, 0 before any
+  var key: int -> int                // dispatch_key of the node, NO_KEY before any
   var nextKey: int                   // the key sequence: never reused
   var counts: int -> int            // ghost: crash counts applied, per ticket key
   var attributedStops: int -> int             // ghost: crash counts applied, per node
   // Dispatcher (lost on a restart).
   var phase: int -> Phase
-  var tkey: int -> int               // key of the node's ticket, 0 when none
+  var tkey: int -> int               // key of the node's ticket, NO_KEY when none
   var holder: int -> str             // worker running the ticket, "" when none
   var life: str -> Life
   var pend: Set[Write]               // writes whose reply was lost, to retry
@@ -135,12 +136,12 @@ module ledger_fence_model {
   action init = all {
     status' = NODES.mapBy(n => LPending),
     attempts' = NODES.mapBy(n => 0),
-    key' = NODES.mapBy(n => 0),
-    nextKey' = 1,
+    key' = NODES.mapBy(n => NO_KEY),
+    nextKey' = firstId,
     counts' = Map(),
     attributedStops' = NODES.mapBy(n => 0),
     phase' = NODES.mapBy(n => NoTicket),
-    tkey' = NODES.mapBy(n => 0),
+    tkey' = NODES.mapBy(n => NO_KEY),
     holder' = NODES.mapBy(n => ""),
     life' = WORKERS.mapBy(w => Idle),
     pend' = Set(),
@@ -172,7 +173,7 @@ module ledger_fence_model {
       attributedStops' = if (counted) attributedStops.set(n, attributedStops.get(n) + 1) else attributedStops,
       if (r == Ok) all {
         phase' = phase.set(n, if (keep) phase.get(n) else if (st2 == LComputing) Queued else NoTicket),
-        tkey' = tkey.set(n, if (st2 == LComputing) k2 else 0),
+        tkey' = tkey.set(n, if (st2 == LComputing) k2 else NO_KEY),
         holder' = holder.set(n, if (keep) holder.get(n) else ""),
         life' = if (not(oldRuns)) lifeBase
                 else lifeBase.set(w, if (freed and lifeBase.get(w) == Busy) Idle else Stopped),
@@ -196,7 +197,7 @@ module ledger_fence_model {
     phase.get(n) == NoTicket,
     not(pendingFor(n)),
     nextKey' = nextKey + 1,
-    evaluate({ kind: "release", node: n, key: nextKey, next: 0 }, r, life, pend),
+    evaluate({ kind: "release", node: n, key: nextKey, next: NO_KEY }, r, life, pend),
     restarts' = restarts,
   }
 
@@ -249,7 +250,7 @@ module ledger_fence_model {
       status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
       counts' = counts, attributedStops' = attributedStops,
       phase' = phase.set(n, if (status.get(n) == LComputing) Queued else NoTicket),
-      tkey' = tkey.set(n, if (status.get(n) == LComputing) key.get(n) else 0),
+      tkey' = tkey.set(n, if (status.get(n) == LComputing) key.get(n) else NO_KEY),
       holder' = holder.set(n, ""),
       pend' = pend.exclude(pc),
       restarts' = restarts,
@@ -321,7 +322,7 @@ module ledger_fence_model {
   action cpRestart = all {
     restarts < 1,
     phase' = NODES.mapBy(n => if (status.get(n) == LComputing) Queued else NoTicket),
-    tkey' = NODES.mapBy(n => if (status.get(n) == LComputing) key.get(n) else 0),
+    tkey' = NODES.mapBy(n => if (status.get(n) == LComputing) key.get(n) else NO_KEY),
     holder' = NODES.mapBy(n => ""),
     life' = WORKERS.mapBy(w => Idle),
     pend' = Set(),
@@ -397,11 +398,11 @@ module ledger_fence_model {
       .then(release(0, Ok))
       .then(take("w1", 0))
       .then(workerExits("w1", 0, LostCommitted))
-      .expect(attempts.get(0) == 2 and key.get(0) == 2 and phase.get(0) == Running
+      .expect(attempts.get(firstId) == 2 and key.get(firstId) == 1 and phase.get(firstId) == Running
               and pend.size() == 1)
-      .then(retry({ kind: "count", node: 0, key: 1, next: 2 }, Ok))
-      .expect(status.get(0) == LComputing and attempts.get(0) == 2 and replayed
-              and phase.get(0) == Queued and tkey.get(0) == 2 and pend == Set()
+      .then(retry({ kind: "count", node: firstId, key: firstId, next: 1 }, Ok))
+      .expect(status.get(firstId) == LComputing and attempts.get(firstId) == 2 and replayed
+              and phase.get(firstId) == Queued and tkey.get(firstId) == 1 and pend == Set()
               and safety)
 
   // Scenario: a timeout's crash write commits, the reply is lost, and the old
@@ -413,14 +414,14 @@ module ledger_fence_model {
       .then(release(0, Ok))
       .then(take("w1", 0))
       .then(timeout("w1", 0, LostCommitted))
-      .expect(key.get(0) == 2 and life.get("w1") == Busy and phase.get(0) == Running)
+      .expect(key.get(firstId) == 1 and life.get("w1") == Busy and phase.get(firstId) == Running)
       .then(report("w1", 0, Ok))
-      .expect(status.get(0) == LComputing and staleDiscarded and phase.get(0) == Queued
-              and tkey.get(0) == 2 and life.get("w1") == Stopped and pend == Set()
-              and attempts.get(0) == 2 and safety)
+      .expect(status.get(firstId) == LComputing and staleDiscarded and phase.get(firstId) == Queued
+              and tkey.get(firstId) == 1 and life.get("w1") == Stopped and pend == Set()
+              and attempts.get(firstId) == 2 and safety)
       .then(take("w2", 0))
       .then(report("w2", 0, Ok))
-      .expect(status.get(0) == LComplete and attempts.get(0) == 2 and safety)
+      .expect(status.get(firstId) == LComplete and attempts.get(firstId) == 2 and safety)
 
   // Scenario: the reply of a crash write is lost and the control plane restarts
   // before the retry: recovery finds the requeue in the ledger (bug g).
@@ -430,7 +431,7 @@ module ledger_fence_model {
       .then(take("w1", 0))
       .then(workerExits("w1", 0, LostCommitted))
       .then(cpRestart)
-      .expect(phase.get(0) == Queued and tkey.get(0) == 2 and attempts.get(0) == 2
+      .expect(phase.get(firstId) == Queued and tkey.get(firstId) == 1 and attempts.get(firstId) == 2
               and pend == Set() and safety)
 }
 

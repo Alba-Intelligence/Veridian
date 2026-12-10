@@ -108,6 +108,15 @@ A scenario run passes only when at least one scenario ran and none failed. A
 negative-control scenario passes only on a failed assertion (QNT508), not on
 any other error.
 
+The ordinal lint (D-121, amended) is part of the entities block of the same
+gate and has its own negative controls. It rejects, unless the line carries
+`// ordinal-ok: <reason>`: a `.to(` outside `entities.qnt`, a literal int `Set`
+as a registered universe (typed or not), a `== 0|1` style test on an id-like name
+(also mirrored, and camelCase names such as `nodeId`), a literal `.get(0)`, a tuple
+key `((0, ...))`, a Map key `Map(0 -> ...)`, and a record field `h: 0`. Comments
+are not matched. Its limits are in `models/README.md`. Counts, attempts, epochs, times and fault-selector rolls are
+the only reasons to tag a line.
+
 ## 5. Limits, stated plainly
 
 - The models are checked by random simulation (default 20000 runs per check),

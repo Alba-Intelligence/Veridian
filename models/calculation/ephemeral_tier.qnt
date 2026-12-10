@@ -181,7 +181,11 @@ module ephemeral_tier {
   // The tier is within the cap unless every ephemeral node is pinned.
   val capHolds = ephCount(st) <= CAP or not(NODES.exists(n => evictable(st, running, n)))
 
+  // The universe is the dense 0-based ids (D-121): an instance cannot use 1-based ids.
+  val universeDense = NODES == nodesOf(NODES.size())
+
   val safety = and {
+    universeDense,
     durablePrereqsDurable, durableUsesDurable, noDangling,
     runningNodePresent, durableStays, capHolds,
   }
@@ -191,57 +195,63 @@ module ephemeral_tier {
   val notPromoted = not(NODES.exists(n => wasDurable.get(n) and PRE.get(n).size() > 0))
 }
 
-// Nodes 1 and 3 have no prerequisite; 2 records 1, 4 records 2 and 3. The cap
-// of two makes eviction reachable.
+// Nodes 0 and 2 have no prerequisite; 1 records 0, 3 records 1 and 2 (0-based,
+// D-121). The cap of two makes eviction reachable.
 module tier {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = ""
   ).*
 }
 
 module tier_mutant_no_cascade {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = "no_cascade"
   ).*
 }
 
 module tier_mutant_no_promote {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = "no_promote"
   ).*
 }
 
 module tier_mutant_no_running_guard {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = "no_running_guard"
   ).*
 }
 
 module tier_mutant_no_dep_guard {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = "no_dep_guard"
   ).*
 }
 
 module tier_mutant_no_evict {
+  import entities.* from "../entities"
   import ephemeral_tier(
-    NODES = Set(1, 2, 3, 4),
-    PRE = Map(1 -> Set(), 2 -> Set(1), 3 -> Set(), 4 -> Set(2, 3)),
+    NODES = nodesOf(4),
+    PRE = Map(0 -> Set(), 1 -> Set(0), 2 -> Set(), 3 -> Set(1, 2)),  // ordinal-ok: literal node ids (0-based) of the prerequisite map
     CAP = 2,
     MUTANT = "no_evict"
   ).*

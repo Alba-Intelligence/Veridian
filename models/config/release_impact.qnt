@@ -208,7 +208,10 @@ module release_impact {
 
   val oneActive = RELEASES.filter(r => relSt.get(r) == Active).size() <= 1
 
-  val safety = and { gateHeldAtActivation, signerIndependent, noOpenAtSignOff, oneActive }
+  // The release universe is the dense 0-based ids (D-121).
+  val universeDense = RELEASES == releasesOf(RELEASES.size())
+
+  val safety = and { universeDense, gateHeldAtActivation, signerIndependent, noOpenAtSignOff, oneActive }
 
   // Witness, meant to be violated: a release that changes figures activates
   // after its impact run.
@@ -217,40 +220,45 @@ module release_impact {
 }
 
 module impact {
+  import entities.* from "../entities"
   import release_impact(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     USERS = Set("alice", "bob", "carol"),
     MUTANT = ""
   ).*
 }
 
 module impact_mutant_no_base_stale {
+  import entities.* from "../entities"
   import release_impact(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     USERS = Set("alice", "bob", "carol"),
     MUTANT = "no_base_stale"
   ).*
 }
 
 module impact_mutant_no_gate {
+  import entities.* from "../entities"
   import release_impact(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     USERS = Set("alice", "bob", "carol"),
     MUTANT = "no_gate"
   ).*
 }
 
 module impact_mutant_no_signer_check {
+  import entities.* from "../entities"
   import release_impact(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     USERS = Set("alice", "bob", "carol"),
     MUTANT = "no_signer_check"
   ).*
 }
 
 module impact_mutant_no_open_check {
+  import entities.* from "../entities"
   import release_impact(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     USERS = Set("alice", "bob", "carol"),
     MUTANT = "no_open_check"
   ).*

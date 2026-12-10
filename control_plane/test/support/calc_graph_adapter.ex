@@ -13,12 +13,14 @@ defmodule Veridian.Test.CalcGraphAdapter do
 
   alias Veridian.Graph
 
-  @reqs [1, 2, 3]
-  @input %{1 => 1, 2 => 2, 3 => 1}
+  # Model request ids are 0-based (D-121); the node ids in @input are not renumbered.
+  @reqs [0, 1, 2]
+  @input %{0 => 1, 1 => 2, 2 => 1}
   @result %{1 => 7, 2 => 7}
   @max_attempts 2
 
-  @nodes [1, 2, 107, 0]
+  # -1 is the model's NO_NODE (never 0: 0 is not a node here).
+  @nodes [1, 2, 107, -1]
   @steps for r <- @reqs, k <- [0, 1], do: {r, k}
 
   @spec init() :: Graph.t()
@@ -123,10 +125,10 @@ defmodule Veridian.Test.CalcGraphAdapter do
     %{
       "reqSt" => Map.new(@reqs, &{&1, get(g.requests, &1, :status, :no_req)}),
       "stepSt" => Map.new(@steps, &{&1, get(g.steps, &1, :status, :no_step)}),
-      "stepNode" => Map.new(@steps, &{&1, get(g.steps, &1, :node, nil) || 0}),
+      "stepNode" => Map.new(@steps, &{&1, get(g.steps, &1, :node, nil) || -1}),
       "nodeSt" => node_map(g, :status, :no_node),
       "attempts" => node_map(g, :attempts, 0),
-      "resultHash" => node_map(g, :result_hash, 0),
+      "resultHash" => node_map(g, :result_hash, -1),
       "reproducible" => node_map(g, :reproducible, true),
       "tier" => node_map(g, :tier, :no_payload),
       "rematInFlight" => node_map(g, :remat_in_flight, 0),
@@ -136,7 +138,7 @@ defmodule Veridian.Test.CalcGraphAdapter do
 
   defp node_map(g, field, default) do
     Map.new(@nodes, fn n ->
-      value = if n == 0, do: default, else: get(g.nodes, n, field, default)
+      value = if n == -1, do: default, else: get(g.nodes, n, field, default)
       {n, if(value == nil, do: default, else: value)}
     end)
   end

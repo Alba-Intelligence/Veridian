@@ -252,7 +252,11 @@ module release_gate {
       changes.get(r).size() > 0
     else true)
 
+  // The release universe is the dense 0-based ids (D-121).
+  val universeDense = RELEASES == releasesOf(RELEASES.size())
+
   val safety = and {
+    universeDense,
     oneActive, reviewedProduction, gateHeldAtActivation,
     validatorIndependent, reviewerIndependent, noGateRefusalWithoutChange,
   }
@@ -266,8 +270,9 @@ module release_gate {
 }
 
 module gate {
+  import entities.* from "../entities"
   import release_gate(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     MODELS = Set("m1", "m2"),
     USERS = Set("alice", "bob", "carol", "dave"),
     VALIDATORS = Set("bob", "carol", "dave"),
@@ -278,8 +283,9 @@ module gate {
 }
 
 module gate_mutant_all_models {
+  import entities.* from "../entities"
   import release_gate(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     MODELS = Set("m1", "m2"),
     USERS = Set("alice", "bob", "carol", "dave"),
     VALIDATORS = Set("bob", "carol", "dave"),
@@ -290,8 +296,9 @@ module gate_mutant_all_models {
 }
 
 module gate_mutant_no_gate {
+  import entities.* from "../entities"
   import release_gate(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     MODELS = Set("m1", "m2"),
     USERS = Set("alice", "bob", "carol", "dave"),
     VALIDATORS = Set("bob", "carol", "dave"),
@@ -302,8 +309,9 @@ module gate_mutant_no_gate {
 }
 
 module gate_mutant_no_supersede {
+  import entities.* from "../entities"
   import release_gate(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     MODELS = Set("m1", "m2"),
     USERS = Set("alice", "bob", "carol", "dave"),
     VALIDATORS = Set("bob", "carol", "dave"),
@@ -314,8 +322,9 @@ module gate_mutant_no_supersede {
 }
 
 module gate_mutant_no_review {
+  import entities.* from "../entities"
   import release_gate(
-    RELEASES = Set(1, 2),
+    RELEASES = releasesOf(2),
     MODELS = Set("m1", "m2"),
     USERS = Set("alice", "bob", "carol", "dave"),
     VALIDATORS = Set("bob", "carol", "dave"),

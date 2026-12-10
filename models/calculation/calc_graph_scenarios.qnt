@@ -3,15 +3,18 @@
 // Scenarios (quint test) and instances of the calculation-graph model
 // (calc_graph.qnt, spec 02). Random simulation does not reach the deeper
 // sequences, so each finding is replayed step by step. Instance: three
-// requests, A ids 1 and 2, both with result hash 7, so one shared B node 107.
+// requests with ids 0 to 2 (0-based, D-121). Their INPUT values 1 and 2 are input
+// versions, which are also the A node ids: content, not renumbered. Both A nodes
+// have result hash 7, so their B steps share one node, 107.
 // The scenarios run against the behaviour and against each negative control
 // (VARIANT); the gate says which control must fail which scenario.
 
 module calc_graph_scenarios {
+  import entities.* from "../entities"
   const WHICH: str
   import calc_graph(
-    REQS = Set(1, 2, 3),
-    INPUT = Map(1 -> 1, 2 -> 2, 3 -> 1),
+    REQS = reqsOf(3),
+    INPUT = Map(0 -> 1, 1 -> 2, 2 -> 1),  // ordinal-ok: literal request ids (0-based), keyed to input versions
     RESULT = Map(1 -> 7, 2 -> 7),
     MAX_ATTEMPTS = 2,
     VARIANT = WHICH
@@ -21,23 +24,23 @@ module calc_graph_scenarios {
     keepReq, keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // Request 1 runs to completion: its A node 1 and the shared B node 107.
+  // Request 0 runs to completion: its A node 1 and the shared B node 107.
   run firstRequest =
     init
-      .then(submit(1)).then(submit(2)).then(submit(3))
-      .then(bindNew(1, 0)).then(dispatch(1)).then(succeed(1)).then(stepDone(1, 0))
-      .then(bindNew(1, 1)).then(dispatch(107)).then(succeed(107)).then(stepDone(1, 1))
-      .then(requestFulfil(1))
+      .then(submit(0)).then(submit(1)).then(submit(2))
+      .then(bindNew(0, 0)).then(dispatch(1)).then(succeed(1)).then(stepDone(0, 0))
+      .then(bindNew(0, 1)).then(dispatch(107)).then(succeed(107)).then(stepDone(0, 1))
+      .then(requestFulfil(0))
 
-  // Early cutoff: request 2 has another input but the same A result, so its B
+  // Early cutoff: request 1 has another input but the same A result, so its B
   // step lands on node 107 (one node created) and is a memo hit.
   run earlyCutoffTest =
     firstRequest
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
-      .then(bindExisting(2, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
+      .then(bindExisting(1, 1))
       .then(all {
         assert(not(notEarlyCutoff) and created.get(107) == 1 and created.get(2) == 1
-          and stepSt.get((2, 1)) == Done),
+          and stepSt.get((1, 1)) == Done),
         unchangedAll,
       })
 
@@ -46,9 +49,9 @@ module calc_graph_scenarios {
   run purgedTwiceTest =
     firstRequest
       .then(cool(107)).then(purge(107))
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
-      .then(bindExisting(2, 1))
-      .then(bindExisting(3, 0)).then(bindExisting(3, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
+      .then(bindExisting(1, 1))
+      .then(bindExisting(2, 0)).then(bindExisting(2, 1))
       .then(all {
         assert(rematInFlight.get(107) == 1 and oneRematInFlight),
         unchangedAll,
@@ -61,13 +64,13 @@ module calc_graph_scenarios {
   run brokenNodeTest =
     firstRequest
       .then(cool(107)).then(purge(107))
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
-      .then(bindExisting(2, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
+      .then(bindExisting(1, 1))
       .then(rematAnswer(107, false))
-      .then(bindExisting(3, 0)).then(bindExisting(3, 1))
+      .then(bindExisting(2, 0)).then(bindExisting(2, 1))
       .then(all {
         assert(not(reproducible.get(107)) and noRematOnBroken
-          and stepSt.get((3, 1)) == Abandoned),
+          and stepSt.get((2, 1)) == Abandoned),
         unchangedAll,
       })
 
@@ -77,30 +80,30 @@ module calc_graph_scenarios {
   run lostRematTest =
     firstRequest
       .then(cool(107)).then(purge(107))
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
-      .then(bindExisting(2, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
+      .then(bindExisting(1, 1))
       .then(rematCrash(107))
       .then(all {
         assert(rematInFlight.get(107) == 1 and rematAttempts.get(107) == 2
-          and stepSt.get((2, 1)) == Running),
+          and stepSt.get((1, 1)) == Running),
         unchangedAll,
       })
       .then(rematCrash(107))
       .then(all {
-        assert(rematInFlight.get(107) == 0 and stepSt.get((2, 1)) == Abandoned
+        assert(rematInFlight.get(107) == 0 and stepSt.get((1, 1)) == Abandoned
           and reproducible.get(107) and tier.get(107) == Purged
           and nodeSt.get(107) == Complete and purgedWaiterHasRemat),
         unchangedAll,
       })
-      .then(bindExisting(3, 0)).then(bindExisting(3, 1))
+      .then(bindExisting(2, 0)).then(bindExisting(2, 1))
       .then(all {
         assert(rematInFlight.get(107) == 1 and rematAttempts.get(107) == 1
-          and stepSt.get((3, 1)) == Running),
+          and stepSt.get((2, 1)) == Running),
         unchangedAll,
       })
-      .then(rematAnswer(107, true)).then(stepDone(3, 1))
+      .then(rematAnswer(107, true)).then(stepDone(2, 1))
       .then(all {
-        assert(stepSt.get((3, 1)) == Done and tier.get(107) == Hot and safety),
+        assert(stepSt.get((2, 1)) == Done and tier.get(107) == Hot and safety),
         unchangedAll,
       })
 
@@ -110,8 +113,8 @@ module calc_graph_scenarios {
   run lostRematWaiterTest =
     firstRequest
       .then(cool(107)).then(purge(107))
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
-      .then(bindExisting(2, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
+      .then(bindExisting(1, 1))
       .then(rematCrash(107))
       .then(all { assert(purgedWaiterHasRemat), unchangedAll })
 
@@ -119,14 +122,14 @@ module calc_graph_scenarios {
   // another input is unaffected, and a failed request cancels its waiting step.
   run ringfenceTest =
     init
-      .then(submit(1)).then(submit(2))
-      .then(bindNew(1, 0)).then(dispatch(1)).then(reject(1))
-      .then(stepAbandon(1, 0)).then(requestFail(1)).then(stepCancel(1, 1))
-      .then(bindNew(2, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(2, 0))
+      .then(submit(0)).then(submit(1))
+      .then(bindNew(0, 0)).then(dispatch(1)).then(reject(1))
+      .then(stepAbandon(0, 0)).then(requestFail(0)).then(stepCancel(0, 1))
+      .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
       .then(all {
-        assert(stepSt.get((1, 0)) == Abandoned and stepSt.get((1, 1)) == Cancelled
-          and reqSt.get(1) == Unfulfilled and stepSt.get((2, 0)) == Done
-          and reqSt.get(2) == Open),
+        assert(stepSt.get((firstId, 0)) == Abandoned and stepSt.get((firstId, 1)) == Cancelled
+          and reqSt.get(firstId) == Unfulfilled and stepSt.get((1, 0)) == Done
+          and reqSt.get(1) == Open),
         unchangedAll,
       })
 
@@ -134,7 +137,7 @@ module calc_graph_scenarios {
   // limit the node fails.
   run retryTest =
     init
-      .then(submit(1)).then(bindNew(1, 0))
+      .then(submit(0)).then(bindNew(0, 0))
       .then(dispatch(1)).then(crash(1)).then(dispatch(1)).then(crash(1))
       .then(all {
         assert(nodeSt.get(1) == Failed and attempts.get(1) == 2),

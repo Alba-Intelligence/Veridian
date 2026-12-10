@@ -409,7 +409,7 @@ module dispatch_ledger_model {
   action deepStep = {
     nondet w = WORKERS.oneOf()
     nondet n = NODES.oneOf()
-    nondet k = 1.to(12).oneOf()
+    nondet k = 1.to(12).oneOf()  // ordinal-ok: fault-selector roll 1..12, not an id or an attempt count
     any {
       enqueue(n),
       refuseFresh(n),
@@ -494,7 +494,7 @@ module dispatch_ledger_model {
       .then(takeBundle("w2"))
       .then(started("w2"))
       .then(reportSuccess("w2", 1))
-      .expect(ledger.get(0) == LComplete and ledger.get(1) == LComplete and safety)
+      .expect(ledger.get(firstId) == LComplete and ledger.get(1) == LComplete and safety)
 
   // Scenario: a process exit with a running ticket counts that ticket only. Node
   // 0 was timed out and requeued; both nodes then sit in one bundle of w2; node 0
@@ -509,7 +509,7 @@ module dispatch_ledger_model {
       .then(takeBundle("w2"))
       .then(started("w2"))
       .then(workerExits("w2"))
-      .expect(ledger.get(0) == LFailed and phase.get(1) == Queued
+      .expect(ledger.get(firstId) == LFailed and phase.get(1) == Queued
               and attempts.get(1) == 1 and attributedStops.get(1) == 0 and safety)
 
   // Scenario: a host loss with nothing started counts no attempt; the one ticket
@@ -519,8 +519,8 @@ module dispatch_ledger_model {
       .then(enqueue(0))
       .then(takeBundle("w1"))
       .then(hostLost("w1"))
-      .expect(ledger.get(0) == LComputing and phase.get(0) == Queued
-              and attempts.get(0) == 1 and attributedStops.get(0) == 0 and safety)
+      .expect(ledger.get(firstId) == LComputing and phase.get(firstId) == Queued
+              and attempts.get(firstId) == 1 and attributedStops.get(firstId) == 0 and safety)
 
   // Scenario: a crash is counted and requeued, then the control plane restarts.
   // The restart queues the computing node again without a count: the attempt
@@ -531,10 +531,10 @@ module dispatch_ledger_model {
       .then(takeBundle("w1"))
       .then(started("w1"))
       .then(workerExits("w1"))
-      .expect(attempts.get(0) == 2 and attributedStops.get(0) == 1 and phase.get(0) == Queued)
+      .expect(attempts.get(firstId) == 2 and attributedStops.get(firstId) == 1 and phase.get(firstId) == Queued)
       .then(cpRestart)
-      .expect(ledger.get(0) == LComputing and phase.get(0) == Queued
-              and attempts.get(0) == 2 and attributedStops.get(0) == 1 and safety)
+      .expect(ledger.get(firstId) == LComputing and phase.get(firstId) == Queued
+              and attempts.get(firstId) == 2 and attributedStops.get(firstId) == 1 and safety)
 
   // D-104: a timeout's ledger write failed and is pending; the host is lost
   // before the retry. The pending write is completed, so its attributed ticket is counted.
@@ -544,7 +544,7 @@ module dispatch_ledger_model {
       .then(takeBundle("w1"))
       .then(timeoutWriteFails("w1"))
       .then(hostLost("w1"))
-      .expect(attempts.get(0) == 2 and attributedStops.get(0) == 1 and phase.get(0) == Queued
+      .expect(attempts.get(firstId) == 2 and attributedStops.get(firstId) == 1 and phase.get(firstId) == Queued
               and safety)
 }
 

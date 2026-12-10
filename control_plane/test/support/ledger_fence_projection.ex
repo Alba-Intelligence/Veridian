@@ -49,9 +49,9 @@ defmodule Veridian.Test.LedgerFenceProjection do
     end)
   end
 
-  defp bind(k, _label, nil, 0, rs), do: {k, rs}
+  defp bind(k, _label, nil, -1, rs), do: {k, rs}
   defp bind(k, label, nil, m, rs), do: {k, ["#{label}: model #{m}, code has no key" | rs]}
-  defp bind(k, label, r, 0, rs), do: {k, ["#{label}: code key #{r}, model 0" | rs]}
+  defp bind(k, label, r, -1, rs), do: {k, ["#{label}: code key #{r}, model no key (-1)" | rs]}
 
   defp bind(k, label, r, m, rs) do
     case {Map.fetch(k.to, r), Map.fetch(k.from, m)} do
@@ -88,7 +88,8 @@ defmodule Veridian.Test.LedgerFenceProjection do
     }
   end
 
-  defp translate(_to, nil), do: 0
+  # No key is the model's NO_KEY (-1), never 0 (D-121).
+  defp translate(_to, nil), do: -1
   defp translate(to, k), do: Map.get(to, k, {:unmapped, k})
 
   defp ledger_atom(status), do: :"l_#{status}"
