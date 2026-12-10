@@ -1,0 +1,429 @@
+-- allium: 3
+-- 07-julia-workers.allium
+
+-- Scope: How Julia compute workers are run, fed and isolated (D-001, D-018).
+-- Includes: worker processes under Elixir supervision, worker builds, the
+--   bounded job queue, assignment, results, crashes, memory limits, recycling,
+--   integrity of inputs and outputs, isolation and test doubles.
+-- Excludes:
+--   - What is computed (planning, pricing, FRTB): later specs.
+--   - Node lifecycle, retries and timeouts: 02-calculation-graph.allium.
+-- Dependencies: 01, 02, 05, 06 (RunCapacityNeeded).
+--
+-- Principles:
+--   - A worker is an OS process supervised by Elixir; it runs one job at a
+--     time (the jobs of a bundle run one after another, D-044). A crash,
+--     kill or lost host affects only the jobs of its bundle not yet
+--     committed (D-056), which the graph retries one by one; a timeout
+--     counts an attempt only against the job that timed out (D-094). Nothing else in Veridian
+--     is touched (ringfencing, D-001).
+--   - Workers are long-lived to avoid Julia start-up and compilation cost,
+--     but hold no state between jobs that could change a result.
+--   - Jobs and results travel as references plus content hashes, never as
+--     large in-band payloads (Arrow files in the object store, D-001).
+--     A result's hash identifies its value, not the file. A worker checks each
+--     prerequisite it reads against its hash; a file that is missing or does
+--     not match crashes the worker (the job is retried), it does not reject
+--     the calculation (default, D-108).
+--   - Julia canonicalises and hashes payloads and results (D-018); timestamps
+--     cross the boundary as Int64 microseconds UTC, dates as dates (D-015).
+--   - Nodes are the unit of memoization, audit and retry (D-037, D-039): a
+--     job is one whole graph node, never a single repricing; repricings
+--     inside a node are in-process loops. Dispatch, transfer and ledger costs
+--     are amortised by bundling many nodes into one worker round trip and one
+--     ledger transaction, not by making nodes larger (D-044): the laptop spike
+--     showed larger nodes recompute almost entirely when a few percent of
+--     trades change, while bundled per-position nodes do not.
+--   - Hosts come from the bank's HPC grid (D-037, Slurm assumed): Veridian
+--     asks Slurm for a long-running allocation, a host agent (BEAM node plus
+--     Julia worker pool on a precompiled system image) starts inside it and
+--     joins the cluster. Slurm supplies machines; it never schedules
+--     calculations. Static hosts may also join without an allocation.
+-- Split (D-070): 07-julia-workers holds contracts, worker builds, worker
+--   processes and tickets and the worker start-up rules; 07b-compute-hosts the
+--   host supply contract and host lifecycle; 07c-host-allocation grid
+--   allocations and scaling; 07d-job-dispatch the queue, assignment, bundles and
+--   worker death.
+
+use "../data/01-bitemporal-data.allium" as data
+use "../calculation/02-calculation-graph.allium" as graph
+use "../calculation/02c-payload-retention.allium" as ret
+use "../config/05-configuration-release.allium" as cfg
+use "../batch/06-batch-scheduling.allium" as batch
+use "./07b-compute-hosts.allium" as hosts
+use "./07d-job-dispatch.allium" as disp
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract WorkerIsolation {
+    run_job: (job_ref: String) -> String
+
+    @invariant NoAmbientInputs
+        -- A job reads only the input payloads named in its job description,
+        -- fetched by reference and verified against their content hashes.
+        -- No database access, no network beyond the object store, no system
+        -- clock, no environment variables affecting results.
+
+    @invariant NoCarriedState
+        -- Caches inside a worker are keyed by content hash only; a cache hit
+        -- returns exactly what recomputation would. Nothing else survives
+        -- from one job to the next.
+
+    @invariant OneJobAtATime
+        -- A worker process runs at most one job at any moment; the jobs of a
+        -- bundle run strictly one after another (D-044).
+
+    @invariant IntegrityChecked
+        -- An input whose fetched bytes do not match its content hash is an
+        -- infrastructure failure (retry), never silently used.
+
+    @invariant ResultWrittenBeforeReported
+        -- A worker reports success only after the result payload is durably
+        -- written at result_ref and atomically: a reader sees the whole payload
+        -- or none; result_hash is computed on the canonical form.
+}
+
+contract TestDoubles {
+    fake_store: (fixture_ref: String) -> String
+    fake_clock: (instant: Timestamp) -> Timestamp
+
+    @invariant SelfContainedTests
+        -- Every test (unit, regression, CI) runs from fixtures shipped with
+        -- the release: frozen inputs and expected outputs addressed by content
+        -- hash. No test reads platform data, which may be purged years later
+        -- (F-1).
+
+    @invariant ReplaceableBoundaries
+        -- Every boundary a worker crosses (object store, job channel, clock,
+        -- calendar data) can be replaced by a fake or mock in tests (Julia:
+        -- dispatch-based injection or Mocking.jl; Elixir: Mox).
+}
+
+contract JobGranularity {
+    run_node: (calc_id: String) -> String
+
+    @invariant NodeIsMemoUnit
+        -- A node is sized for memoization and audit, not to amortise dispatch:
+        -- one position in one perimeter for valuations and sensitivities, one
+        -- market object, one aggregation (D-039). A single repricing or a
+        -- single shock is never a node on its own (D-037); repricings inside
+        -- a node are in-process loops.
+
+    @invariant BundledDispatch
+        -- model: bundled_dispatch.takeBundle
+        -- Up to config.bundle_size ready nodes go to one worker in one message
+        -- and run one after another (D-044), in the order sent, each announced
+        -- when it starts (D-094). Each node keeps its own calc_id, memo lookup,
+        -- inputs, result payload, result hash, attempt count and completion; a
+        -- bundle is never a node and has no result of its own.
+
+    @invariant OrderedReports
+        -- model: bundled_dispatch.receive bundled_dispatch.receiveStarted
+        -- A worker's messages (started, result, rejection) reach the control
+        -- plane in the order it sent them: one ordered stream per worker
+        -- (D-094). An overtaking message would stop a healthy worker.
+
+    @invariant WorkerLinkNeverBlocks
+        -- The process that carries a worker's messages never waits on the
+        -- dispatcher: all it sends the dispatcher is asynchronous, in the
+        -- order received (OrderedReports). Only the dispatcher waits on a
+        -- worker link, and that wait is bounded: when it runs out, the
+        -- bundle counts as not delivered (BundleNotDelivered, 07d).
+        -- Checked by control_plane/test/veridian/architecture/call_graph_test.exs,
+        -- not by a model.
+
+    @invariant BatchedLedgerWrite
+        -- model: bundled_dispatch.commitBundle bundled_dispatch.committedOnce
+        -- The completions a bundle reports together are recorded in one
+        -- ledger transaction; a node counts as complete only when that
+        -- transaction commits (D-044). Until then a reported result is only
+        -- held by the ticket; if the worker is lost first, the reported
+        -- tickets are crashed like the held ones and the graph retries them,
+        -- so no reported node waits for a commit that cannot happen (D-056,
+        -- found by the model). A worker stopped for a timeout is different:
+        -- the tickets that did not time out return to the queue (D-094).
+
+    @invariant SharedObjectsCachedByContent
+        -- Objects derived from shared inputs (fitted and shocked curves) may
+        -- be cached inside a worker, keyed by content hash only, so that the
+        -- nodes of a bundle share them; a cache hit returns exactly what
+        -- recomputation would (NoCarriedState).
+
+    @invariant InJobParallelismOnly
+        -- Parallelism inside a job uses threads (Dagger.jl allowed) on the one
+        -- host, with a fixed reduction order (D-030). No Distributed.jl or
+        -- Dagger cluster mode across hosts: distribution is the graph's job.
+}
+
+-- Who computes which hash, and who decides what (D-081). Compute declares,
+-- control places: the Julia side defines the units of work and what each needs
+-- (the planner, D-020, D-077); the control plane decides where and when they
+-- run, moves their data and keeps the ledger. A hash is computed where its
+-- meaning is defined.
+contract HashOwnership {
+    content_hash_of: (content: Any, schema_ref: String) -> String
+
+    @invariant ContentHashedByCanonicalForm
+        -- The content_hash of an input version (01) is computed by the Julia
+        -- canonical form (D-075) under a named scheme (D-041), by an ingestion
+        -- job like any other calculation. Adapters, stewards and generators
+        -- pass content through it; the control plane records the hash and
+        -- never recomputes or alters it.
+
+    @invariant CalcIdByControlPlane
+        -- A node's calc_id (02) is computed by the control plane from the
+        -- model's code hash, the as_of, the input content hashes and the
+        -- prerequisite result hashes, without opening any payload: placement
+        -- and memo lookup need nothing else.
+
+    @invariant ResultHashedByProducer
+        -- A result_hash is computed by the worker that produced the result,
+        -- over the canonical form. It is checked by recomputation (02c), not
+        -- by the control plane, which does not read payloads.
+
+    @invariant MeaningNotBytes
+        -- A content or result hash identifies canonical meaning, not stored
+        -- bytes: two encodings of the same canonical content have one hash.
+        -- Corruption of stored bytes is detected by a separate checksum of
+        -- the storage layer.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- A compiled Julia environment (system image + manifest) that can run the
+-- models of one or more releases.
+entity WorkerBuild {
+    build_hash: String
+    julia_version: String
+    release: cfg/ConfigurationRelease
+    registered_at: Timestamp
+}
+
+entity WorkerProcess {
+    worker_ref: String
+    host: hosts/ComputeHost
+    build: WorkerBuild
+    identity: data/User
+    started_at: Timestamp
+    jobs_done: Integer
+    lifecycle: starting | idle | busy | draining | stopped
+    stopped_at: Timestamp when lifecycle = stopped
+    stop_reason: String when lifecycle = stopped
+    -- Since when a busy worker has owed its next "started" message (D-094):
+    -- set when a bundle is sent and at each report, cleared by a start.
+    awaiting_start_since: Timestamp?
+
+    transitions lifecycle {
+        starting -> idle
+        starting -> stopped
+        idle -> busy
+        idle -> draining
+        idle -> stopped
+        busy -> idle
+        busy -> draining
+        busy -> stopped
+        draining -> stopped
+        terminal: stopped
+    }
+
+    -- The bundle in hand: tickets assigned and not yet reported (D-044).
+    held: JobTicket with worker = this and phase = assigned
+
+    -- Reported by the worker, waiting for the bundle's ledger transaction
+    -- (D-056).
+    reported_pending: JobTicket with worker = this and phase = reported
+}
+
+-- A dispatched node, or a purged payload to recompute, waiting for or held by
+-- a worker. A recomputation runs the node again to rebuild its payload (02c).
+entity JobTicket {
+    node: graph/CalculationNode
+    purpose: computation | recomputation
+    payload: ret/ResultPayload? when purpose = recomputation
+    -- Fencing key (D-104): the node's dispatch_key, or the payload's remat_key
+    -- for a recomputation, when the ticket was made. Unique for ever, across
+    -- control-plane restarts; every ledger write about the ticket carries it.
+    key: Integer
+    priority: Integer
+    enqueued_at: Timestamp
+    phase: queued | assigned | reported | finished
+    worker: WorkerProcess when phase = assigned | reported | finished
+    -- When the worker said it started this ticket (D-094).
+    started_at: Timestamp? when phase = assigned
+    -- What the worker reported, kept until the bundle's transaction commits
+    -- (D-056).
+    outcome: succeeded | rejected when phase = reported
+    result_ref: String? when phase = reported
+    result_hash: String? when phase = reported
+    rejection_reason: String? when phase = reported
+
+    transitions phase {
+        queued -> assigned
+        assigned -> reported
+        assigned -> finished
+        assigned -> queued
+        reported -> finished
+        reported -> queued
+        terminal: finished
+    }
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    queue_capacity: Integer = 10_000
+    max_jobs_per_worker: Integer = 500
+    -- Nodes per worker round trip and ledger transaction (D-044). The spike
+    -- measured 25-400 with the same throughput; durable commits favour more.
+    bundle_size: Integer = 50
+    worker_memory_limit_mb: Integer = 16_384
+    worker_start_timeout: Duration = 2.minutes
+    -- Longest wait for the next "started" message of a busy worker, from the
+    -- sending of its bundle or its last report. It never scales with the bundle
+    -- size (D-094).
+    start_timeout: Duration = 1.minute
+    min_hosts: Integer = 1
+    max_hosts: Integer = 8
+    scale_out_factor: Integer = 2
+    walltime_drain_margin: Duration = 30.minutes
+    allocation_wait_alert: Duration = 15.minutes
+    -- Host liveness (D-045). The spike used a 1 s interval and a 5 s silence
+    -- threshold and noticed a frozen host after 4.7 s; both are tunable, not
+    -- measured optima. Timeout must be several intervals.
+    heartbeat_interval: Duration = 1.second
+    heartbeat_timeout: Duration = 5.seconds
+    -- Host self-fence (D-111 (4), D-112 (1)): a host with no heartbeat reply for
+    -- this long, counted from the send of the last answered heartbeat, fences
+    -- itself. Shorter than heartbeat_timeout, so the host fences before the
+    -- control plane declares it lost.
+    self_fence_timeout: Duration = 3.seconds
+    -- Grace after a control-plane start (D-116): a place still held by a host that
+    -- has not spoken since the start is freed when the grace ends (07d).
+    previous_run_grace: Duration = 30.seconds
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule RegisterWorkerBuild {
+    when: WorkerBuildPublished(publisher, build_hash, julia_version, release)
+    requires: data/permitted(publisher, "worker.build", release.tag)
+    requires: release.status in {received, active}
+    requires: not exists WorkerBuild{build_hash: build_hash}
+    ensures: WorkerBuild.created(
+        build_hash: build_hash,
+        julia_version: julia_version,
+        release: release,
+        registered_at: now
+    )
+}
+
+-- The host's supervisor starts processes; a new one replaces any that stopped.
+rule WorkerStarts {
+    when: hosts/WorkerSpawned(supervisor, worker_ref, host, build, identity)
+    requires: data/permitted(supervisor, "worker.spawn", build.build_hash)
+    requires: host.presence = serving
+    requires: host.live_workers.count < host.max_workers
+    ensures: WorkerProcess.created(
+        worker_ref: worker_ref,
+        host: host,
+        build: build,
+        identity: identity,
+        started_at: now,
+        jobs_done: 0,
+        lifecycle: starting
+    )
+}
+
+rule WorkerBecomesReady {
+    when: disp/WorkerReady(reporter, worker)
+    requires: worker.identity = reporter
+    requires: worker.lifecycle = starting
+    ensures: worker.lifecycle = idle
+}
+
+rule WorkerFailsToStart {
+    when: worker: WorkerProcess.started_at + config.worker_start_timeout <= now
+    requires: worker.lifecycle = starting
+    ensures:
+        worker.lifecycle = stopped
+        worker.stopped_at = now
+        worker.stop_reason = "start timeout"
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor JuliaWorker {
+    identified_by: data/User
+}
+
+actor BuildPublisher {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface BuildPublication {
+    facing publisher: BuildPublisher
+
+    provides:
+        WorkerBuildPublished(publisher, build_hash, julia_version, release)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- hosts_for_workers(workers): hosts needed for that many workers, from each
+-- host's max_workers. A host that has drained, been preempted or been lost
+-- before the cut-off is not replaced by this rule: the late alert covers it.
+-- environment_of(worker): the graph/RunEnvironment of a worker process (D-064):
+-- its build hash and Julia version, the build's release, the threads per job
+-- and the version of the fixed reduction order the host runs. Identical content
+-- gives the same entity, so environments compare by identity.
+-- log_tail(worker): the last lines of the worker's error output kept by its
+-- supervisor, or null when it has none.
+-- recomputation_priority(): the priority of a recomputation ticket (D-030: below
+-- interactive requests, above development).
+-- queued_count(), priority_of(node), next_tickets_for(build, limit): queue
+-- black boxes; next_tickets_for returns up to `limit` queued tickets in
+-- priority order that the build can run, and, when the plan has shared layers,
+-- only those the worker's host is warm for (02e SharedInputAwareDispatch).
+-- next_to_start(worker): the assigned ticket the worker runs next, in the order
+-- next_tickets_for returned.
+-- A ticket is requeued (assigned or reported -> queued) when a build is withdrawn
+-- while a job waits, or when its worker is stopped for another ticket's timeout
+-- (D-094). The graph's attempt count is unchanged; the attempt log closes the
+-- earlier attempt as "requeued" at the next assignment.
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- Resolved (D-030): priority regulatory EOD > interactive requests >
+-- recomputation of purged results > development; production sandbox =
+-- network policy + system-call filter, development = network policy only;
+-- elastic BEAM-native hosts, no GPU in v1; multithreading inside a job only
+-- with a fixed reduction order, tested for identical output.
+-- Resolved (D-090): sandbox jobs (31) queue below development; their workers
+-- run with the production restrictions (network policy and system-call
+-- filter) and no credentials.
+-- Resolved (D-037): hosts come from the bank's grid as Slurm allocations
+-- (simulated Slurm on laptops; cheap cloud Slurm later); jobs are coarse.
+-- Resolved (D-039): regulatory EOD capacity is requested with a higher
+-- Slurm quality of service; grid hosts join over Erlang distribution with
+-- TLS on fixed ports, falling back to an outbound-only host agent where the
+-- bank's firewall forbids inbound ports; the EOD peak is requested as a
+-- batch of hosts (Slurm job array), other demand one host at a time.
+-- Resolved (D-056): a node succeeds only at the bundle commit, and a lost worker has its reported-but-uncommitted tickets crashed (found by the Quint model, models/README.md).

@@ -1,7 +1,7 @@
 defmodule Veridian.Graph do
   @moduledoc """
   The calculation graph's ledger rules as a pure state machine (spec 02, 02b,
-  02c; model `models/calc_graph.qnt`, D-061, D-062, D-063).
+  02c; model `models/calculation/calc_graph.qnt`, D-061, D-062, D-063).
 
   State is plain data and every function is one **atomic ledger step**: it
   returns `{:ok, new_state}` or `{:error, reason}` and never touches a

@@ -43,11 +43,22 @@ in
   scripts.veridian-quint-check.exec = ''
     set -eu
     runs="''${VERIDIAN_QUINT_RUNS:-20000}"
-    # run <model file> <instance> <property> [quint flags]: succeeds when no
+    # model_path <stem>: the model file for a stem, in its group directory
+    # (models/<group>/<stem>.qnt, D-120); entities lives at the models root.
+    model_path() {
+      if [ "$1" = entities ]; then echo models/entities.qnt; return 0; fi
+      set -- models/*/"$1".qnt
+      if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+        echo "no unique model file for $1" >&2; return 1
+      fi
+      echo "$1"
+    }
+    # run <model stem> <instance> <property> [quint flags]: succeeds when no
     # violation is found.
     run() {
       model="$1" instance="$2" property="$3"; shift 3
-      quint run "models/$model.qnt" --main="$instance" --invariant="$property" \
+      file="$(model_path "$model")"
+      quint run "$file" --main="$instance" --invariant="$property" \
         --max-samples="$runs" --max-steps=60 --verbosity=1 "$@"
     }
     # must_hold / must_fail: the second is a negative control or a witness.
@@ -69,9 +80,9 @@ in
     # scenario runs and none fails. quint test exits 0 when --match selects
     # nothing, so a renamed scenario must not read as a pass.
     must_pass_tests() {
-      file="$1" main="$2"; shift 2
+      file="$(model_path "$1")" main="$2"; shift 2
       status=0
-      log="$(quint test "models/$file.qnt" --main="$main" "$@" 2>&1)" || status=$?
+      log="$(quint test "$file" --main="$main" "$@" 2>&1)" || status=$?
       echo "$log"
       if [ "$status" -ne 0 ] || ! echo "$log" | grep -qE '[1-9][0-9]* passing'; then
         echo "FAILED: scenarios must run and pass in $main $*"; exit 1
@@ -80,7 +91,7 @@ in
     # must_fail_test <model file> <instance> <scenario>: the scenario must run
     # and fail on an assertion (QNT508), not for any other reason.
     must_fail_test() {
-      if log="$(quint test "models/$1.qnt" --main="$2" --match="$3" 2>&1)"; then
+      if log="$(quint test "$(model_path "$1")" --main="$2" --match="$3" 2>&1)"; then
         echo "UNEXPECTED: scenario $3 passes in $2"; exit 1
       fi
       if echo "$log" | grep -q "::$3 failed" && echo "$log" | grep -q QNT508; then
@@ -103,8 +114,7 @@ in
     uni="$(mktemp)"
     sed -n 's%^// universe: \([A-Z_]*\) \([A-Za-z]*\)$%\1 \2%p' "$ent" > "$uni"
     if [ ! -s "$uni" ]; then echo "entities: no universe registry in $ent"; exit 1; fi
-    for m in models/*.qnt; do
-      [ "$m" = "$ent" ] && continue
+    for m in models/*/*.qnt; do
       for t in $ent_types; do
         if grep -Eq "^[[:space:]]*type $t([[:space:]=]|\$)" "$m"; then
           echo "entities: $m redefines the entity type $t"; exit 1
@@ -112,8 +122,8 @@ in
       done
     done
     for name in $entities_migrated; do
-      m="models/$name.qnt"
-      if ! grep -Eq '^[[:space:]]*import entities\.\* from "\./entities"' "$m"; then
+      m="$(model_path "$name")"
+      if ! grep -Eq '^[[:space:]]*import entities\.\* from "\.\./entities"' "$m"; then
         echo "entities: $m does not import entities"; exit 1
       fi
       while read -r u t; do
@@ -127,7 +137,7 @@ in
     rm -f "$uni"
     echo "entities: clean"
 
-    for m in models/*.qnt; do
+    for m in models/entities.qnt models/*/*.qnt; do
       quint typecheck "$m"
     done
 
@@ -330,11 +340,20 @@ in
   # the model checks.
   scripts.veridian-spec-check.exec = ''
     set -eu
+    # Layout (D-120): specs and models sit in group directories, and each
+    # stem (file name without directory) is used once.
+    loose="$(ls specs/*.allium models/*.qnt 2>/dev/null | grep -v '^models/entities\.qnt$' || true)"
+    if [ -n "$loose" ]; then
+      echo "layout: spec or model outside its group directory:"; echo "$loose"; exit 1
+    fi
+    dupes="$(ls specs/*/*.allium models/*/*.qnt models/entities.qnt | sed 's#.*/##; s#\.[a-z]*$##' | sort | uniq -d)"
+    if [ -n "$dupes" ]; then echo "layout: stem used twice: $dupes"; exit 1; fi
     out="$(mktemp)"
-    allium check specs/*.allium > "$out" || true
+    # All specs in one call: a use across groups resolves only within it.
+    allium check specs/*/*.allium > "$out" || true
     # The exit code is also non-zero for warnings, so require one result per
     # spec file: a crash must not read as "no errors".
-    set -- specs/*.allium
+    set -- specs/*/*.allium
     if [ "$(grep -c '"spec_file"' "$out")" -ne "$#" ]; then
       echo "allium check: not every spec was checked, see $out"; exit 1
     fi

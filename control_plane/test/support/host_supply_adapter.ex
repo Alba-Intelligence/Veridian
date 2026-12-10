@@ -1,6 +1,6 @@
 defmodule Veridian.Test.HostSupplyAdapter do
   @moduledoc """
-  Replays the traces of `models/host_supply.qnt` through the real
+  Replays the traces of `models/compute/host_supply.qnt` through the real
   `Veridian.Host.Monitor`, `Heartbeat`, `Agent` and `Supervisor` (policy section
   7, D-059). Test support, not production code. Needs no database.
 
@@ -74,7 +74,7 @@ defmodule Veridian.Test.HostSupplyAdapter do
   @doc """
   Replays a trace. Random traces (ITF with `actionTaken`) and scenario traces
   (pass `scenario: name`: the actions come from the `.then` chain of that run in
-  `models/host_supply_scenarios.qnt`, one per state after `init`).
+  `models/compute/host_supply_scenarios.qnt`, one per state after `init`).
 
   Returns `{:ok, report}` with `replayed` (the action names performed),
   `skipped` (name => count of not-replayable steps that changed nothing compared)

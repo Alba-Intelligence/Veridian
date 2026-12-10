@@ -2,7 +2,7 @@ defmodule Veridian.Test.LedgerFenceProjection do
   @moduledoc """
   The projection of the code's state that `Veridian.Test.LedgerFenceAdapter`
   compares with a model state after each step (D-104, the variables of
-  `models/ledger_fence.qnt`). Test support.
+  `models/compute/ledger_fence.qnt`). Test support.
 
   `project/2` gives the code's values in the model's shape; code keys are
   translated through `to` (the first-appearance binding, see `bind_keys/3`).

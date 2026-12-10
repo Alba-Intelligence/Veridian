@@ -1,7 +1,7 @@
 defmodule Veridian.Dispatch do
   @moduledoc """
   The control plane's job dispatch as a pure state machine (spec 07d, 07; model
-  `models/bundled_dispatch.qnt`, D-044, D-045, D-056, D-092, D-094).
+  `models/compute/bundled_dispatch.qnt`, D-044, D-045, D-056, D-092, D-094).
 
   State is plain data. Every function returns `{:ok, new}`, `{:error, reason}`,
   or, for a late or duplicate report, `{:ignored, state}`. None touches a

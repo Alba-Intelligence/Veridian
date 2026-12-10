@@ -116,12 +116,12 @@ read model; the tags in the repository stay authoritative.
 
 ## Reading path
 
-1. `specs/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
-2. `specs/05-configuration-release.allium` and
-   `specs/21-model-risk-management.allium`: release control and model validation.
-3. `specs/02-calculation-graph.allium`: the memoization ledger.
-4. `specs/07-julia-workers.allium`: workers, bundles, host supply.
-5. `specs/11-frtb-sa.allium` and `specs/22-simplified-standardised-approach.allium`:
+1. `specs/access/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
+2. `specs/config/05-configuration-release.allium` and
+   `specs/model-risk/21-model-risk-management.allium`: release control and model validation.
+3. `specs/calculation/02-calculation-graph.allium`: the memoization ledger.
+4. `specs/compute/07-julia-workers.allium`: workers, bundles, host supply.
+5. `specs/regulatory/11-frtb-sa.allium` and `specs/regulatory/22-simplified-standardised-approach.allium`:
    regulatory calculations.
 6. `models/README.md`: what each model covers and what it does not.
 7. `docs/design/decisions.md`: the decision log, with the reasoning.
@@ -132,7 +132,7 @@ one is out of date.
 
 Large specs are split into parts that sit beside the main file and share its
 number: `02-calculation-graph.allium` is continued in `02b-node-execution`,
-`02c-payload-retention`, `02d-attempts-and-inspection` and `02e-shared-layers`,
+`02c-payload-retention`, `02d-attempts-and-inspection` and `02e-shared-inputs`,
 and likewise for 01, 04, 06, 07, 10, 13, 19, 20, 21, 25 and 26. Read the main
 file first.
 
@@ -158,7 +158,7 @@ alone gives spurious unresolved-reference warnings.
 | `control_plane/` | The Elixir control plane so far: the calculation-graph ledger in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 
 The ledger's rules are a pure state machine that replays the traces of
-`models/calc_graph.qnt` step for step, against the real database as well;
+`models/calculation/calc_graph.qnt` step for step, against the real database as well;
 traces of the dispatch models are replayed through the real dispatcher;
 property tests check bundled operations against the same machine; and every
 database constraint names the model property, model type or spec construct it

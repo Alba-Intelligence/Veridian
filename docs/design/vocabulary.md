@@ -7,7 +7,7 @@ the files today and what it means there. A **bold** entry names a term another
 audience misreads; the last column of `vocabulary-audit.md` lists the planned
 rewording. New terms add a line here and in the file's `Vocabulary:` block.
 
-Sources: `models/*.qnt` read in full on 2026-12-09. Meanings are those the files
+Sources: `models/*/*.qnt` read in full on 2026-12-09. Meanings are those the files
 state; where a file does not define a term it is marked *undefined in file*.
 
 ## A. Finance, risk and quant reviewers

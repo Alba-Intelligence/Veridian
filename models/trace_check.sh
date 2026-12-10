@@ -15,7 +15,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 : > "$tmp/allium"
-for f in "$root"/specs/*.allium; do
+for f in "$root"/specs/*/*.allium; do
   awk -v spec="$(basename "$f" .allium)" '
     /^[[:space:]]*(@invariant|rule|invariant)[[:space:]]+[A-Za-z0-9_]+/ {
       for (i = 1; i <= NF; i++)
@@ -36,7 +36,7 @@ done
 sort -u "$tmp/allium" -o "$tmp/allium"
 
 : > "$tmp/quint"
-for f in "$root"/models/*.qnt; do
+for f in "$root"/models/*/*.qnt "$root"/models/entities.qnt; do
   awk -v mod="$(basename "$f" .qnt)" '
     /^[[:space:]]*\/\/ spec:/ {
       line = $0; sub(/^[[:space:]]*\/\/ spec:[[:space:]]*/, "", line)
@@ -75,7 +75,7 @@ fi
 # Coverage information (does not fail): constructs of a modelled spec that
 # carry no model tag are not covered by any model.
 for spec in $(cut -d'#' -f1 "$tmp/allium" | sort -u); do
-  total="$(grep -cE '^[[:space:]]*(@invariant|rule|invariant)[[:space:]]+[A-Za-z0-9_]+' "$root/specs/$spec.allium")"
+  total="$(grep -cE '^[[:space:]]*(@invariant|rule|invariant)[[:space:]]+[A-Za-z0-9_]+' "$root/specs/"*/"$spec.allium")"
   traced="$(grep "^$spec#" "$tmp/allium" | cut -d' ' -f1 | sort -u | wc -l | tr -d ' ')"
   echo "$spec: $traced of $total rules and invariants traced to a model"
 done

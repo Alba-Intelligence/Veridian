@@ -15,16 +15,23 @@ defmodule Veridian.Test.Traces do
 
   defp wildcard(pattern), do: @dir |> Path.join(pattern) |> Path.wildcard() |> Enum.sort()
 
-  @doc "Hash of the model files now (and entities.qnt, D-117); the traces are valid for exactly these."
-  def current_models_hash do
-    Path.expand("../../../models", __DIR__)
-    |> Path.join("{calc_graph*,entities}.qnt")
-    |> Path.wildcard()
+  # Model files under models/, by path relative to it (D-120). The same lists, in
+  # the same bytewise order, as code-check.nix hashes; entities.qnt is D-117.
+  @calc_graph_models ~w(calculation/calc_graph.qnt calculation/calc_graph_instances.qnt
+                        calculation/calc_graph_scenarios.qnt entities.qnt)
+
+  defp models_hash(files) do
+    root = Path.expand("../../../models", __DIR__)
+
+    files
     |> Enum.sort()
-    |> Enum.map_join(&File.read!/1)
+    |> Enum.map_join(&File.read!(Path.join(root, &1)))
     |> then(&:crypto.hash(:sha256, &1))
     |> Base.encode16(case: :lower)
   end
+
+  @doc "Hash of the model files now (and entities.qnt, D-117); the traces are valid for exactly these."
+  def current_models_hash, do: models_hash(@calc_graph_models)
 
   def recorded_models_hash do
     @dir |> Path.join("calc_graph.models.sha256") |> File.read!() |> String.trim()
@@ -40,15 +47,7 @@ defmodule Veridian.Test.Traces do
   def dispatch_scenarios, do: wildcard("bundled_dispatch_scenarios/*.itf.json")
 
   @doc "Hash of the dispatch model file and entities.qnt now (D-117); the dispatch traces are valid for exactly these."
-  def current_dispatch_models_hash do
-    Path.expand("../../../models", __DIR__)
-    |> Path.join("{bundled_dispatch,entities}.qnt")
-    |> Path.wildcard()
-    |> Enum.sort()
-    |> Enum.map_join(&File.read!/1)
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
-  end
+  def current_dispatch_models_hash, do: models_hash(~w(compute/bundled_dispatch.qnt entities.qnt))
 
   def recorded_dispatch_models_hash do
     @dir |> Path.join("bundled_dispatch.models.sha256") |> File.read!() |> String.trim()
@@ -79,26 +78,19 @@ defmodule Veridian.Test.Traces do
   end
 
   @doc "Hash of the host_supply model file and entities.qnt now; the host_supply traces are valid for exactly these."
-  def current_host_supply_models_hash do
-    Path.expand("../../../models", __DIR__)
-    |> Path.join("{host_supply,host_supply_scenarios,entities}.qnt")
-    |> Path.wildcard()
-    |> Enum.sort()
-    |> Enum.map_join(&File.read!/1)
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
-  end
+  def current_host_supply_models_hash,
+    do: models_hash(~w(compute/host_supply.qnt compute/host_supply_scenarios.qnt entities.qnt))
 
   def recorded_host_supply_models_hash do
     @dir |> Path.join("host_supply.models.sha256") |> File.read!() |> String.trim()
   end
 
   @doc """
-  The `.then(...)` actions of a run of `models/host_supply_scenarios.qnt`, in
+  The `.then(...)` actions of a run of `models/compute/host_supply_scenarios.qnt`, in
   order, as `{action, [int_args]}`.
   """
   def scenario_actions(name) do
-    src = File.read!(Path.expand("../../../models/host_supply_scenarios.qnt", __DIR__))
+    src = File.read!(Path.expand("../../../models/compute/host_supply_scenarios.qnt", __DIR__))
 
     [_, block] = Regex.run(~r/^run #{name} =(.*?)(?=^run |\z)/ms, src)
 

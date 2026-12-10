@@ -1,6 +1,6 @@
 defmodule Veridian.DispatchReplayTest do
   @moduledoc """
-  Replays Quint traces of `models/bundled_dispatch.qnt` (instance `dispatch`)
+  Replays Quint traces of `models/compute/bundled_dispatch.qnt` (instance `dispatch`)
   against `Veridian.Dispatch` (policy section 7, D-059). After every step the
   model's state must equal the projection of the real state; a difference is a
   finding, not a test to adjust.
@@ -20,7 +20,7 @@ defmodule Veridian.DispatchReplayTest do
 
   test "traces were written from the current model file" do
     assert Traces.current_dispatch_models_hash() == Traces.recorded_dispatch_models_hash(),
-           "models/bundled_dispatch.qnt changed since the traces were written; run veridian-traces"
+           "models/compute/bundled_dispatch.qnt changed since the traces were written; run veridian-traces"
   end
 
   for trace <- Traces.dispatch_traces() do

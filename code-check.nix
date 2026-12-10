@@ -138,11 +138,11 @@ in
     out=control_plane/fixtures/traces
     mkdir -p "$out/calc_graph" "$out/calc_graph_scenarios"
     find "$out/calc_graph" "$out/calc_graph_scenarios" -name '*.itf.json' -delete
-    quint run models/calc_graph_instances.qnt --main=calc_graph_fixed \
+    quint run models/calculation/calc_graph_instances.qnt --main=calc_graph_fixed \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261120 \
       --out-itf="$out/calc_graph/trace_{seq}.itf.json" --mbt > /dev/null
     tmp="$(mktemp -d)"
-    quint test models/calc_graph_scenarios.qnt --main=calc_graph_fixed \
+    quint test models/calculation/calc_graph_scenarios.qnt --main=calc_graph_fixed \
       --out-itf="$tmp/{test}.itf.json" > /dev/null
     for f in "$tmp"/*.itf.json; do
       n="''${f##*::}"
@@ -151,7 +151,7 @@ in
     rm -r "$tmp"
     # The traces are valid for exactly these model files; a test compares.
     # Bytewise file order, as the test sorts them (the shell glob is locale-sorted).
-    ls models/calc_graph*.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+    ls models/calculation/calc_graph*.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/calc_graph.models.sha256"
     # Dispatch (D-044, D-056, D-092): random runs of the bundled model, and one
     # violating run of the mutant that drops the reaping of reported tickets.
@@ -161,10 +161,10 @@ in
     mout="$out/bundled_dispatch_mutant"
     mkdir -p "$dout" "$mout"
     find "$dout" "$mout" -name '*.itf.json' -delete
-    quint run models/bundled_dispatch.qnt --main=dispatch \
+    quint run models/compute/bundled_dispatch.qnt --main=dispatch \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261201 \
       --out-itf="$dout/trace_{seq}.itf.json" --mbt > /dev/null
-    if log="$(quint run models/bundled_dispatch.qnt --main=dispatch_mutant_no_reap \
+    if log="$(quint run models/compute/bundled_dispatch.qnt --main=dispatch_mutant_no_reap \
       --step=deepStep --invariant=noOrphanedReport --max-steps=40 --max-samples=20000 --seed=222 \
       --out-itf="$mout/trace_{seq}.itf.json" --mbt 2>&1)"; then
       echo "UNEXPECTED: no violation in the dispatch mutant" >&2
@@ -183,7 +183,7 @@ in
     find "$sout" -name '*.itf.json' -delete
     for name in lossWithReportTest timeoutWithReportTest startTimeoutTest exitRunningTest exitNothingStartedTest lossRunningTest lossNothingStartedTest; do
       tmp="$(mktemp -d)"
-      quint test models/bundled_dispatch.qnt --main=dispatch --match="$name" \
+      quint test models/compute/bundled_dispatch.qnt --main=dispatch --match="$name" \
         --out-itf="$tmp/{test}.itf.json" > /dev/null
       for f in "$tmp"/*.itf.json; do
         n="''${f##*::}"
@@ -191,7 +191,7 @@ in
       done
       rm -r "$tmp"
     done
-    ls models/bundled_dispatch.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+    ls models/compute/bundled_dispatch.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/bundled_dispatch.models.sha256"
     # Dispatch with the ledger split (spec 07d, 02b; D-095): random runs of the
     # behaviour with deepStep, so that runs settle, and one violating run per
@@ -203,12 +203,12 @@ in
     lmout="$out/dispatch_ledger_mutants"
     mkdir -p "$lout" "$lmout"
     find "$lout" "$lmout" -name '*.itf.json' -delete
-    quint run models/dispatch_ledger.qnt --main=dispatch_ledger --step=deepStep \
+    quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261203 \
       --out-itf="$lout/trace_{seq}.itf.json" --mbt > /dev/null
     lmut() {
       name="$1" prop="$2" seed="$3"
-      if log="$(quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_$name \
+      if log="$(quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger_mutant_$name \
         --invariant="$prop" --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$lmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
         echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1
@@ -224,7 +224,7 @@ in
     lmut count_all countsOnlyAttributed 14
     lmut no_recover computingHasTicket 15
     ntmp="$(mktemp -d)"
-    quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
+    quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
       --out-itf="$ntmp/trace_{seq}.itf.json" --mbt > /dev/null
     # The first run that refuses a node: without the release it never settles, so
@@ -243,11 +243,11 @@ in
     fmout="control_plane/test/fixtures/traces/ledger_fence_mutants"
     mkdir -p "$fout" "$fmout"
     find "$fout" "$fmout" -name '*.itf.json' -delete
-    quint run models/ledger_fence.qnt --main=ledger_fence \
+    quint run models/compute/ledger_fence.qnt --main=ledger_fence \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261208 \
       --out-itf="$fout/trace_{seq}.itf.json" --mbt > /dev/null
     for seed in 1 2; do
-      if log="$(quint run models/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \
+      if log="$(quint run models/compute/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \
         --invariant=countedOncePerKey --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$fmout/no_fence_seed$seed.itf.json" --mbt 2>&1)"; then
         echo "UNEXPECTED: no violation of countedOncePerKey in the no_fence mutant" >&2; exit 1
@@ -272,14 +272,14 @@ in
     find "$hout" "$hmout" -name '*.itf.json' -delete
     # Seed 3: its 20 runs contain selfFenceNoReply (in trace_15, step 22, a due host
     # with no room) and receiveAck (in 2 runs); the scenario runs below supply the rest.
-    quint run models/host_supply.qnt --main=host_supply \
+    quint run models/compute/host_supply.qnt --main=host_supply \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=3 \
       --out-itf="$hout/trace_{seq}.itf.json" --mbt > /dev/null
     # The seed (default 1) is the first one whose violating run has the property
     # observable before any action the replay cannot perform (jobEnds, hostDown, ...).
     hmut() {
       name="$1" prop="$2" seed="''${3:-1}"
-      if log="$(quint run models/host_supply.qnt --main=host_supply_mutant_$name \
+      if log="$(quint run models/compute/host_supply.qnt --main=host_supply_mutant_$name \
         --invariant="$prop" --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$hmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
         echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1
@@ -309,7 +309,7 @@ in
     mkdir -p "$hsout"
     find "$hsout" -name '*.itf.json' -delete
     tmp="$(mktemp -d)"
-    quint test models/host_supply_scenarios.qnt --main=host_supply_tests \
+    quint test models/compute/host_supply_scenarios.qnt --main=host_supply_tests \
       --out-itf="$tmp/{test}.itf.json" > /dev/null
     for f in "$tmp"/*.itf.json; do
       n="''${f##*::}"
@@ -317,7 +317,7 @@ in
     done
     rm -r "$tmp"
     # The traces are valid for exactly these model files; a test compares.
-    ls models/host_supply.qnt models/host_supply_scenarios.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+    ls models/compute/host_supply.qnt models/compute/host_supply_scenarios.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/host_supply.models.sha256"
   '';
 

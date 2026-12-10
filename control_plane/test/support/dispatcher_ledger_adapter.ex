@@ -1,6 +1,6 @@
 defmodule Veridian.Test.DispatcherLedgerAdapter do
   @moduledoc """
-  Replays the traces of `models/bundled_dispatch.qnt` (instance `dispatch`)
+  Replays the traces of `models/compute/bundled_dispatch.qnt` (instance `dispatch`)
   through the real `Veridian.Dispatcher` process, with `Veridian.Ledger` and the
   PostgreSQL database, a `ManualClock` and a `FakeTransport` (policy section 7,
   D-059). Test support, not production code. Needs a database (DataCase).

@@ -6,7 +6,7 @@ Normative. Governs the messages between the Elixir control plane and the Julia
 and `Veridian.Worker.PortTransport`; the Julia side is the `VeridianWorker`
 package. No Allium spec or Quint model changes with this document: the wire is
 an implementation of rules that already exist in specs 07, 07b and 07d, and the
-ordering it relies on is the one `models/bundled_dispatch.qnt` assumes
+ordering it relies on is the one `models/compute/bundled_dispatch.qnt` assumes
 (`docs/design/spec-and-model-policy.md`, section 1).
 
 ## 1. Framing

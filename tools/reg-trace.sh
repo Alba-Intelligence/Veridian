@@ -18,7 +18,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 tab="$(printf '\t')"
 
 # One line per tag: spec<TAB>construct<TAB>line<TAB>kind<TAB>value
-for f in specs/*.allium; do
+for f in specs/*/*.allium; do
   awk -v spec="$(basename "$f" .allium)" -v OFS='\t' '
     /^[[:space:]]*(@invariant|rule|invariant)[[:space:]]+[A-Za-z0-9_]+/ {
       for (i = 1; i <= NF; i++)
@@ -70,7 +70,8 @@ case "${1:-}" in
       [ -f "$val" ] || { echo "ERROR $spec#$cons: test file '$val' does not exist" >&2; bad=1; } ;;
     model)
       m="${val%%.*}"; e="${val#*.}"
-      if ! grep -qE "^[[:space:]]*(pure )?(action|val|def) +$e\\b" "models/$m.qnt" 2>/dev/null; then
+      mf="$(ls models/*/"$m".qnt models/"$m".qnt 2>/dev/null || true)"
+      if [ -z "$mf" ] || ! grep -qE "^[[:space:]]*(pure )?(action|val|def) +$e\\b" "$mf" 2>/dev/null; then
         echo "ERROR $spec#$cons: model element '$val' not found" >&2; bad=1
       fi ;;
     esac
@@ -91,12 +92,14 @@ case "${1:-}" in
     echo "SPEC        none: no spec construct cites $id"; exit 0
   fi
   while IFS="$tab" read -r spec cons line; do
-    printf 'SPEC        specs/%s.allium:%s  %s   [stated in Allium; reviewed by people]\n' "$spec" "$line" "$cons"
+    spath="$(ls specs/*/"$spec".allium)"
+    printf 'SPEC        %s:%s  %s   [stated in Allium; reviewed by people]\n' "$spath" "$line" "$cons"
     models="$(awk -F'\t' -v s="$spec" -v c="$cons" '$1 == s && $2 == c && $4 == "model" { print $5 }' "$tmp/tags")"
     tests="$(awk -F'\t' -v s="$spec" -v c="$cons" '$1 == s && $2 == c && $4 == "test" { print $5 }' "$tmp/tags")"
     for e in $models; do
       m="${e%%.*}"
-      printf 'MODEL       models/%s.qnt  %s   [random simulation, small instance; not a proof]\n' "$m" "${e#*.}"
+      mpath="$(ls models/*/"$m".qnt models/"$m".qnt 2>/dev/null || true)"
+      printf 'MODEL       %s  %s   [random simulation, small instance; not a proof]\n' "$mpath" "${e#*.}"
       for t in $(grep -rlE "$m([^_A-Za-z]|\$)" control_plane/test julia/VeridianCanonical/test 2>/dev/null | grep -E '_test\.exs$|runtests\.jl$' | sort); do
         mods="$(grep -oE 'Veridian\.[A-Z][A-Za-z]+' "$t" | grep -vE 'Test$' | sort -u | tr '\n' ' ')"
         if grep -q "\"${e#*.}\"" "$t"; then

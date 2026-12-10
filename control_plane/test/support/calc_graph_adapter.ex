@@ -1,6 +1,6 @@
 defmodule Veridian.Test.CalcGraphAdapter do
   @moduledoc """
-  Maps the actions of `models/calc_graph.qnt` (instance `calc_graph_fixed`) to
+  Maps the actions of `models/calculation/calc_graph.qnt` (instance `calc_graph_fixed`) to
   calls on `Veridian.Graph`, and projects the real state back to the model's
   variables (policy section 7, D-059). Test support, not production code.
 

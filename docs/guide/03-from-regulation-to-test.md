@@ -52,17 +52,17 @@ REGULATION  BCBS239.P3
   BCBS 239, Principles for effective risk data aggregation and risk reporting (2013); IDs are principle numbers, P1 to P14
   https://www.bis.org/publ/bcbs239.htm
   (the link is to the whole text; the id names the part)
-SPEC        specs/02b-node-execution.allium:255  OneNodePerCalcId   [stated in Allium; reviewed by people]
-MODEL       models/calc_graph.qnt  oneNodePerCalcId   [random simulation, small instance; not a proof]
+SPEC        specs/calculation/02b-node-execution.allium:228  OneNodePerCalcId   [stated in Allium; reviewed by people]
+MODEL       models/calculation/calc_graph.qnt  oneNodePerCalcId   [random simulation, small instance; not a proof]
 TEST        control_plane/test/veridian/graph_replay_test.exs   [replays model traces; modules named: Veridian.Graph ; shows the code can follow the sampled traces]
 TEST        control_plane/test/veridian/ledger_replay_test.exs   [replays model traces; modules named: Veridian.DataCase Veridian.Graph Veridian.Ledger ; shows the code can follow the sampled traces]
 TEST        control_plane/test/veridian/schema_model_trace_test.exs   [ties code to this model element by name; modules named: Veridian.DataCase Veridian.Id Veridian.Repo Veridian.Store ]
-SPEC        specs/02-calculation-graph.allium:60  CanonicalInputOrdering   [stated in Allium; reviewed by people]
+SPEC        specs/calculation/02-calculation-graph.allium:61  CanonicalInputOrdering   [stated in Allium; reviewed by people]
 TEST        control_plane/test/veridian/calc_id_test.exs   [direct test, no model]
 TEST        julia/VeridianCanonical/test/runtests.jl   [direct test, no model]
-SPEC        specs/02-calculation-graph.allium:66  CanonicalRounding   [stated in Allium; reviewed by people]
+SPEC        specs/calculation/02-calculation-graph.allium:67  CanonicalRounding   [stated in Allium; reviewed by people]
 TEST        julia/VeridianCanonical/test/runtests.jl   [direct test, no model]
-SPEC        specs/02-calculation-graph.allium:55  Determinism   [stated in Allium; reviewed by people]
+SPEC        specs/calculation/02-calculation-graph.allium:56  Determinism   [stated in Allium; reviewed by people]
             gap: no model and no test tag on this construct
 ```
 
@@ -94,16 +94,16 @@ is missing, is `docs/design/bcbs239-mapping.md`.
 ```
 $ tools/reg-trace.sh MAR21.20
 REGULATION  MAR21.20
-  Basel Framework MAR21, Standardised approach: sensitivities-based method; IDs are paragraph numbers
-  https://www.bis.org/basel_framework/chapter/MAR/21.htm
+  Basel Framework, chapter MAR21 (sensitivities-based method); IDs are MAR21 paragraph numbers. The Framework is one document for all chapters
+  https://www.bis.org/committees/bcbs/basel-framework/standard/mar
   (the link is to the whole text; the id names the part)
-SPEC        specs/11-frtb-sa.allium:54  PrescribedShifts   [stated in Allium; reviewed by people]
+SPEC        specs/regulatory/11-frtb-sa.allium:54  PrescribedShifts   [stated in Allium; reviewed by people]
             gap: no model and no test tag on this construct
 
 $ tools/reg-trace.sh MAR21.30
 REGULATION  MAR21.30
-  Basel Framework MAR21, Standardised approach: sensitivities-based method; IDs are paragraph numbers
-  https://www.bis.org/basel_framework/chapter/MAR/21.htm
+  Basel Framework, chapter MAR21 (sensitivities-based method); IDs are MAR21 paragraph numbers. The Framework is one document for all chapters
+  https://www.bis.org/committees/bcbs/basel-framework/standard/mar
   (the link is to the whole text; the id names the part)
 SPEC        none: no spec construct cites MAR21.30
 ```

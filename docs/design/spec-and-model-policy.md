@@ -84,7 +84,9 @@ When the spec and the model disagree:
   `-- model: <model>.<element> [<model>.<element> ...]`
 - In the model, on the comment lines directly before an `action`, `val` or
   `def`: `// spec: <spec>#<Construct> [, <spec>#<Construct> ...]` where
-  `<spec>` is the spec file name without `.allium`.
+  `<spec>` is the spec's stem: its file name without the directory and without
+  `.allium`. Stems are unique across the groups (D-120), so `<spec>` names one
+  file in `specs/<group>/`. The model's stem is its file name without `.qnt`.
 - Every pair has to be stated on both sides. A tag on one side only fails the
   check. Constructs of a modelled spec that carry no tag are reported as a
   count ("11 of 56 traced") and are, by definition, not covered by a model.

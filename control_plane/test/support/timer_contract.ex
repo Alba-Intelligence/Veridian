@@ -4,7 +4,7 @@ defmodule Veridian.Test.TimerContract do
   checks on the projections the tests read: `Dispatcher.snapshot/1`, the clock
   messages pending, and the ledger's nodes.
 
-  The rules are those of `models/dispatch_ledger.qnt`:
+  The rules are those of `models/compute/dispatch_ledger.qnt`:
 
     * `timerMatchesState`: a worker's timer is armed, or a timeout retry of it is
       pending, exactly while it is busy with tickets it has not finished.

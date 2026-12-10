@@ -5,7 +5,7 @@ defmodule Veridian.SchemaModelTraceTest do
   a resource and the migration is generated from the resources. This test ties
   each constraint to what it enforces:
 
-    * a property of `models/calc_graph.qnt` (a `val` that is part of `safety`),
+    * a property of `models/calculation/calc_graph.qnt` (a `val` that is part of `safety`),
     * a type of the model (the allowed values must be the type's variants, less
       the model's "none" variant), or
     * the identifier code (`Veridian.Id`, D-041), for what the model abstracts.
@@ -20,7 +20,7 @@ defmodule Veridian.SchemaModelTraceTest do
 
   alias Veridian.Store.{InputSeries, InputVersion, Node, Request, Step}
 
-  @model Path.expand("../../../models/calc_graph.qnt", __DIR__)
+  @model Path.expand("../../../models/calculation/calc_graph.qnt", __DIR__)
   @specs Path.expand("../../../specs", __DIR__)
   @spec01 "01-bitemporal-data"
 
@@ -110,7 +110,11 @@ defmodule Veridian.SchemaModelTraceTest do
     end
   end
 
-  defp spec_source(spec), do: File.read!(Path.join(@specs, spec <> ".allium"))
+  # The spec for a stem, in whichever group directory it sits (D-120).
+  defp spec_source(spec) do
+    [path] = Path.wildcard(Path.join([@specs, "*", spec <> ".allium"]))
+    File.read!(path)
+  end
 
   defp literals(text) do
     text

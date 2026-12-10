@@ -1,6 +1,6 @@
 defmodule Veridian.Test.DispatchLedgerAdapter do
   @moduledoc """
-  Replays the traces of `models/dispatch_ledger.qnt` (instance `dispatch_ledger`
+  Replays the traces of `models/compute/dispatch_ledger.qnt` (instance `dispatch_ledger`
   and its mutants) through the real `Veridian.Dispatcher` process, with
   `Veridian.Ledger` and the PostgreSQL database, a `ManualClock`, a
   `FakeTransport` and a ledger that can fail one crash write (policy section 7,

@@ -1,13 +1,13 @@
 defmodule Veridian.HostSupplyReplayTest do
   @moduledoc """
-  Replays the Quint traces of `models/host_supply.qnt` through the real
+  Replays the Quint traces of `models/compute/host_supply.qnt` through the real
   `Veridian.Host.Monitor`, `Heartbeat`, `Agent` and `Supervisor` (policy section 7,
   D-059). The adapter is `Veridian.Test.HostSupplyAdapter` (rejoins:
   `Veridian.Test.HostSupplyRejoin`, views: `Veridian.Test.HostSupplyViews`); its
   moduledoc gives the mapping of each model action, what is compared, and what is not.
 
   Fixtures: 20 random runs (fixed seed), 12 scenario runs of
-  `models/host_supply_scenarios.qnt` (their actions from the `.then` chain), and
+  `models/compute/host_supply_scenarios.qnt` (their actions from the `.then` chain), and
   9 violating runs of the mutants gated by a property.
 
   Every replayable action must be performed in a replay (a diverged replay counts the

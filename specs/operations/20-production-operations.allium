@@ -1,0 +1,265 @@
+-- allium: 3
+-- 20-production-operations.allium
+
+-- Scope: Running Veridian in production: recovery from failure, rolling out
+--   new releases of the platform itself, resuming interrupted runs, drills
+--   that prove recovery works, and watching storage (D-048).
+-- Includes: recovery objectives and incidents, restore drills, platform
+--   releases (control plane code, database schema, worker builds) with a
+--   freeze window around runs, emergency changes, resumption of runs after a
+--   failover, storage measurements and alerts.
+-- Excludes:
+--   - Configuration releases (05): models, schedules, rate cards; reused.
+--   - The bank's own infrastructure choices (database cluster product,
+--     replication technology, data centres): recorded by the bank in its
+--     operating procedures; this spec states what the platform requires.
+--   - User access, break-glass and audit (04); access to the database or
+--     hosts by administrators is an open question here.
+-- Dependencies: 01, 02, 06, 07, 13.
+--
+-- Principles (D-048):
+--   - The ledger is the single source of truth. Anything in memory, on a
+--     worker or in a cache can be lost and rebuilt from it; nothing a run
+--     needs lives only on one host.
+--   - Recovery objectives are configuration the bank overrides with its own
+--     policy; the defaults are zero data loss for the ledger, the audit
+--     trail and the reported figures (a synchronous standby), and a restore
+--     within one hour so that an end-of-day run can still make its cut-off.
+--   - A platform change is a release like any other: authored, approved by
+--     a different person, with evidence. Production and approval stay apart.
+
+-- Split (D-070): this file holds recovery, incidents and the actors;
+--   20b-platform-releases the rollout of platform releases and emergency
+--   changes; 20c-restore-and-storage restore drills and storage watch.
+
+use "../data/01-bitemporal-data.allium" as data
+use "../calculation/02-calculation-graph.allium" as graph
+use "../batch/06-batch-scheduling.allium" as batch
+use "../compute/07-julia-workers.allium" as workers
+use "../console/13-report-review-alerts-trends.allium" as review
+use "../console/13b-alerts.allium" as alerts
+use "./20b-platform-releases.allium" as rel
+use "./20c-restore-and-storage.allium" as store
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract RunRecovery {
+    resume: (run_ref: String) -> String
+
+    @invariant ResumeFromLedger
+        -- After a failover or restore, every run that was running continues
+        -- from the ledger: nodes already complete stay complete and are never
+        -- recomputed (memoization, 02); nodes that were assigned to a worker
+        -- the platform can no longer vouch for are dispatched again (07).
+
+    @invariant SameCutoffAndAsOf
+        -- A resumed run keeps its original cut-off, as-of date and known_at
+        -- (06, D-029). No second run is created for the same run reference.
+
+    @invariant NoLoss
+        -- No acknowledged ledger write is lost when the recovery point
+        -- objective is zero: a completed node, a sign-off, an audit entry or
+        -- a reported figure that was acknowledged before the failure exists
+        -- after it.
+
+    @invariant LateIsAlertedNotHidden
+        -- A run that is still unfinished at its deadline raises the alert of
+        -- spec 06 as usual; recovery never moves a deadline.
+
+    @invariant BuildsOutliveRuns
+        -- A worker build is never retired while a running run has tickets
+        -- that need it (07).
+}
+
+contract ProductionReadiness {
+    @invariant DrillBeforeGoLive
+        -- Production does not go live until a restore drill has met the
+        -- recovery objectives, with its evidence kept; and a failover has
+        -- been rehearsed once under load.
+
+    @invariant FreezeWindowKnown
+        -- The freeze window of every schedule is visible to operators
+        -- before they start a release: which runs it covers and until when.
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- A failover or a restore from backup. Declared by an operator, closed when
+-- the platform serves again, reviewed afterwards by someone else.
+entity PlatformIncident {
+    kind: failover | restore
+    declared_by: data/User
+    declared_at: Timestamp
+    -- The time of the newest acknowledged write that survived.
+    recovered_to: Timestamp?
+    recovered_at: Timestamp?
+    data_loss: Duration?
+    downtime: Duration?
+    objectives_met: Boolean?
+    reviewed_by: data/User?
+    state: open | recovered | reviewed
+
+    transitions state {
+        open -> recovered
+        recovered -> reviewed
+        terminal: reviewed
+    }
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- Defaults are the platform's own; the bank sets its policy (open questions).
+    recovery_point_objective: Duration = 0.seconds
+    recovery_time_objective: Duration = 1.hours
+    restore_drill_interval: Duration = 90.days
+    -- Emergency changes made inside the freeze window are reviewed by someone
+    -- other than the author within this time.
+    emergency_review_due: Duration = 1.days
+    storage_warning_fraction: Decimal = 0.7
+    storage_forecast_horizon: Duration = 90.days
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule DeclareIncident {
+    when: IncidentDeclared(operator, kind)
+    requires: data/permitted(operator, "platform.recover", kind)
+    requires: data/freshly_authenticated(operator)
+    ensures: PlatformIncident.created(
+        kind: kind,
+        declared_by: operator,
+        declared_at: now,
+        state: open
+    )
+}
+
+-- The platform serves again. The data loss is the gap between the newest
+-- write that survived and the moment of failure; objectives are checked
+-- against the configuration, and a miss is an alert.
+rule RecordRecovery {
+    when: RecoveryRecorded(operator, incident, recovered_to)
+    requires: incident.state = open
+    requires: data/permitted(operator, "platform.recover", incident.kind)
+    ensures:
+        incident.state = recovered
+        incident.recovered_to = recovered_to
+        incident.recovered_at = now
+        incident.data_loss = incident.declared_at - recovered_to
+        incident.downtime = now - incident.declared_at
+        incident.objectives_met =
+            incident.declared_at - recovered_to <= config.recovery_point_objective
+                and now - incident.declared_at <= config.recovery_time_objective
+        if not incident.objectives_met:
+            alerts/Alert.created(
+                source: run_problem,
+                subject_ref: "platform recovery",
+                description: "recovery objectives missed",
+                raised_at: now,
+                owner: platform_owner(),
+                escalated: false,
+                alert_state: raised
+            )
+        RunsResumable(incident: incident)
+}
+
+rule ResumeAfterRecovery {
+    when: RunsResumable(incident)
+    ensures:
+        for r in running_runs(now):
+            RunResumed(run: r, incident: incident)
+}
+
+rule ReviewIncident {
+    when: IncidentReviewed(reviewer, incident)
+    requires: incident.state = recovered
+    requires: reviewer != incident.declared_by
+    requires: data/permitted(reviewer, "platform.review", incident.kind)
+    ensures:
+        incident.state = reviewed
+        incident.reviewed_by = reviewer
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor PlatformOperator {
+    identified_by: data/User
+}
+
+actor PlatformService {
+    identified_by: data/User
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PlatformRecovery {
+    facing operator: PlatformOperator
+    context incident: PlatformIncident
+
+    exposes:
+        incident.kind
+        incident.declared_by
+        incident.declared_at
+        incident.recovered_to
+        incident.recovered_at
+        incident.data_loss
+        incident.downtime
+        incident.objectives_met
+        incident.state
+
+    provides:
+        IncidentDeclared(operator, kind)
+        RecoveryRecorded(operator, incident, recovered_to) when incident.state = open
+        IncidentReviewed(operator, incident) when incident.state = recovered
+        RestoreDrillRecorded(operator, took, data_loss, evidence_ref)
+
+    contracts:
+        demands RunRecovery
+        demands ProductionReadiness
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- run_window_open(t): true from the moment capacity is requested for a
+--   schedule's next run (06, RequestRunCapacity) until that run's publication
+--   is signed off or withheld (13). A release never starts inside it unless
+--   it is an emergency.
+-- running_runs(t): the batch runs in status running at t (06).
+-- newest_restore_drill(): the RestoreDrill with the latest performed_at.
+-- active_platform_release(kind): the platform release of that kind now
+--   active, if any (at most one).
+-- platform_owner(): the on-call rota of the platform team, in configuration
+--   (05, D-039).
+-- RunResumed, EmergencyChangeStarted: events for the console (12) and alerts.
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+-- Resolved (D-048): zero data loss and restore within an hour as defaults; a
+-- rolling release with a freeze window around runs; interrupted runs resume
+-- from the ledger with the same cut-off.
+open question "The bank's own recovery objectives and drill interval (the defaults are placeholders): confirm against its operational resilience policy."
+open question "Disaster recovery site: is a second data centre in scope for v1, and who operates the failover?"
+-- Resolved (D-054): administrators of the database and hosts use named
+-- personal accounts, never shared ones; access to production data needs an
+-- approval recorded in Veridian's audit (04); host and database logs are
+-- shipped to the audit store and reconciled against the approvals, and an
+-- access with no matching approval is raised as an alert (12).
+open question "How the reconciliation of administrator access logs against approvals is run and by whom (operations or an independent control), and the retention of those logs."
+open question "Whole life: how is the platform decommissioned, and where do retained figures and reports go when it is?"
+open question "Storage capacity and measured growth are unknown: the spike did not measure them, so the thresholds are placeholders until production-class sizing."

@@ -1,6 +1,6 @@
 defmodule Veridian.GraphReplayTest do
   @moduledoc """
-  Replays Quint traces of `models/calc_graph.qnt` (instance `calc_graph_fixed`)
+  Replays Quint traces of `models/calculation/calc_graph.qnt` (instance `calc_graph_fixed`)
   against `Veridian.Graph` (policy section 7, D-059). After every step the
   model's state must equal the projection of the real state; a difference is a
   finding, not a test to adjust.
@@ -29,7 +29,7 @@ defmodule Veridian.GraphReplayTest do
 
   test "traces were written from the current model files" do
     assert Traces.current_models_hash() == Traces.recorded_models_hash(),
-           "models/calc_graph*.qnt changed since the traces were written; run veridian-traces"
+           "models/calculation/calc_graph*.qnt changed since the traces were written; run veridian-traces"
   end
 
   for trace <- Traces.random() do

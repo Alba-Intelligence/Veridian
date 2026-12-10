@@ -1,6 +1,6 @@
 defmodule Veridian.Test.LedgerFenceAdapter do
   @moduledoc """
-  Replays the traces of `models/ledger_fence.qnt` (instance `ledger_fence`, and
+  Replays the traces of `models/compute/ledger_fence.qnt` (instance `ledger_fence`, and
   the negative control `ledger_fence_mutant_no_fence`) through the real
   `Veridian.Dispatcher`, with `Veridian.Ledger`, PostgreSQL, a `ManualClock`, a
   `FakeTransport` and `Veridian.Test.LedgerFenceLedger` (D-104, policy section 7).

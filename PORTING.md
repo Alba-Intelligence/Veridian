@@ -25,7 +25,7 @@ opaque data.
 |---|---|---|
 | 01, 02, 03, 05, 06, 08, 09, 10, 13, 14, 16, 17, 18, 22 | Julia (and Elixir in 02, 03, 06) in scope notes and comments: who owns calendars, planning, payload schemas, model code | the two roles above |
 | 15, 20 | import `07-julia-workers.allium` by file name; 20 lists the control plane as application code and the worker build as a Julia system image | the file name is historical; read it as "compute workers" |
-| 07 workers | Julia worker processes, Slurm allocations, Erlang distribution over TLS, a job queue | a **reference deployment**: the protocol (tickets, bundles, heartbeat, drain, commit) is what `models/bundled_dispatch.qnt` models; the scheduler and transport can differ |
+| 07 workers | Julia worker processes, Slurm allocations, Erlang distribution over TLS, a job queue | a **reference deployment**: the protocol (tickets, bundles, heartbeat, drain, commit) is what `models/compute/bundled_dispatch.qnt` models; the scheduler and transport can differ |
 | 12 front end | Phoenix LiveView | any server-rendered or single-page front end that meets the same surfaces |
 | 11 | Slurm in a comment on the grid | same as spec 07 |
 

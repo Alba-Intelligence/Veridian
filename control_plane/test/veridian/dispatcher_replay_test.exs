@@ -1,6 +1,6 @@
 defmodule Veridian.DispatcherReplayTest do
   @moduledoc """
-  Replays the Quint traces of `models/bundled_dispatch.qnt` through the real
+  Replays the Quint traces of `models/compute/bundled_dispatch.qnt` through the real
   `Veridian.Dispatcher` process, with the ledger and the database (policy
   section 7, D-059). After every step the projection of the dispatcher, the
   ledger, the recorded ledger calls, the timers and the fake workers must equal

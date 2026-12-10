@@ -4,9 +4,60 @@ Tasks the user has asked to keep for a later session. Not decisions: a decision
 is recorded in `decisions.md` only after the user answers. An entry is removed
 when the task is done and its outcome is recorded elsewhere.
 
+## Spike: a code-defined DSL for batches and sensitivities (user, 2026-12-11)
+
+Goal: define a batch such as "every day at 9 PM, for the bond positions of book BK,
+USD 5-year swap-curve sensitivity for bumps of +/- 1, 5, 10 bp, all results available
+by 3 AM next morning" as code in a release (D-012, D-016), in ONE language (no Python).
+Plan: see the conversation summary below; deliverable of the spike is a design note
+`docs/design/batch-dsl.md`, an Allium delta for 06 (schedule definition: scope,
+measures, deadline), a small Julia prototype package and tests, then a decision.
+Decided (D-122, user): Julia is the single configuration language, as typed
+constructors evaluated at release verification in a sandbox (spec 31), producing a
+canonical hashed definition that Elixir only consumes; scope by regulatory perimeter
+(desk, book, legal entity; "BD" = bonds of a bond desk); the deadline is hard, with
+escalation, and is planned BACKWARD like a Gantt chart (latest start times from the
+deadline through the dependency graph, slack, early warning when projected
+completion passes the deadline, refusal at release time of a schedule that cannot
+fit). The user's Elixir LP DSL (dantzig 0.2.0, MIT, HiGHS 1.9.0 CLI binary from the
+Julia artifact, LP-text file exchange) was read, read-only, on 2026-12-11: it supports
+continuous, integer and binary variables, but has no solver timeout or options, raw
+variable names in the LP text, a compile-time binary download (needs approval),
+a stale README, and a global process-dictionary environment. Verdict for us: do NOT
+depend on it for v1. Plan the deadline backward with the critical-path method plus
+list scheduling (no solver); if a solver is ever needed for host-count optimisation,
+use JuMP + HiGHS on the Julia side (one language for models). Revisit after the spike
+with real job counts.
+Fits: 02e shared inputs (the bumped curves are computed once, stage 1, and shared by
+all positions), 03 run instants (Julia), 06 schedules, deadlines and escalation,
+05 releases and review, 24 impact.
+
+## 0-based ordinals: state it, enforce it (D-121, user 2026-12-11)
+
+Planned after the restructure lands; one small increment, cheap steps first.
+1. State: D-121 (done), header of `models/entities.qnt`, policy doc, glossary entry
+   "ordinal (0-based)" in `vocabulary.md`, a "conventions" section in
+   `docs/design/worker-wire.md` listing every ordinal field as 0-based.
+2. Models: `firstId`, `lastOf(count)`, `isFirst(id)` in `entities.qnt`; no raw `.to(`
+   or `== 0` / `== 1` on an id outside `entities.qnt`; name the two `1.to(12)` attempt
+   ranges (`bundled_dispatch.qnt:352`, `dispatch_ledger.qnt:412`) so they cannot be
+   mistaken for id ranges; a universe invariant in each model (universe equals
+   `idsOf(size)`); lint in the entities gate with an allow tag; two negative controls
+   that must fail the gate (a `1.to(n)` universe, `== 1` as first-entity test).
+3. Wire: shared golden JSON vectors read by Elixir and Julia, always including
+   ordinal 0, each side asserting the first element maps to its own first slot;
+   Julia converts in one helper pair only.
+4. Julia: lint failing on literal `[0]` / `[1]` indexing in `julia/*/src` without an
+   allow tag; prefer `firstindex`, `eachindex`, `begin`, `end`.
+5. Elixir: grep and record uses of `Enum.at`, `elem`, `List.first` on ids or ordinals.
+6. Adapters: per adapter, a test that the model-to-real id mapping is a bijection and
+   model id 0 maps to the first real entity created.
+First check which ordinals really cross the wire (the Julia scan so far covered
+19 of 34 files and found none; `worker-wire.md` mentions none).
+
 ## Next increments after the vocabulary step 2 (D-120, 2026-12-10)
 
-1. Restructure `models/` and `specs/` into chapter subdirectories (own increment, gates green).
+1. Done (D-120): `models/` and `specs/` restructured into chapter subdirectories.
 2. Documentation spike: key principles, architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
 3. Vocabulary groups 1 to 6 (see `vocabulary-handoff.md` section 4); follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", `tools/test/fixtures/two_terminals/order.allium`, `tools/test/spec_diagrams_test.exs`, and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
 4. Veridian port of the vocabulary steps 1 and 2 is waiting on the lean-ctx copy guard (user to lift or run the copy).
@@ -80,7 +131,7 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   log (a new Ash resource). Also makes the writes idempotent, which closes the
   double count after a database timeout that follows a real commit.
   Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
-  modelled (`models/ledger_fence.qnt`) and implemented in the ledger and the
+  modelled (`models/compute/ledger_fence.qnt`) and implemented in the ledger and the
   Dispatcher, so the writes are idempotent. The start times are persisted
   (`test/veridian/start_times_test.exs`); a failed start write is alerted and
   changes nothing else. The ComputationAttempt log is written at assignment and
@@ -218,7 +269,7 @@ only), restart recovery. The other rows above were not checked against it here.
 ## dispatch_ledger: done and open (marked 2026-12-03, D-097)
 
 Done:
-- Model `models/dispatch_ledger.qnt`, with its negative controls.
+- Model `models/compute/dispatch_ledger.qnt`, with its negative controls.
 - Replay through the real Dispatcher: `control_plane/test/veridian/dispatch_ledger_replay_test.exs`
   and the adapter `control_plane/test/support/dispatch_ledger_adapter.ex`.
 - Architecture test `control_plane/test/veridian/architecture/call_graph_test.exs`.
@@ -228,7 +279,7 @@ Done:
 Open:
 - Bug g (named so in the work notes; not open question (g) above): double count
   after a lost commit reply, when the database times out after a commit that
-  really succeeded. Fixed (D-104, fencing keys; `models/ledger_fence.qnt`,
+  really succeeded. Fixed (D-104, fencing keys; `models/compute/ledger_fence.qnt`,
   `test/veridian/dispatcher_fence_test.exs`).
 - Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_ledger.qnt`
   as crash-then-cpRestart; with a lost reply, `ledger_fence.lostReplyRestartTest`.
@@ -453,14 +504,12 @@ Plan:
 The Mermaid diagram task depends on the status results: a state diagram drawn
 from a spec with missing transitions is wrong.
 
-## Reorganise the Allium specs (user, 2026-12-07)
+## Reorganise the Allium specs (user, 2026-12-07): done (D-120)
 
-The files in `specs/` are numerous and unevenly named. Group them in
-subdirectories by subject and name them consistently. Propose the layout to the
-user before moving anything. To handle: relative `use` paths (274 lines), spec
-names in the `// spec:` tags of `models/` and code, and the gate globs
-(`spec-check.nix`, `trace_check.sh`, `reg-trace.sh` read only `specs/*.allium`,
-so a moved file would silently go unchecked). Not started.
+Done: `specs/` and `models/` are grouped by chapter into subdirectories, file
+stems unchanged and unique. The relative `use` paths, the `// spec:` tags, and
+the gate globs (`spec-check.nix` checks `specs/*/*.allium` in one call, and
+guards against loose files and duplicate stems) follow the move.
 
 ## Regulation traceability front end (user, 2026-11-21)
 

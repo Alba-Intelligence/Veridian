@@ -1,6 +1,6 @@
 defmodule Veridian.LedgerFenceReplayTest do
   @moduledoc """
-  Replays the Quint traces of `models/ledger_fence.qnt` through the real
+  Replays the Quint traces of `models/compute/ledger_fence.qnt` through the real
   `Veridian.Dispatcher`, `Veridian.Ledger` and the database, with the adapter
   `Veridian.Test.LedgerFenceAdapter` (its moduledoc gives the mapping of the
   actions and what is compared). Policy section 7, D-059, D-104, D-106.
@@ -9,11 +9,11 @@ defmodule Veridian.LedgerFenceReplayTest do
   generated from the model with `quint run` (devenv, `--mbt`), with the same
   options as `veridian-traces` for the other models:
 
-      quint run models/ledger_fence.qnt --main=ledger_fence --max-steps=40 \\
+      quint run models/compute/ledger_fence.qnt --main=ledger_fence --max-steps=40 \\
         --max-samples=200 --n-traces=20 --seed=20261208 \\
         --out-itf="control_plane/test/fixtures/traces/ledger_fence/trace_{seq}.itf.json" --mbt
 
-      quint run models/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \\
+      quint run models/compute/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \\
         --invariant=countedOncePerKey --max-samples=5000 --max-steps=60 --seed=N \\
         --out-itf="control_plane/test/fixtures/traces/ledger_fence_mutants/no_fence_seedN.itf.json" --mbt
 

@@ -1,6 +1,6 @@
 defmodule Veridian.DispatchLedgerReplayTest do
   @moduledoc """
-  Replays the Quint traces of `models/dispatch_ledger.qnt` through the real
+  Replays the Quint traces of `models/compute/dispatch_ledger.qnt` through the real
   `Veridian.Dispatcher` process, with the ledger and the database (policy
   section 7, D-059). The adapter is `Veridian.Test.DispatchLedgerAdapter`: its
   moduledoc gives the mapping (each model action is one event of the code) and

@@ -1,6 +1,6 @@
 defmodule Veridian.Test.DispatchAdapter do
   @moduledoc """
-  Maps the actions of `models/bundled_dispatch.qnt` (instance `dispatch`) to
+  Maps the actions of `models/compute/bundled_dispatch.qnt` (instance `dispatch`) to
   calls on `Veridian.Dispatch`, and projects the real state back to the model's
   variables (policy section 7, D-059). Test support, not production code.
 

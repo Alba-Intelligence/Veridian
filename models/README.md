@@ -5,12 +5,18 @@ Rules for models and specs, authority and the traceability tags:
 `devenv shell -- veridian-spec-check`; `models/trace_check.sh` is its
 traceability part.
 
+Layout (D-120): each model sits in a group directory that matches its spec
+chapters, `models/<group>/<stem>.qnt` (calculation, compute, config, risk); the
+stem is the file name without the directory and is unique. `entities.qnt` and
+this README stay at the root. Imports between models use the relative path
+(`from "../entities"` from a group directory).
+
 ## Shared entities (`entities.qnt`, D-117)
 
 `entities.qnt` holds the entity types (ids are `int` aliases; workers and users
 are `str`), the sentinels, the shared `Life` enum and the universe builders. An
 alias erases to its base type in ITF traces, so the traces do not change.
-Each model imports it and exports it: `import entities.* from "./entities"`,
+Each model imports it and exports it: `import entities.* from "../entities"`,
 `export entities.*` inside the model module, then sizes its universes with a
 builder, e.g. `val HOSTS: Set[HostId] = hostsOf(5)`, or declares a `const` of an
 entity universe as `NAME: Set[Type]` (USERS and RELEASES are instance constants).
@@ -203,7 +209,7 @@ lock, and check again, before relying on it. `devenv.lock` is gitignored
   laid out as above, and set `QUINT_HOME` to it in devenv. Not done: nothing
   is added to `devenv.nix` or the gate.
 - **Tried once, in a scratch `QUINT_HOME` (measured with Syncthing running).**
-  `quint verify models/bundled_dispatch.qnt --main=dispatch --invariant=safety
+  `quint verify models/compute/bundled_dispatch.qnt --main=dispatch --invariant=safety
   --max-steps=10` works, but the cost grows with depth: after about 13 minutes
   it had checked states 0 to 7 and was part way through state 8, and each
   state took longer than the one before (seconds at first, minutes at state 8).

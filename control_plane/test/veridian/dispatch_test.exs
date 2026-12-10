@@ -1,7 +1,7 @@
 defmodule Veridian.DispatchTest do
   @moduledoc """
   Unit and property tests of `Veridian.Dispatch` (spec 07d, 07; model
-  `models/bundled_dispatch.qnt`). The replay of the model's traces is in
+  `models/compute/bundled_dispatch.qnt`). The replay of the model's traces is in
   `Veridian.DispatchReplayTest`.
   """
   use ExUnit.Case, async: true
