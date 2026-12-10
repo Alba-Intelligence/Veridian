@@ -41,8 +41,9 @@ run restartFencesHostTest =
     .then(assignTicket(0, 0))
     .then(cpRestart).then(heal(0)).then(heartbeat(0))
     .then(receiveHb({ h: 0, sent: 0 }))
-    .expect(proc.get(0) == HFenced and ghost.fenced and safety)
-    .then(join(1, 0)).then(ready(1))
+    .expect(proc.get(0) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
+      and cpPres.get(1) == PJoining and safety)
+    .then(ready(1))
     .then(assignTicket(0, 1)).then(report(1, 0, 0))
     .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
 
@@ -75,8 +76,9 @@ run lateReportRejectedTest =
     .then(tick).then(tick).then(tick).then(tick).then(tick)
     .expect(not(thawAllowed(0)) and tix.exists(x => x.t == 0 and x.h == -1 and x.k == 2) and accepts.get(0) == 0 and safety)
     .then(thaw(0))
-    .expect(proc.get(0) == HFenced and accepts.get(0) == 0 and safety)
-    .then(join(1, 0)).then(ready(1))
+    .expect(proc.get(0) == HFenced and accepts.get(0) == 0 and proc.get(1) == HRunning
+      and hAlloc.get(1) == 0 and safety)
+    .then(ready(1))
     .then(assignTicket(0, 1)).then(report(1, 0, 2))
     .expect(accepts.get(0) == 1 and status.get(0) == LComplete and safety)
 
@@ -96,6 +98,29 @@ run graceFreesPlaceTest =
       and grace.released.contains(0) and proc.get(0) == HFenced and safety)
     .then(join(1, 0)).then(ready(1))
     .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and safety)
+
+// D-119 (07b HostObeysFence): a host declared lost while running is fenced by a fence
+// order when its beat arrives, and rejoins with a fresh id, as a self-fence does.
+run orderFenceRejoinsTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(partition(0)).then(cpSeesDisconnect(0)).then(heal(0))
+    .then(heartbeat(0)).then(receiveHb({ h: 0, sent: 0 }))
+    .expect(proc.get(0) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
+      and cpPres.get(0) == PGone and cpPres.get(1) == PJoining and safety)
+
+// D-119 (07c ReleaseRetiredAllocation): a place held by a host of an earlier run is
+// gone once the grace ends; with no live host left, the allocation is released.
+run releasedAfterPreviousRunGoneTest =
+  init
+    .then(submit(0)).then(grant(0))
+    .then(join(0, 0)).then(ready(0))
+    .then(cpRestart).then(selfFenceOnLoss(0))
+    .then(tick).then(tick).then(tick)
+    .then(graceEnds)
+    .then(releaseRetired(0))
+    .expect(aState.get(0) == AReleased and not(jobRunning.get(0)) and safety)
 
 // D-114 (1): a resumed host whose fence is due stops itself at once.
 run resumedDueStopsFirstTest =

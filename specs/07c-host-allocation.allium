@@ -36,12 +36,13 @@ rule ReleaseAllocation {
             hosts/HostLostDeclared(host: h, reason: "allocation ended")
 }
 
--- Every place of the allocation has retired (scale-in or walltime, D-112 (2)):
--- nothing is left to run, so the allocation is given back to the grid. The
--- grid's later AllocationEnded finds it no longer granted and changes nothing.
+-- Every place of the allocation is held by a gone host: retired (scale-in or
+-- walltime, D-112 (2)), lost, or of an earlier run (D-119). Nothing is left to run,
+-- so the allocation is given back to the grid. The grid's later AllocationEnded
+-- finds it no longer granted and changes nothing.
 rule ReleaseRetiredAllocation {
     -- model: host_supply.releaseRetired
-    when: allocation: hosts/HostAllocation.retired_hosts.count = allocation.array_size
+    when: allocation: hosts/HostAllocation.gone_hosts.count >= allocation.array_size
     requires: allocation.state = granted
     requires: allocation.live_hosts.count = 0
     ensures:

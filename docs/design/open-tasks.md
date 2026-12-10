@@ -280,6 +280,24 @@ Open points from the implementation:
 - Remote `send_bundle` and `stop` are now casts; the pids table forgets dead
   entries (WP1 leftovers closed).
 
+## Future task (user, 2026-12-10): alternative backends for Quint
+
+Investigate other checking backends for the Quint models: Veil and Lean (and
+whatever else turns up). Questions to answer, as a short report with evidence
+from our own models (host_supply, dispatch_ledger, ledger_fence, calc_graph):
+- What does each backend prove that `quint run` (random simulation, rust
+  backend) does not: unbounded or bounded proofs, liveness, inductive
+  invariants? Today the gates only simulate; Apalache 0.63.0 (`quint verify`)
+  runs on host_supply with the int id aliases (21 s, bounded).
+- Can our models be translated or reused (Quint to Veil, Quint to Lean), by
+  tool or by hand? Cost per model, what features block it (sets of records,
+  `str` universes, nondeterministic `any`, ghost variables, scenarios).
+- Does it keep the properties we rely on: the id types of D-117, the negative
+  controls and witnesses, the trace replay (ITF)?
+- Licensing, maintenance state, install route through devenv (downloads need
+  the user's approval).
+Not started; needs the user's go-ahead for any download.
+
 ## Work package 6 (host_supply replay) done; open points (2026-12-10)
 
 - Replay (`host_supply_replay_test.exs`, adapter `host_supply_adapter.ex`) runs 20

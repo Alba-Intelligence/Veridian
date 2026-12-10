@@ -6,7 +6,7 @@ defmodule Veridian.HostSupplyReplayTest do
   `Veridian.Test.HostSupplyRejoin`, views: `Veridian.Test.HostSupplyViews`); its
   moduledoc gives the mapping of each model action, what is compared, and what is not.
 
-  Fixtures: 20 random runs (fixed seed), 10 scenario runs of
+  Fixtures: 20 random runs (fixed seed), 12 scenario runs of
   `models/host_supply_scenarios.qnt` (their actions from the `.then` chain), and
   9 violating runs of the mutants gated by a property.
 
@@ -67,15 +67,12 @@ defmodule Veridian.HostSupplyReplayTest do
     # graceFreesPlaceTest 6: after the restart host 0 is present (unheard) and holds the
     # only place: no room.
     {"graceFreesPlaceTest", 6, "selfFenceOnLoss"},
-    # lateReportRejectedTest 12: host 0 was declared lost at the tick; the model rejoins
-    # only a present host (cpPres not PGone).
-    {"lateReportRejectedTest", 12, "thaw"},
     # rejoinAfterFenceTest 6: host 0 is partitioned but present, and holds the only
     # place: no room.
     {"rejoinAfterFenceTest", 6, "selfFenceOnLoss"},
-    # restartFencesHostTest 9: a beat from a host of the previous run fences it (the
-    # order-fence path); the model never rejoins on a beat's fence.
-    {"restartFencesHostTest", 9, "receiveHb"},
+    # releasedAfterPreviousRunGoneTest 6: after the restart host 0 is present (unheard)
+    # and holds the only place: no room.
+    {"releasedAfterPreviousRunGoneTest", 6, "selfFenceOnLoss"},
     # resumedDueStopsFirstTest 9: host 0 is 3 ticks silent, present, holds the only
     # place: no room.
     {"resumedDueStopsFirstTest", 9, "thaw"}
@@ -83,7 +80,7 @@ defmodule Veridian.HostSupplyReplayTest do
 
   test "the fixtures are present and current" do
     assert length(Traces.host_supply_traces()) == 20, "run veridian-traces"
-    assert length(Traces.host_supply_scenario_traces()) == 10, "run veridian-traces"
+    assert length(Traces.host_supply_scenario_traces()) == 12, "run veridian-traces"
     assert length(Traces.host_supply_mutant_traces()) == 9, "run veridian-traces"
 
     assert Traces.recorded_host_supply_models_hash() == Traces.current_host_supply_models_hash(),

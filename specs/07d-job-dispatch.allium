@@ -313,7 +313,8 @@ rule WorkerDies {
 -- ControlPlaneRecovered queues every computing node again (unless one of its
 -- tickets is queued), and WorkerDies (through HostLost) would queue the same
 -- tickets a second time. The old tickets are finished, not crashed, for the same
--- reason. A host declared gone frees its place (07b AllocatedHostJoins).
+-- reason. A host declared gone frees its place (07b AllocatedHostJoins), and the
+-- fenced host rejoins with a fresh id (HostSelfFenceOrdersRejoin, D-119).
 rule PreviousRunHostsGone {
     -- model: host_supply.receiveHb host_supply.oldRunNeverServes
     when: HostHeartbeat(supervisor, host, sent_at)
@@ -344,8 +345,9 @@ rule PreviousRunGraceEnds {
 }
 
 -- A ready from a host of the previous run (D-115) is handled as a heartbeat is:
--- the host is declared gone at once, charging nothing, and fenced. A host that
--- has stopped itself cannot announce ready (HostStartsServing).
+-- the host is declared gone at once, charging nothing, and fenced; the fenced host
+-- rejoins with a fresh id, as a self-fence does (HostSelfFenceOrdersRejoin, D-119).
+-- A host that has stopped itself cannot announce ready (HostStartsServing).
 rule PreviousRunHostReady {
     -- model: host_supply.readyStale
     when: HostReady(supervisor, host)

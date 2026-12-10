@@ -84,6 +84,11 @@ def unheard(h: int): bool = not(known(h)) and LIVE.contains(cpPres.get(h))
 def left(h: int): bool = leftBecause.get(h) != "" or not(known(h))
 def liveCount(a: int): int = HOSTS.filter(h => hAlloc.get(h) == a and isLive(h)).size()
 def retiredCount(a: int): int = HOSTS.filter(h => hAlloc.get(h) == a and leftBecause.get(h) == "retired").size()
+// D-119 (07c ReleaseRetiredAllocation): every place is held by a gone host (retired,
+// lost, or of an earlier run), and no host of the allocation is live or undeclared.
+def allGone(a: int): bool =
+  liveCount(a) == 0 and not(HOSTS.exists(h => hAlloc.get(h) == a and unheard(h)))
+  and HOSTS.filter(h => hAlloc.get(h) == a and leftBecause.get(h) != "").size() >= ARRAY.get(a)
 // Places held: live, unheard, or retired (D-112 (2)).
 def placesHeld(a: int): int = HOSTS.filter(h => hAlloc.get(h) == a and (isLive(h) or unheard(h) or leftBecause.get(h) == "retired")).size()
 // D-111, D-112 (2). Mutants: count_gone_in_array counts every id ever placed (a
@@ -123,12 +128,25 @@ def execsAfter(offs: Set[int]): Set[Exec] = execs.filter(e => not(offs.contains(
 // (joining or serving) starts a new incarnation at once, under the lowest unused id,
 // in its allocation, when the array has room (the join rule). Otherwise it stays
 // fenced; join places a new host later (a refused rejoin is retried). -1: none.
-def rejoinId(h: int): int =
-  if ((cpPres.get(h) == PJoining or cpPres.get(h) == PServing)
+// D-119: a fenced host that is present, or gone by loss or from an earlier run, rejoins
+// the same way, under the lowest unused id in its allocation, when the array has room.
+// ownPlace: the host's own place counts (a self-fence keeps it until declared); a host
+// declared gone in the same step (a previous-run host, a fence order) frees it first.
+// A refused rejoin leaves the host fenced; join places a new host later. -1: none.
+def roomForOther(a: int, h: int): bool =
+  val others = HOSTS.filter(x => x != h and hAlloc.get(x) == a)
+  if (MUTANT == "count_gone_in_array") others.size() < ARRAY.get(a)
+  else if (MUTANT == "room_ignores_retired") others.filter(x => isLive(x) or unheard(x)).size() < ARRAY.get(a)
+  else others.filter(x => isLive(x) or unheard(x) or leftBecause.get(x) == "retired").size() < ARRAY.get(a)
+def rejoinIdOf(h: int, ownPlace: bool): int =
+  if (hAlloc.get(h) == -1) -1
+  else if ((cpPres.get(h) == PJoining or cpPres.get(h) == PServing
+            or (cpPres.get(h) == PGone and (leftBecause.get(h) == "lost" or leftBecause.get(h) == "previous_run")))
       and aState.get(hAlloc.get(h)) == AGranted and jobRunning.get(hAlloc.get(h))
-      and roomFor(hAlloc.get(h)))
+      and (if (ownPlace) roomFor(hAlloc.get(h)) else roomForOther(hAlloc.get(h), h)))
     HOSTS.filter(x => hAlloc.get(x) == -1).fold(-1, (acc, x) => if (acc == -1 or x < acc) x else acc)
   else -1
+def rejoinId(h: int): int = rejoinIdOf(h, true)
 
 // Frames: the variables an action leaves unchanged, by group.
 action keepFA = all { aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc }
@@ -231,7 +249,7 @@ action heartbeat(h: int): bool = all {
 // earlier run is declared gone here, at first contact, reason previous_run, charging
 // nothing (D-115); a host already gone keeps its reason. The mutant registers a gone
 // host again (as live, of this run).
-// spec: 07b-compute-hosts#HostHeartbeatReceived, 07b-compute-hosts#LostHostFenced, 07b-compute-hosts#HostObeysFence, 07d-job-dispatch#PreviousRunHostsGone
+// spec: 07b-compute-hosts#HostHeartbeatReceived, 07b-compute-hosts#LostHostFenced, 07b-compute-hosts#HostObeysFence, 07d-job-dispatch#PreviousRunHostsGone, 07b-compute-hosts#HostSelfFenceOrdersRejoin
 action receiveHb(m: Msg): bool = {
   val h = m.h
   val decl = not(known(h))
@@ -239,37 +257,52 @@ action receiveHb(m: Msg): bool = {
   val reg = isLive(h) or revive
   val fence = (cpPres.get(h) == PGone or decl) and proc.get(h) == HRunning
     and MUTANT != "presence_gated_fence" and MUTANT != "accept_gone_heartbeat"
+  // D-119: a fence order rejoins with a fresh id, as a self-fence does (the host is
+  // declared gone in this step, so its own place is freed first).
+  val r = if (fence) rejoinIdOf(h, false) else -1
   all {
     hbInFlight.contains(m), hbInFlight' = hbInFlight.exclude(Set(m)),
     ackInFlight' = if (reg) ackInFlight.union(Set({ h: h, sent: m.sent })) else ackInFlight,
-    cpPres' = HOSTS.mapBy(x => if (x == h and revive) PServing else if (x == h and decl) PGone else cpPres.get(x)),
+    cpPres' = HOSTS.mapBy(x => if (x == h and revive) PServing else if (x == h and decl) PGone
+                               else if (x == r) PJoining else cpPres.get(x)),
     leftBecause' = HOSTS.mapBy(x => if (x == h and decl and not(revive) and leftBecause.get(x) == "") "previous_run" else leftBecause.get(x)),
-    joinRun' = HOSTS.mapBy(x => if (x == h and revive) restarts else joinRun.get(x)),
-    lastHb' = HOSTS.mapBy(x => if (x == h and reg) now else lastHb.get(x)),
-    proc' = HOSTS.mapBy(x => if (x == h and fence) HFenced else proc.get(x)),
+    joinRun' = HOSTS.mapBy(x => if (x == h and revive) restarts else if (x == r) restarts else joinRun.get(x)),
+    lastHb' = HOSTS.mapBy(x => if (x == h and reg) now else if (x == r) now else lastHb.get(x)),
+    proc' = HOSTS.mapBy(x => if (x == h and fence) HFenced else if (x == r) HRunning else proc.get(x)),
     execs' = if (fence) execs.filter(e => e.h != h) else execs,
     ghost' = { accFromDead: ghost.accFromDead, decl: ghost.decl, fenced: ghost.fenced or fence,
                resumedLost: ghost.resumedLost },
-    aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc,
-    lastReply' = lastReply, link' = link,
+    aState' = aState, jobRunning' = jobRunning,
+    hAlloc' = HOSTS.mapBy(x => if (x == r) hAlloc.get(h) else hAlloc.get(x)),
+    lastReply' = HOSTS.mapBy(x => if (x == r) now else lastReply.get(x)),
+    link' = HOSTS.mapBy(x => if (x == r) true else link.get(x)),
     keepFT, endedByGrid' = endedByGrid, now' = now, restarts' = restarts, grace' = grace,
   }
 }
 
 // D-115: a ready from a host of an earlier run is declared gone at once, as a
 // heartbeat is (reason previous_run, charging nothing), and fenced.
-// spec: 07d-job-dispatch#PreviousRunHostReady
-action readyStale(h: int): bool = all {
-  not(known(h)), proc.get(h) == HRunning, cpPres.get(h) == PJoining,
-  cpPres' = cpPres.set(h, PGone),
-  leftBecause' = leftBecause.set(h, if (leftBecause.get(h) == "") "previous_run" else leftBecause.get(h)),
-  proc' = proc.set(h, HFenced), execs' = execs.filter(e => e.h != h),
-  ghost' = { accFromDead: ghost.accFromDead, decl: ghost.decl, fenced: true, resumedLost: ghost.resumedLost },
-  aState' = aState, jobRunning' = jobRunning, hAlloc' = hAlloc, lastHb' = lastHb,
-  joinRun' = joinRun, lastReply' = lastReply, link' = link,
-  hbInFlight' = hbInFlight, ackInFlight' = ackInFlight,
-  tix' = tix, status' = status, key' = key, nextKey' = nextKey, accepts' = accepts,
-  now' = now, restarts' = restarts, endedByGrid' = endedByGrid, grace' = grace,
+// spec: 07d-job-dispatch#PreviousRunHostReady, 07b-compute-hosts#HostSelfFenceOrdersRejoin
+action readyStale(h: int): bool = {
+  // D-119: the fenced previous-run host rejoins with a fresh id, as a self-fence does.
+  val r = rejoinIdOf(h, false)
+  all {
+    not(known(h)), proc.get(h) == HRunning, cpPres.get(h) == PJoining,
+    cpPres' = HOSTS.mapBy(x => if (x == h) PGone else if (x == r) PJoining else cpPres.get(x)),
+    leftBecause' = leftBecause.set(h, if (leftBecause.get(h) == "") "previous_run" else leftBecause.get(h)),
+    proc' = HOSTS.mapBy(x => if (x == h) HFenced else if (x == r) HRunning else proc.get(x)),
+    execs' = execs.filter(e => e.h != h),
+    ghost' = { accFromDead: ghost.accFromDead, decl: ghost.decl, fenced: true, resumedLost: ghost.resumedLost },
+    aState' = aState, jobRunning' = jobRunning,
+    hAlloc' = HOSTS.mapBy(x => if (x == r) hAlloc.get(h) else hAlloc.get(x)),
+    lastHb' = HOSTS.mapBy(x => if (x == r) now else lastHb.get(x)),
+    joinRun' = HOSTS.mapBy(x => if (x == r) restarts else joinRun.get(x)),
+    lastReply' = HOSTS.mapBy(x => if (x == r) now else lastReply.get(x)),
+    link' = HOSTS.mapBy(x => if (x == r) true else link.get(x)),
+    hbInFlight' = hbInFlight, ackInFlight' = ackInFlight,
+    tix' = tix, status' = status, key' = key, nextKey' = nextKey, accepts' = accepts,
+    now' = now, restarts' = restarts, endedByGrid' = endedByGrid, grace' = grace,
+  }
 }
 
 // The reply counts from the send time of the heartbeat it answers; an older
@@ -387,12 +420,13 @@ action leave(h: int): bool = all {
   keepFA, keepFL, keepFT, keepFM, keepFK,
 }
 
-// The allocation is given back (scancel) once every place has retired. The
+// The allocation is given back (scancel) once every place is held by a gone host:
+// retired, lost, or of an earlier run (D-119), and none is live or undeclared. The
 // mutant releases on zero live hosts (the guard only; the job is still given up).
 // spec: 07c-host-allocation#ReleaseRetiredAllocation
 action releaseRetired(a: int): bool = all {
   aState.get(a) == AGranted, liveCount(a) == 0,
-  MUTANT == "release_on_zero_live" or retiredCount(a) == ARRAY.get(a),
+  MUTANT == "release_on_zero_live" or allGone(a),
   aState' = aState.set(a, AReleased), jobRunning' = jobRunning.set(a, false),
   hAlloc' = hAlloc, keepFP, keepFL, keepFX, keepFT, keepFM, keepFK,
 }
@@ -567,7 +601,7 @@ val withinArray = ALLOCS.forall(a => placesHeld(a) <= ARRAY.get(a))
 // An allocation is released only once the grid ended its job or every place retired.
 // spec: 07c-host-allocation#ReleaseAllocation
 val releasedOnlyWhenJobEnded = ALLOCS.forall(a => aState.get(a) == AReleased implies
-  (endedByGrid.contains(a) or retiredCount(a) == ARRAY.get(a)))
+  (endedByGrid.contains(a) or allGone(a)))
 // D-114: a lost host that has resumed from a pause runs no worker while running.
 // spec: 07b-compute-hosts#StoppedWorkerKilled
 val noExecOnGoneAfterDue = execs.forall(e =>

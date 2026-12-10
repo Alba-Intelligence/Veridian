@@ -17,10 +17,14 @@ defmodule Veridian.Test.HostSupplyRejoin do
   # eager rejoin the model does not make at this step: it is returned as an entry
   # (step, action, id) and left unclaimed; a later join may claim it.
   # receiveAck fences a due running host in the same step (the reply is consumed).
-  @fence_steps ~w(selfFenceNoReply selfFenceOnLoss thaw receiveAck)
+  # receiveHb fences a gone or previous-run host from its beat (the order fence) and
+  # rejoins it in the same model step (D-119), like the self-fence steps.
+  @fence_steps ~w(selfFenceNoReply selfFenceOnLoss thaw receiveAck receiveHb)
 
-  # The fenced host: the step's h, or for receiveAck the host of its reply (n.h).
-  defp fenced_host(action, picks) when action == "receiveAck", do: picks[:n]["h"]
+  # The fenced host: the step's h; for receiveAck the host of its reply (n.h); for
+  # receiveHb the host of its beat (m.h).
+  defp fenced_host("receiveAck", picks), do: picks[:n]["h"]
+  defp fenced_host("receiveHb", picks), do: picks[:m]["h"]
   defp fenced_host(_action, picks), do: picks[:h]
 
   def reconcile(env, before, step, action, picks, prev, state) do

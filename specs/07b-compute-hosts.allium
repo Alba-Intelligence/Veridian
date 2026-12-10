@@ -107,6 +107,9 @@ entity HostAllocation {
     serving_now: hosts where presence = serving
     -- A host that left by retirement keeps its place in the array (D-112 (2)).
     retired_hosts: hosts where presence = gone and left_as = retired
+    -- Every gone host, of any kind: an allocation whose places are all gone is released
+    -- (07c ReleaseRetiredAllocation, D-119).
+    gone_hosts: hosts where presence = gone
 
     transitions state {
         submitted -> granted
@@ -323,7 +326,7 @@ rule HostResumesStopped {
 -- control plane learns of the loss only by HostSilent or HostDisconnected,
 -- which then charge the running tickets once (HostLost).
 rule HostSelfFenceOrdersRejoin {
-    -- model: host_supply.selfFenceNoReply host_supply.selfFenceOnLoss host_supply.thaw host_supply.receiveAck
+    -- model: host_supply.selfFenceNoReply host_supply.selfFenceOnLoss host_supply.thaw host_supply.receiveAck host_supply.receiveHb host_supply.readyStale
     when: HostSelfFenced(host, reason)
     requires: host.self_fenced_at = null
     ensures:
@@ -331,13 +334,16 @@ rule HostSelfFenceOrdersRejoin {
         for w in host.live_workers:
             WorkerKillOrdered(worker: w)
         -- A refused rejoin is retried every config.heartbeat_interval.
-        -- The guard reads presence, which this block does not change.
-        if host.presence in {joining, serving}:
+        -- The guard reads presence, which this block does not change. A host that is
+        -- present, or gone by loss or from an earlier run, rejoins; a retired host does
+        -- not (its place stays taken, D-112 (2), D-119).
+        if host.presence in {joining, serving} or (host.presence = gone and host.left_as in {lost, previous_run}):
             HostRejoinOrdered(host: host)
 }
 
 -- A fence ordered by the control plane (LostHostFenced) is a self-fence the
--- host has not yet taken: it is applied once, like any other (D-112 (3)).
+-- host has not yet taken: it is applied once, like any other (D-112 (3)). The fenced
+-- host then rejoins with a fresh id, as a self-fence does (D-119).
 rule HostObeysFence {
     -- model: host_supply.receiveHb
     when: HostFenceOrdered(supervisor, host)
@@ -407,7 +413,6 @@ rule LostHostFenced {
     ensures: HostFenceOrdered(supervisor: supervisor, host: host)
 }
 
-open question "What ends an allocation whose hosts were all lost (not retired) while its grid job still runs? Retired-only allocations are released (07c ReleaseRetiredAllocation); for lost hosts only the grid's AllocationEnded releases an allocation, and the places stay open for rejoining until then."
 
 ------------------------------------------------------------
 -- Actor Declarations
