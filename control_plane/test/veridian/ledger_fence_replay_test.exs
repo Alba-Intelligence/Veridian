@@ -14,7 +14,7 @@ defmodule Veridian.LedgerFenceReplayTest do
         --out-itf="control_plane/test/fixtures/traces/ledger_fence/trace_{seq}.itf.json" --mbt
 
       quint run models/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \\
-        --invariant=chargedOncePerKey --max-samples=5000 --max-steps=60 --seed=N \\
+        --invariant=countedOncePerKey --max-samples=5000 --max-steps=60 --seed=N \\
         --out-itf="control_plane/test/fixtures/traces/ledger_fence_mutants/no_fence_seedN.itf.json" --mbt
 
   (The mutant traces are violation witnesses: one run per seed. Only those the

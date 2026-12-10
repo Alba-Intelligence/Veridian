@@ -176,7 +176,7 @@ defmodule Veridian.DispatcherFenceTest do
   end
 
   describe "crash writes" do
-    test "a lost crash reply on a process exit: the retry is replayed, charged once, next key queued" do
+    test "a lost crash reply on a process exit: the retry is replayed, counted once, next key queued" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
@@ -192,14 +192,14 @@ defmodule Veridian.DispatcherFenceTest do
       assert [[[{:computation, ^a, ^k1, ^k2}]], [[{:computation, ^a, ^k1, ^k2}]]] =
                LostReplyLedger.calls(:crash_bundle)
 
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert node_of(a).attempts == 2
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
       assert Dispatcher.snapshot(d).retries == %{}
     end
 
-    test "a lost crash reply on a compute timeout: the retry is replayed, charged once" do
+    test "a lost crash reply on a compute timeout: the retry is replayed, counted once" do
       %{d: d, clock: c, transport: t} = start_dispatcher()
       [a] = pending_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
@@ -213,7 +213,7 @@ defmodule Veridian.DispatcherFenceTest do
       assert [[[{:computation, ^a, ^k1, ^k2}]], [[{:computation, ^a, ^k1, ^k2}]]] =
                LostReplyLedger.calls(:crash_bundle)
 
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
@@ -231,7 +231,7 @@ defmodule Veridian.DispatcherFenceTest do
 
       advance(d, c, 1_000)
       assert [[[{:computation, ^a, ^k1, _k2}]]] = LostReplyLedger.calls(:crash_bundle)
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert_one_ticket_each(d, [a])
     end
   end
@@ -283,7 +283,7 @@ defmodule Veridian.DispatcherFenceTest do
       # The old retry was superseded by the report: no second crash write.
       advance(d, c, 10_000)
       assert length(LostReplyLedger.calls(:crash_bundle)) == 1
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
 
       # The requeued ticket completes on another worker.
       ready(d, :w2)

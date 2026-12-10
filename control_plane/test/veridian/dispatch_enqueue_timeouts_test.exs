@@ -107,12 +107,12 @@ defmodule Veridian.DispatchEnqueueTimeoutsTest do
   end
 
   describe "compute_timeout" do
-    test "stops the worker with reason timeout, removes the culprit and requeues the others" do
+    test "stops the worker with reason timeout, removes the attributed ticket and requeues the others" do
       d = timed_out_setup()
 
-      assert {:ok, d2, culprit, requeued} = Dispatch.compute_timeout(d, "w1", 1)
+      assert {:ok, d2, attributed, requeued} = Dispatch.compute_timeout(d, "w1", 1)
 
-      assert culprit.id == 1 and culprit.phase == :assigned and culprit.started
+      assert attributed.id == 1 and attributed.phase == :assigned and attributed.started
       assert requeued == [2, 3]
       refute Map.has_key?(d2.tickets, 1)
 
@@ -131,13 +131,13 @@ defmodule Veridian.DispatchEnqueueTimeoutsTest do
     end
 
     test "the requeued tickets can be taken by another worker" do
-      {:ok, d2, _culprit, _} = Dispatch.compute_timeout(timed_out_setup(), "w1", 1)
+      {:ok, d2, _attributed, _} = Dispatch.compute_timeout(timed_out_setup(), "w1", 1)
       d2 = add_worker!(d2, "w2")
       assert {:ok, _d3, [2, 3]} = Dispatch.take_bundle(d2, "w2")
     end
 
     test "a late report or start from the stopped worker is ignored" do
-      {:ok, d2, _culprit, _} = Dispatch.compute_timeout(timed_out_setup(), "w1", 1)
+      {:ok, d2, _attributed, _} = Dispatch.compute_timeout(timed_out_setup(), "w1", 1)
       assert {:ignored, ^d2} = Dispatch.report_success(d2, "w1", 2, "r", "h")
       assert {:ignored, ^d2} = Dispatch.report_started(d2, "w1", 2)
       assert {:ignored, ^d2} = Dispatch.report_rejection(d2, "w1", 3, :late)
@@ -168,7 +168,7 @@ defmodule Veridian.DispatchEnqueueTimeoutsTest do
   end
 
   describe "start_timeout" do
-    test "stops a busy worker whose tickets have not started; the culprit is the next to start" do
+    test "stops a busy worker whose tickets have not started; the attributed ticket is the next to start" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
 

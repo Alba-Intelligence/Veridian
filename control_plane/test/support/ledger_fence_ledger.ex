@@ -9,7 +9,7 @@ defmodule Veridian.Test.LedgerFenceLedger do
       answers `{:error, :timeout}` without running the write.
     * `mode: :ignore_keys` (negative control): the fencing keys of the items are
       dropped before they reach `Veridian.Ledger`, so the ledger ignores them.
-    * Recording, for the projection: the crash charges applied (per fencing key
+    * Recording, for the projection: the crash counts applied (per fencing key
       and per node), and whether a write was answered `replayed` or a commit
       `stale`. Recording reads the keys the dispatcher sent, whatever the mode.
 
@@ -24,8 +24,8 @@ defmodule Veridian.Test.LedgerFenceLedger do
         %{
           mode: Keyword.get(opts, :mode, :fenced),
           arms: %{},
-          charges: %{},
-          blamed: %{},
+          counts: %{},
+          attributedStops: %{},
           replayed: false,
           stale_discarded: false
         }
@@ -40,9 +40,13 @@ defmodule Veridian.Test.LedgerFenceLedger do
   @doc "True while a reply armed for `op` has not been used."
   def armed?(op), do: Agent.get(__MODULE__, &Map.has_key?(&1.arms, op))
 
-  @doc "Recorded effects: `charges` (applied, by fencing key), `blamed` (applied, by calc id), `replayed`, `stale_discarded`."
+  @doc "Recorded effects: `counts` (applied, by fencing key), `attributedStops` (applied, by calc id), `replayed`, `stale_discarded`."
   def snapshot,
-    do: Agent.get(__MODULE__, &Map.take(&1, [:charges, :blamed, :replayed, :stale_discarded]))
+    do:
+      Agent.get(
+        __MODULE__,
+        &Map.take(&1, [:counts, :attributedStops, :replayed, :stale_discarded])
+      )
 
   # Writes -----------------------------------------------------------------------
 
@@ -146,15 +150,19 @@ defmodule Veridian.Test.LedgerFenceLedger do
   end
 
   defp effect(st, item, ans, :crash) when ans in [:requeue, :settled] do
-    %{st | charges: bump(st.charges, charge_key(item)), blamed: bump(st.blamed, elem(item, 1))}
+    %{
+      st
+      | counts: bump(st.counts, count_key(item)),
+        attributedStops: bump(st.attributedStops, elem(item, 1))
+    }
   end
 
   defp effect(st, _item, {:replayed, _}, _kind), do: %{st | replayed: true}
   defp effect(st, _item, {:stale, _}, :commit), do: %{st | stale_discarded: true}
   defp effect(st, _item, _ans, _kind), do: st
 
-  defp charge_key({_p, _c, k, _n}), do: k
-  defp charge_key({_p, c}), do: {:unkeyed, c}
+  defp count_key({_p, _c, k, _n}), do: k
+  defp count_key({_p, c}), do: {:unkeyed, c}
 
   defp bump(map, k), do: Map.update(map, k, 1, &(&1 + 1))
 

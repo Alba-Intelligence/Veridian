@@ -61,7 +61,7 @@ defmodule Veridian.Host.MonitorRestartTest do
 
   # A host of a previous control-plane run never joins this run, so its heartbeat
   # finds no entry: it is gone at once (PreviousRunHostsGone), with no clock restarted
-  # and nothing charged (its workers are none: the run's tickets were re-queued).
+  # and nothing counted (its workers are none: the run's tickets were re-queued).
   test "a heartbeat from a host this run never joined is a previous run's host: gone", ctx do
     m = start_monitor(ctx, :m)
     Monitor.heartbeat(m, "B", 0, self())

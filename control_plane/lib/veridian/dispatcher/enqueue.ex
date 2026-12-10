@@ -184,7 +184,7 @@ defmodule Veridian.Dispatcher.Enqueue do
   def merge_answers([answer | pre], out), do: [answer | merge_answers(pre, out)]
 
   # Recovery: a node the ledger has in flight is queued again with its recipe, at no
-  # charge, with the key the ledger keeps for it (nil for a node from before D-104).
+  # count, with the key the ledger keeps for it (nil for a node from before D-104).
   # Without a usable recipe it waits in `needs_recipe`. A failed read raises, as a
   # failed `recovery_set/0` does.
   @doc false

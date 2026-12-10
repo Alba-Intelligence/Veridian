@@ -393,7 +393,7 @@ defmodule Veridian.Ledger do
   applies only while the node computes with `key` (its `dispatch_key`, or its
   `remat_key` for a recomputation), and then moves the key to `next_key`, also when
   the node fails. Its retry with the same key is `{:replayed, :requeue}` while the
-  node computes, `{:replayed, :settled}` otherwise, and charges no attempt. A key
+  node computes, `{:replayed, :settled}` otherwise, and counts no attempt. A key
   that is not current is `{:stale, status}`. A malformed key is `:malformed_item`.
   """
   @spec crash_bundle([crash_item()], keyword()) :: result([answer()])

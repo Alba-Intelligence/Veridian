@@ -26,50 +26,50 @@ their model.
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
 tickets, workers, results in flight, heartbeat loss declaration (including a
 false timeout), process death and one ledger transaction per bundle. A stop
-charges only its culprit (D-094): on a host loss the running ticket, and nobody
+counts an attempt only against its attributed ticket (D-094): on a host loss the running ticket, and nobody
 when nothing started; on a process exit the running ticket, or when nothing
-started the ticket due next. Every other held ticket is requeued uncharged. A
+started the ticket due next. Every other held ticket is requeued uncounted. A
 process exit is announced to the control plane at once (`procDies` is
 WorkerExited); a heartbeat loss (`declareLost`) can still follow a live process.
 Fault budget: a process exit spends two faults (the dead process and the lost
 host), as before.
 
-`hub_layers.qnt` models the shared layers of a plan (spec 02e, D-077): hubs
-declared in layers, computed once, their payloads held once per host in a cache,
-and dependents given only to hosts that already hold the hubs they need, in
-bundles that need the same hubs. Instance `hubs` is the behaviour; each
-`hubs_mutant_*` removes one control and the gate requires it to break the
+`shared_inputs.qnt` models the shared inputs of a plan (spec 02e, D-077): shared inputs
+declared in stages, computed once, their payloads held once per host in a cache,
+and dependents given only to hosts that already hold the shared inputs they need, in
+bundles that need the same shared inputs. Instance `inputs` is the behaviour; each
+`inputs_mutant_*` removes one control and the gate requires it to break the
 property that guards it (`no_layers`, `every_host_computes`, `cold_hosts`,
-`mixed_bundles`, `no_cache`). Size: 4 hubs in two layers, 6 positions, 2 hosts,
-bundle of 2. Not modelled: which nodes are hubs, the fan-in fallback, payload
+`mixed_bundles`, `no_cache`). Size: 4 shared inputs in two stages, 6 positions, 2 hosts,
+bundle of 2. Not modelled: which nodes are shared inputs, the fan-in fallback, payload
 size, cache eviction, host loss (open questions in spec 02e).
 
 `dispatch_ledger.qnt` splits the dispatch of spec 07d from the calculation ledger
 of spec 02b: the ledger (node state, dispatch count, nodes held back for
 capacity) and the dispatcher (bounded queue, workers, bundles, timeouts).
 Instance `dispatch_ledger` is the behaviour; `dispatch_ledger_mutant_no_room`,
-`_no_guard`, `_send_charges`, `_no_held_back` and `_charge_all` are negative
-controls. A process exit (`workerExits`) charges its culprit only (the running
+`_no_guard`, `_send_counts`, `_no_held_back` and `_count_all` are negative
+controls. A process exit (`workerExits`) counts an attempt only against its attributed ticket (the running
 ticket, or the ticket due next when nothing started); a host loss (`hostLost`)
-charges the running ticket only, and nobody when nothing started. Every other
-held ticket is requeued uncharged (`chargesOnlyCulprit`, mutant `charge_all`).
+counts an attempt against the running ticket only, and nobody when nothing started. Every other
+held ticket is requeued uncounted (`countsOnlyAttributed`, mutant `count_all`).
 Size: 3
 nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per node. Not
 modelled: time, priorities, builds, memo hits, recycling, purged payloads. The
 witnesses use `--step=deepStep` (rarer faults): with `step`, random runs lose
 both workers before the graph settles. Each action is one event of the code: taking a bundle
 also releases the held-back nodes that now fit (HeldBackNodeDispatched); the
-last report of a bundle also commits it; a charge requeues the ticket in the
+last report of a bundle also commits it; a count requeues the ticket in the
 same step; a timeout retry is cleared by progress (code: forget_timeouts).
 Not modelled: a failed release write (the code retries it; a unit test covers
 it). A control-plane restart (`cpRestart`, one per run) is one atomic event:
 every ticket, held-back node, worker timer and retry is dropped, every worker is
 a new idle process, and the ledger is kept. With `RECOVER` every computing node
-is queued again, uncharged: attempts unchanged, no start assumed, capacity
+is queued again, uncounted: attempts unchanged, no start assumed, capacity
 bypassed (as for a retry). Mutant `no_recover` leaves the computing nodes with no
 ticket (`computingHasTicket`). Bug g, a crash committed in the ledger whose
 requeue was lost, is now reachable as crash-then-cpRestart (`crashThenRestartTest`);
-the double charge after a lost commit reply is modelled in `ledger_fence.qnt`. A
+the double count after a lost commit reply is modelled in `ledger_fence.qnt`. A
 restart also re-offers held-back nodes, so it is a second release route:
 `notRefusedSettled` is violated by the no_held_back mutant through a restart.
 Fresh nodes wait while older nodes are held back. `notRefusedSettled` (a node was held back
@@ -89,7 +89,7 @@ report while the commit is in doubt (`reportedWorkerExits`, D-106: the ticket
 follows the ledger, no write). A process exit reuses a pending crash write of
 its ticket. Instance `ledger_fence` is the
 behaviour; `ledger_fence_mutant_no_fence` ignores the keys and must violate
-`chargedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
+`countedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
 Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 nodes, 2
 workers, bundles of one, 2 dispatches per node. Not modelled: bundles of more
 than one, recomputation, rejections, the start write, capacity. No replay
@@ -100,7 +100,7 @@ D-102, D-103, D-111 (4), D-112, D-113): host lifecycle, heartbeat and reply, the
 host's own self-fence, fence orders, loss, rejoin under a new id, allocation
 capacity and release, and one control-plane restart after which the hosts of the
 previous run are not marked gone: each is declared gone (reason `previous_run`,
-charging nothing, no list of earlier ids kept, D-115) when its first heartbeat or
+with no attempt counted, no list of earlier ids kept, D-115) when its first heartbeat or
 ready arrives, and is fenced then. A host is known to a run once it joined in it.
 Instance `host_supply` is the behaviour. Each
 `host_supply_mutant_*` is a negative control that must violate the property the
@@ -126,7 +126,7 @@ stays taken; a restart can then leave an allocation with no free place until the
 grid ends the job. Size: 5 host ids,
 2 allocations (one host; an array of two), 2 tickets, one restart. Not modelled:
 more than one worker per host, bundles, priorities, memory, walltime, EOD
-alerts, delays (in-flight messages have no bound), charges and attempts (see
+alerts, delays (in-flight messages have no bound), counts and attempts (see
 `ledger_fence.qnt`). Simplifications: the CP's ticket key is the ledger key; a
 frozen host is fenced by its no-reply timer (its supervisor is not frozen); a
 fence order and a connection loss are obeyed by a running host only. Tickets are

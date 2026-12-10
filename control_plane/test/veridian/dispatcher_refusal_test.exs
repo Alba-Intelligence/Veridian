@@ -316,7 +316,7 @@ defmodule Veridian.DispatcherRefusalTest do
 
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert node_of(a).attempts == 2
       assert Dispatcher.snapshot(d).retries == %{}
 
@@ -330,7 +330,7 @@ defmodule Veridian.DispatcherRefusalTest do
       assert_received {:settled, {^a, :settled}}
     end
 
-    test "start timeout whose crash write did not commit, then the host is lost: charged once, with its keys" do
+    test "start timeout whose crash write did not commit, then the host is lost: counted once, with its keys" do
       %{d: d, clock: c} = start_dispatcher(RefusingLedger)
       [a] = pending_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -369,7 +369,7 @@ defmodule Veridian.DispatcherRefusalTest do
 
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert node_of(a).attempts == 2
       assert Dispatcher.snapshot(d).retries == %{}
     end

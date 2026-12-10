@@ -7,12 +7,18 @@
 // release, and one CP restart after which a host of the previous run is declared
 // gone only when it is first heard from (D-115: lazy, no list of earlier ids).
 // Simplifications (models/README.md): one worker per host; the CP's ticket key
-// is the ledger key (lost replies are in ledger_fence); no charges or attempts;
+// is the ledger key (lost replies are in ledger_fence); no counts or attempts;
 // in-flight messages have no delay bound; a frozen host fences only when it resumes
 // (thaw, D-114); a fence order and a connection loss are obeyed by a running
 // host only. Tickets are a set of {t, h, k}: h = -1 while queued.
 // Instance `host_supply` is the behaviour. Each `host_supply_mutant_*` is a
 // negative control that weakens one rule and must violate its gate property.
+//
+// Vocabulary: "count" is the dispatch sense only: an attempt is counted against a
+// ticket when a stop counts it (the capital sense is another term). The attributed
+// ticket is the one a stop is attributed to; every other held ticket is an
+// unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
+// stops per node.
 
 module host_supply_model {
   import entities.* from "./entities"
@@ -114,7 +120,7 @@ def leftAfter(hs: Set[int]): int -> str = HOSTS.mapBy(h => if (hs.contains(h))
   (if (cpPres.get(h) == PRetiring and MUTANT != "lost_frees_retiring") "retired" else "lost")
   else leftBecause.get(h))
 // A lost host's tickets are queued again. A started one gets a fresh key (the
-// charge is in the spec); otherwise the key stays.
+// count is in the spec); otherwise the key stays.
 def heldBy(hs: Set[int]): Set[Ticket] = tix.filter(x => hs.contains(x.h))
 def tixAfter(hs: Set[int]): Set[Ticket] = tix.filter(x => not(hs.contains(x.h))).union(
   heldBy(hs).map(x => { t: x.t, h: -1, k: if (started(x.t, x.h)) nextKey + x.t else x.k }))
@@ -246,7 +252,7 @@ action heartbeat(h: int): bool = all {
 
 // A heartbeat from a live host is answered. From a host gone in the CP's view it
 // earns a fence order (a self-fence the host has not taken yet). A host of an
-// earlier run is declared gone here, at first contact, reason previous_run, charging
+// earlier run is declared gone here, at first contact, reason previous_run, counting
 // nothing (D-115); a host already gone keeps its reason. The mutant registers a gone
 // host again (as live, of this run).
 // spec: 07b-compute-hosts#HostHeartbeatReceived, 07b-compute-hosts#LostHostFenced, 07b-compute-hosts#HostObeysFence, 07d-job-dispatch#PreviousRunHostsGone, 07b-compute-hosts#HostSelfFenceOrdersRejoin
@@ -281,7 +287,7 @@ action receiveHb(m: Msg): bool = {
 }
 
 // D-115: a ready from a host of an earlier run is declared gone at once, as a
-// heartbeat is (reason previous_run, charging nothing), and fenced.
+// heartbeat is (reason previous_run, with no attempt counted), and fenced.
 // spec: 07d-job-dispatch#PreviousRunHostReady, 07b-compute-hosts#HostSelfFenceOrdersRejoin
 action readyStale(h: int): bool = {
   // D-119: the fenced previous-run host rejoins with a fresh id, as a self-fence does.
@@ -542,7 +548,7 @@ action cpRestart = {
 }
 
 // D-116: the grace period after the restart ends. Every place still held by a host
-// that has not spoken since the restart is declared gone (previous_run, charging
+// that has not spoken since the restart is declared gone (previous_run, counting
 // nothing) and so freed; the hosts so declared are recorded in grace.released.
 // The mutant ends the grace without that release.
 // spec: 07d-job-dispatch#PreviousRunGraceEnds

@@ -24,7 +24,7 @@ defmodule Veridian.Host.Monitor do
 
   Grace after a start (D-116, spec 07d PreviousRunGraceEnds): the monitor arms a
   timer at start. When it ends, each place of the previous run that no host of this
-  run has been heard from is declared gone, reason "previous run", charging
+  run has been heard from is declared gone, reason "previous run", counting
   nothing, and no fence is ordered (the host cannot be reached). The places come
   from `:previous_run_places`; the durable allocation records that would supply
   them are not built yet (WP8), so until then the default supplies none.
@@ -193,7 +193,7 @@ defmodule Veridian.Host.Monitor do
 
   # A live host is answered; a gone host is fenced again. A host this run never
   # joined is a host of a previous control-plane run (PreviousRunHostsGone): it is
-  # gone at once, charging nothing, and no clock is started for it.
+  # gone at once, with no attempt counted, and no clock is started for it.
   defp beat(s, id, sent_at, from) do
     case s.hosts do
       %{^id => %{presence: :gone}} ->
@@ -237,7 +237,7 @@ defmodule Veridian.Host.Monitor do
   end
 
   # D-116: the grace has ended. Each place of the previous run that no host of this
-  # run has been heard from is declared gone: no charge, no ticket touched, and no
+  # run has been heard from is declared gone: no count, no ticket touched, and no
   # fence (the host cannot be reached; its lost connection fences it, 07b). A place
   # already on record (gone, or joined in this run) is left alone.
   defp end_grace(s) do

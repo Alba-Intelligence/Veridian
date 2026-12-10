@@ -5,6 +5,37 @@ Allium (`specs/`) describes the whole system in domain terms. Quint
 the few protocols where ordering, retries and crashes decide correctness. They
 are complementary, not alternatives. This document fixes who owns what.
 
+## 0. CRITICAL RULE: vocabulary is chosen for the reviewer
+
+Every spec and model is read and signed off by people who are not its author.
+Before a term enters a spec or a model (a type, a variable, an action, an
+invariant, a comment), decide who reviews the concept it names, and word it for
+that person:
+
+1. **Finance, risk or quant concept** (positions, curves, scenarios, P&L, limits,
+   valuation): use the term a financier or quant already uses, with its standard
+   meaning. A devops reader may have to be taught the concept; the term is not
+   changed to spare them.
+2. **Devops, SRE or distributed-systems concept** (hosts, queues, leases, fencing,
+   retries, caches, allocations): use the standard engineering term, exactly as
+   engineers use it. A finance reader may have to be taught it.
+3. **Governance or audit concept** (release, sign-off, four-eyes, supersede,
+   model validation): use the control-framework term.
+4. **A concept that crosses two audiences** is named in the domain of the
+   audience that owns the decision, and the other audience's term is given once
+   in a glossary line at the head of the file (`Vocabulary:`).
+5. **No private coinages.** A word invented for the project (a "bundle", a "thaw",
+   an "attributed ticket") is allowed only if no standard term fits; it is then defined in
+   the file's `Vocabulary:` block, once, in the first lines. Abbreviations
+   (`cp`, `tix`, `eph`, `att`) are not used for identifiers a reviewer reads.
+6. **Generic words are not domain names.** "hub", "layer", "tier", "node", "item"
+   say nothing about the domain; qualify them or replace them.
+
+Each model and each spec starts with a `Vocabulary:` block that lists its terms,
+for each one the intended reviewer and its meaning. A change that adds a term
+adds its line. A reviewer who has to ask what a word means has found a defect:
+log it in `docs/dev-log/defects.md`.
+
 ## 1. When a protocol needs a model
 
 A spec gets a Quint model when it defines a multi-party protocol in which
@@ -17,7 +48,7 @@ Allium only.
 | 02 calculation-graph | node completion and invalidation against the ledger | `calc_graph.qnt` (D-061) |
 | 07d job-dispatch, 02b calculation ledger | dispatcher and ledger interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure, restart recovery (lost requeue: crash-then-cpRestart). Not covered: time, priorities, recycling | `dispatch_ledger.qnt` (D-097, D-098) |
 | 07d job-dispatch, 02b calculation ledger | idempotent ledger writes: fencing keys, a write committed with its reply lost, retry (replayed), stale writes and the dispatcher following the ledger | `ledger_fence.qnt` (D-104) |
-| 02e shared-layers | declared hub layers, one computation per hub, payloads fetched once per host, dependents on warm hosts | `hub_layers.qnt` (D-077) |
+| 02e shared-inputs | declared shared-input stages, one computation per shared input, payloads fetched once per host, dependents on warm hosts | `shared_inputs.qnt` (D-077) |
 | 06 batch-scheduling | run cut-off, capacity request, resumption from the ledger | next (D-059) |
 | 20 production-operations | recovery, release freeze window, interrupted-run resume | next with 06 (D-059) |
 | 07 julia-workers, the rest | Slurm allocations, hosts joining, retiring, eviction, EOD array | next (D-059) |

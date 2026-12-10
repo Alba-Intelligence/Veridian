@@ -1,7 +1,7 @@
 defmodule Veridian.Host.MonitorGraceTest do
   # D-116: the grace period after a control-plane start. The places of the previous
   # run that no host of this run has spoken for are freed when it ends (declared
-  # gone, reason previous run, charging nothing, no fence: the host cannot be
+  # gone, reason previous run, with no attempt counted, no fence: the host cannot be
   # reached). A host of this run is not touched. Manual clock, no sleeps, as
   # Veridian.Host.MonitorTest.
   use ExUnit.Case, async: false
@@ -37,7 +37,7 @@ defmodule Veridian.Host.MonitorGraceTest do
     Monitor.snapshot(ctx.monitor)
   end
 
-  test "places nobody spoke for are freed when the grace ends, charging nothing", ctx do
+  test "places nobody spoke for are freed when the grace ends, with no attempt counted", ctx do
     hosts = Enum.reduce(1..29, nil, fn _, _ -> tick(ctx) end)
     refute Map.has_key?(hosts, "old/A")
 

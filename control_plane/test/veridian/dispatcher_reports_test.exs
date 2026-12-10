@@ -111,7 +111,7 @@ defmodule Veridian.DispatcherReportsTest do
   end
 
   describe "compute timeout" do
-    test "the culprit is charged and requeued, bystanders are requeued uncharged, the worker stops" do
+    test "the attributed ticket is counted and requeued, unattributed tickets are requeued uncounted, the worker stops" do
       %{d: d, transport: t, clock: c} =
         start_dispatcher(bundle_size: 2, queue_capacity: 2, compute_timeout_ms: 5_000)
 
@@ -144,7 +144,7 @@ defmodule Veridian.DispatcherReportsTest do
       assert Enum.count(queued, &(&1 == b)) == 1
     end
 
-    test "at the last attempt the culprit node fails and gets no new ticket" do
+    test "at the last attempt the attributed node fails and gets no new ticket" do
       %{d: d, transport: t, clock: c} =
         start_dispatcher(bundle_size: 1, compute_timeout_ms: 5_000)
 
@@ -230,7 +230,7 @@ defmodule Veridian.DispatcherReportsTest do
       assert Map.has_key?(snap.retries, {:compute_timeout, :w1}),
              "the report for tb dropped the pending compute timeout retry"
 
-      # The retry runs: ta is charged and the worker stops; tb is requeued uncharged.
+      # The retry runs: ta is counted and the worker stops; tb is requeued uncounted.
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}]

@@ -56,7 +56,7 @@ defmodule Veridian.DispatchPropertyTest do
 
   defp apply_op(d, {:started, w, id}), do: keep(d, Dispatch.report_started(d, w, id))
 
-  # A timeout removes exactly one ticket: the culprit. The others are requeued
+  # A timeout removes exactly one ticket: the attributed ticket. The others are requeued
   # in place, so they stay in the state. A started ticket is a compute timeout;
   # otherwise the worker is waiting to start its first ticket.
   defp apply_op(d, {:timeout, w}) do
@@ -67,9 +67,9 @@ defmodule Veridian.DispatchPropertyTest do
       end
 
     case result do
-      {:ok, d2, culprit, _requeued} ->
+      {:ok, d2, attributed, _requeued} ->
         assert map_size(d2.tickets) == map_size(d.tickets) - 1
-        {d2, [culprit.id]}
+        {d2, [attributed.id]}
 
       {:error, _} ->
         {d, []}

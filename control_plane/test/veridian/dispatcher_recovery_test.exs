@@ -8,7 +8,7 @@ defmodule Veridian.DispatcherRecoveryTest do
   alias Veridian.Test.FakeTransport
 
   describe "recovery after a restart (open question b)" do
-    test "a restart requeues the computing nodes uncharged, with no ledger write; a worker takes them" do
+    test "a restart requeues the computing nodes uncounted, with no ledger write; a worker takes them" do
       {:ok, _} = FlakyLedger.start_link()
       [a, b] = computing_nodes(90, 2)
 

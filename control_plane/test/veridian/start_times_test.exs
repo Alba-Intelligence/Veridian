@@ -282,7 +282,7 @@ defmodule Veridian.StartTimesTest do
     Dispatcher.worker_lost(d, :w1)
     _ = Dispatcher.snapshot(d)
 
-    # The crash charged an attempt and requeued the ticket under the next key:
+    # The crash counted an attempt and requeued the ticket under the next key:
     # the old start is gone, the node has no start until the new ticket starts.
     assert %{dispatched_at: nil} = row(a)
     assert row(a).dispatch_key != old_key

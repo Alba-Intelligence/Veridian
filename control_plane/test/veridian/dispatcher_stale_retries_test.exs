@@ -8,7 +8,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   describe "stale retries and timers (review of package 5)" do
-    test "a start timeout retry left by a failed write charges nothing once the worker has moved on" do
+    test "a start timeout retry left by a failed write counts no attempt once the worker has moved on" do
       {:ok, _} = FlakyLedger.start_link()
 
       %{d: d, clock: c, transport: t} =
@@ -164,7 +164,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
-    test "a worker exit while a commit retry is pending requeues the reported tickets uncharged and drops the retry" do
+    test "a worker exit while a commit retry is pending requeues the reported tickets uncounted and drops the retry" do
       {:ok, _} = FlakyLedger.start_link()
 
       %{d: d, clock: c, transport: t} =
@@ -195,7 +195,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       _ = Dispatcher.snapshot(d)
       assert Dispatcher.snapshot(d).failures == %{{:commit, :w1} => 1}
 
-      # w2 times out on x: x is charged, y is a bystander, requeued with no ledger call.
+      # w2 times out on x: x is counted, y is an unattributed ticket, requeued with no ledger call.
       Dispatcher.report_started(d, :w2, tx)
       _ = Dispatcher.snapshot(d)
       ManualClock.advance(c, 5_000)
@@ -206,8 +206,8 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       Dispatcher.worker_exited(d, :w1, "killed")
       snap = Dispatcher.snapshot(d)
 
-      # Nothing of w1 is running or assigned, so the exit charges nobody: a and b
-      # are reported bystanders, requeued uncharged.
+      # Nothing of w1 is running or assigned, so the exit counts no attempt: a and b
+      # are reported unattributed tickets, requeued uncounted.
       assert snap.failures == %{}
       assert db_node(a).status == :computing and db_node(a).attempts == 1
       assert db_node(b).status == :computing and db_node(b).attempts == 1

@@ -47,7 +47,7 @@ defmodule Veridian.Test.LedgerFenceAdapter do
   @workers ["w1", "w2"]
   @as_of ~U[2026-11-20 00:00:00.000000Z]
   @cur :ledger_fence_adapter_current
-  @ledger_op %{"release" => :dispatch_each, "charge" => :crash_bundle, "commit" => :commit_bundle}
+  @ledger_op %{"release" => :dispatch_each, "count" => :crash_bundle, "commit" => :commit_bundle}
 
   @doc "Every model action the replay maps."
   def actions,

@@ -171,7 +171,7 @@ rule JobRejected {
 -- (D-104). An item whose key is no longer its node's (or payload's) is stale:
 -- the ticket was replaced by a crash write whose reply was lost, so its result
 -- is discarded (a recomputation's hash is compared first, 02c), the worker is
--- stopped (nothing charged, nothing else held) and the dispatcher follows the
+-- stopped (nothing counted, nothing else held) and the dispatcher follows the
 -- ledger. A commit retried after its reply was lost
 -- finds its items done with the same keys: replayed, nothing changes.
 rule BundleCommitted {
@@ -265,27 +265,27 @@ rule DrainedWorkerStops {
 }
 
 -- Process exit or out-of-memory kill: the control plane learns of it at once.
--- The culprit is the ticket the worker is running or, when nothing has started,
--- the ticket due next (running_or_next). Only the culprit is crashed; the graph
+-- The attributed ticket is the ticket the worker is running or, when nothing has started,
+-- the ticket due next (running_or_next). Only the attributed ticket is crashed; the graph
 -- decides per node whether to retry (02, ComputationCrashes). Nodes recorded by
 -- an earlier committed bundle stay complete (D-044, D-056). After a timeout the
 -- worker is already stopped and its exit report changes nothing (D-093).
 rule WorkerExitReported {
     -- model: bundled_dispatch.procDies dispatch_ledger.workerExits
     when: WorkerExited(supervisor, worker, reason)
-    ensures: WorkerGone(worker: worker, reason: reason, culprit: running_or_next(worker))
+    ensures: WorkerGone(worker: worker, reason: reason, attributed: running_or_next(worker))
 }
 
--- A worker that is gone (process exit or host loss) crashes only its culprit,
--- charged once (D-094). Every other ticket it held or reported is queued again,
--- uncharged, with its attempts unchanged. A host loss with nothing started has
--- no culprit, so nothing is charged, unless a timeout's crash write is pending;
--- that write's culprit is charged (D-104). The culprit's crash write carries its key
+-- A worker that is gone (process exit or host loss) crashes only its attributed ticket,
+-- counted once (D-094). Every other ticket it held or reported is queued again,
+-- uncounted, with its attempts unchanged. A host loss with nothing started has
+-- no attributed ticket, so nothing is counted, unless a timeout's crash write is pending;
+-- that write's attributed ticket is counted (D-104). The attributed ticket's crash write carries its key
 -- and the next ticket's key, allocated before the write (D-104). A reported ticket
 -- whose commit is in doubt follows the ledger instead of being requeued in place (D-106).
 rule WorkerDies {
-    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.chargesOnlyCulprit ledger_fence.workerExits ledger_fence.reportedWorkerExits
-    when: WorkerGone(worker, reason, culprit)
+    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.countsOnlyAttributed ledger_fence.workerExits ledger_fence.reportedWorkerExits
+    when: WorkerGone(worker, reason, attributed)
     -- A worker lost while it holds nothing stops too (D-092).
     requires: worker.lifecycle != stopped
     ensures:
@@ -293,7 +293,7 @@ rule WorkerDies {
         worker.stopped_at = now
         worker.stop_reason = reason
         for ticket in worker.held + worker.reported_pending:
-            if ticket = culprit:
+            if ticket = attributed:
                 ticket.phase = finished
                 if ticket.purpose = computation:
                     exec/ComputationCrashed(worker: worker.identity, node: ticket.node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
@@ -306,7 +306,7 @@ rule WorkerDies {
 -- The control plane keeps no list of the previous run's hosts (D-115). A host
 -- that joined before this run started (core/config.run_started_at) is
 -- declared gone the first time one of its heartbeats arrives: reason
--- previous_run, charging nothing. Until then its place stays taken, which is
+-- previous_run, with no attempt counted. Until then its place stays taken, which is
 -- conservative: the host may still be alive. If it never speaks, the grace of
 -- PreviousRunGraceEnds frees the place (D-116). The fence that follows
 -- (LostHostFenced, HostObeysFence) stops its workers, and no WorkerGone is emitted:
@@ -329,7 +329,7 @@ rule PreviousRunHostsGone {
 
 -- D-116: when the grace period (config previous_run_grace, started by
 -- ControlPlaneStarted) ends, every place still held by a host that has not spoken
--- since the start is declared gone: reason previous_run, charging nothing, and the
+-- since the start is declared gone: reason previous_run, with no attempt counted, and the
 -- place is freed. No fence is ordered: such a host cannot be reached, and its
 -- lost connection makes it fence itself (07b HostFencesOnControlPlaneLoss). A host
 -- that spoke earlier was declared gone already (PreviousRunHostsGone, PreviousRunHostReady).
@@ -345,7 +345,7 @@ rule PreviousRunGraceEnds {
 }
 
 -- A ready from a host of the previous run (D-115) is handled as a heartbeat is:
--- the host is declared gone at once, charging nothing, and fenced; the fenced host
+-- the host is declared gone at once, with no attempt counted, and fenced; the fenced host
 -- rejoins with a fresh id, as a self-fence does (HostSelfFenceOrdersRejoin, D-119).
 -- A host that has stopped itself cannot announce ready (HostStartsServing).
 rule PreviousRunHostReady {
@@ -364,11 +364,11 @@ rule PreviousRunHostReady {
 -- After a control-plane restart the dispatcher's memory is gone and the ledger is
 -- kept, with its keys and key sequence. Before any worker is taken on, every
 -- computing node and recomputing payload is queued again with its current key,
--- uncharged: no attempt counted, and only where no queued ticket of its purpose
+-- uncounted: no attempt counted, and only where no queued ticket of its purpose
 -- already exists. A write that committed before the restart with
 -- its reply lost is found here (D-104). The start is persisted (D-104), but
 -- recovery clears it and assumes no start (default, D-104), so a recovered
--- ticket is charged as before. priority_of(node) comes from the recipe (the
+-- ticket is counted as before. priority_of(node) comes from the recipe (the
 -- planner), as at the first enqueue; the ledger does not keep it. Equal
 -- priorities are taken in a fixed order.
 rule ControlPlaneRecovered {
@@ -418,7 +418,7 @@ rule ComputationTimeoutKillsWorker {
     ensures:
         for t in core/JobTickets:
             if t.purpose = computation and t.node = node and t.phase = assigned and t.started_at != null:
-                WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
+                WorkerTimedOut(worker: t.worker, attributed: t, reason: "timeout")
         if not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.phase != finished):
             exec/ComputationCrashed(worker: null, node: node, key: node.dispatch_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
 }
@@ -430,13 +430,13 @@ rule RecomputationTimeoutKillsWorker {
     ensures:
         for t in core/JobTickets:
             if t.purpose = recomputation and t.payload = payload and t.phase = assigned and t.started_at != null:
-                WorkerTimedOut(worker: t.worker, culprit: t, reason: "timeout")
+                WorkerTimedOut(worker: t.worker, attributed: t, reason: "timeout")
         if not core/JobTickets.any(t => t.purpose = recomputation and t.payload = payload and t.phase != finished):
             ret/RecomputationCrashed(worker: null, payload: payload, key: payload.remat_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
 }
 
 -- A busy worker that starts nothing within start_timeout is stopped; the ticket
--- it should have started is charged, so that one that hangs the worker before it
+-- it should have started is counted, so that one that hangs the worker before it
 -- can say "started" cannot be retried for ever (D-094).
 rule WorkerStartTimesOut {
     -- model: bundled_dispatch.startTimeout dispatch_ledger.timeout dispatch_ledger.timerMatchesState
@@ -444,19 +444,19 @@ rule WorkerStartTimesOut {
     requires: worker.lifecycle = busy
     requires: worker.held.count > 0
     requires: worker.held.none(t => t.started_at != null)
-    ensures: WorkerTimedOut(worker: worker, culprit: next_to_start(worker), reason: "start timeout")
+    ensures: WorkerTimedOut(worker: worker, attributed: next_to_start(worker), reason: "start timeout")
 }
 
--- Only the culprit is crashed and charged; the rest of the bundle, held or
+-- Only the attributed ticket is crashed and counted; the rest of the bundle, held or
 -- reported, returns to the queue with no attempt lost (D-094).
 rule WorkerStoppedForTimeout {
-    -- model: bundled_dispatch.computeTimeout bundled_dispatch.startTimeout bundled_dispatch.bystanderUncharged dispatch_ledger.timeout dispatch_ledger.noStaleCharge dispatch_ledger.timeoutWriteFails dispatch_ledger.retryFires ledger_fence.timeout ledger_fence.retry
-    when: WorkerTimedOut(worker, culprit, reason)
+    -- model: bundled_dispatch.computeTimeout bundled_dispatch.startTimeout bundled_dispatch.unattributedUncounted dispatch_ledger.timeout dispatch_ledger.noStaleCount dispatch_ledger.timeoutWriteFails dispatch_ledger.retryFires ledger_fence.timeout ledger_fence.retry
+    when: WorkerTimedOut(worker, attributed, reason)
     requires: worker.lifecycle != stopped
     -- The crash write may commit while its reply is lost (D-104), so a write
     -- without an answer is not assumed to have changed nothing. The dispatcher
     -- keeps its state and the worker until the answer, and retries the same
-    -- write with the same keys: a committed one answers replayed and charges
+    -- write with the same keys: a committed one answers replayed and counts
     -- nothing (02b CrashWriteNotCurrent). The retry is dropped if the worker
     -- has made progress since; if the write had committed, the worker's next
     -- write is stale and the dispatcher follows the ledger (BundleCommitted).
@@ -465,7 +465,7 @@ rule WorkerStoppedForTimeout {
         worker.stopped_at = now
         worker.stop_reason = reason
         for ticket in worker.held + worker.reported_pending:
-            if ticket = culprit:
+            if ticket = attributed:
                 ticket.phase = finished
                 if ticket.purpose = computation:
                     exec/ComputationCrashed(worker: worker.identity, node: ticket.node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
@@ -475,12 +475,12 @@ rule WorkerStoppedForTimeout {
                 ticket.phase = queued
 }
 
--- A bundle the transport could not send never ran: nothing is charged, and its
+-- A bundle the transport could not send never ran: nothing is counted, and its
 -- tickets return to the queue. AssignJob and its send are one step in the
--- dispatcher: a failed send leaves the tickets queued, charges nothing, and
+-- dispatcher: a failed send leaves the tickets queued, counts no attempt, and
 -- stops the worker.
 rule BundleNotDelivered {
-    -- model: dispatch_ledger.takeBundleSendFails dispatch_ledger.attemptsMatchCharges
+    -- model: dispatch_ledger.takeBundleSendFails dispatch_ledger.attemptsMatchCounts
     when: BundleSendFailed(worker)
     requires: worker.lifecycle = busy
     ensures:
@@ -492,7 +492,7 @@ rule BundleNotDelivered {
 }
 
 -- Any live worker over the limit is killed, idle ones too (D-102): an idle
--- worker holds no ticket, so nothing is charged.
+-- worker holds no ticket, so nothing is counted.
 rule MemoryLimitExceeded {
     when: hosts/WorkerOverMemory(supervisor, worker, rss_mb)
     requires: worker.lifecycle != stopped

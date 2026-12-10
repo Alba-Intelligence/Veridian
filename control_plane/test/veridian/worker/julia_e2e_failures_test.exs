@@ -30,7 +30,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
   # Protocol errors -------------------------------------------------------------
 
-  test "a malformed frame from the worker is a protocol error: the running ticket is charged, the OS process dies, the stderr is kept",
+  test "a malformed frame from the worker is a protocol error: the running ticket is counted, the OS process dies, the stderr is kept",
        %{dir: dir} do
     [g] = pending_nodes(100, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1)
@@ -47,7 +47,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_received {:wire, {:report_started, ^ref, _ticket}}
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
 
-    # Charged and requeued as for a crash: computing again, attempts 2, one queued.
+    # Counted and requeued as for a crash: computing again, attempts 2, one queued.
     assert poll(fn -> db_node(g).status == :computing and queued_tickets(d) == 1 end),
            "after the protocol error: node #{inspect(Map.take(db_node(g), [:status, :attempts]))}, " <>
              "tickets #{inspect(core(d).tickets)}"
@@ -80,7 +80,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
   # Start timeout ---------------------------------------------------------------
 
-  test "a worker with no ready within its start timeout is killed: nothing is charged" do
+  test "a worker with no ready within its start timeout is killed: nothing is counted" do
     [t] = pending_nodes(110, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1, proxy_order: :cast_first)
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{t, 0, spec("test:echo")}])
@@ -98,7 +98,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:DOWN, ^mon, :process, ^pid, reason}, @long
     assert reason in [:normal, :noproc, {:shutdown, :start_timeout}]
 
-    # Nothing was charged: the worker never became idle, so no bundle reached it.
+    # Nothing was counted: the worker never became idle, so no bundle reached it.
     assert poll(fn -> lifecycle(d, ref) == :stopped end)
     refute_received {:wire, {:worker_ready, ^ref, _handshake}}
     refute_received {:wire, {:report_started, ^ref, _}}
@@ -146,7 +146,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:"$gen_cast", {:worker_spawned, ^host, ^ref2}}, @long
     assert poll(fn -> lifecycle(d, ref1) == :stopped end)
 
-    # Nothing was charged to the ticket, which is still queued and never started.
+    # Nothing was counted to the ticket, which is still queued and never started.
     refute_received {:wire, {:report_started, _, _}}
     assert queued_tickets(d) == 1
     assert db_node(t).attempts == 1
@@ -155,7 +155,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
   # Heartbeat loss --------------------------------------------------------------
 
-  test "a host whose heartbeat is lost: the running ticket is charged, the others requeued uncharged, the Julia process dies, late reports are ignored, and the host rejoins under a new id" do
+  test "a host whose heartbeat is lost: the running ticket is counted, the others requeued uncounted, the Julia process dies, late reports are ignored, and the host rejoins under a new id" do
     [h, e] = pending_nodes(130, 2)
     n = System.unique_integer([:positive])
     dispatcher = :"e2e_dispatcher_#{n}"
@@ -238,7 +238,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
     # The monitor's cast (the loss) reached the Dispatcher before this message; the
     # snapshot is a call, so it runs after the loss is handled. The running ticket is
-    # charged; the echo, held but not started, is requeued uncharged.
+    # counted; the echo, held but not started, is requeued uncounted.
     _ = Dispatcher.snapshot(dispatcher)
     assert db_node(h).attempts == 2
     assert db_node(e).attempts == 1

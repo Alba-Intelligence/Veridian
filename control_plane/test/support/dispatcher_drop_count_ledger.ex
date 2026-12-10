@@ -1,8 +1,8 @@
-defmodule Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger do
+defmodule Veridian.Test.DispatcherLedgerAdapter.DropCountLedger do
   @moduledoc """
   A planted bug for the negative control: the ledger answers a crash bundle
-  `:requeue` without charging the node. The ticket comes back, the attempt does
-  not, so the replay must diverge on `attempts` at the first charge.
+  `:requeue` without counting the node. The ticket comes back, the attempt does
+  not, so the replay must diverge on `attempts` at the first count.
   """
 
   alias Veridian.Test.DispatcherLedgerAdapter

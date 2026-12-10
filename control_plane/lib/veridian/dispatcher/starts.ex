@@ -7,7 +7,7 @@ defmodule Veridian.Dispatcher.Starts do
   ticket is reported (success or rejection, before the bundle's commit), and
   cleared for every node by recovery after a restart. These writes are for
   inspection only. A failed write is alerted through the dispatcher's alert path
-  and nothing else changes: the state, the timers, the charges and the queue are
+  and nothing else changes: the state, the timers, the counts and the queue are
   the same as without the write, and an exit or raise from the ledger is caught
   here, so the dispatcher does not crash.
   """

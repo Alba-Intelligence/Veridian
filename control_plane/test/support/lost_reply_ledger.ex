@@ -6,13 +6,13 @@ defmodule Veridian.Test.LostReplyLedger do
   `lose_uncommitted_next(op, n)` answers `{:error, :timeout}` without running the
   write (not committed, reply lost).
   `fail_keys_next(n)` makes the next n `new_keys/1` calls raise. Every crash
-  charge the ledger applies is counted under the ticket key it carried.
+  count the ledger applies is counted under the ticket key it carried.
   """
   alias Veridian.Ledger
 
   def start_link,
     do:
-      Agent.start_link(fn -> %{lose: %{}, drop: %{}, fail_keys: 0, charges: %{}, calls: []} end,
+      Agent.start_link(fn -> %{lose: %{}, drop: %{}, fail_keys: 0, counts: %{}, calls: []} end,
         name: __MODULE__
       )
 
@@ -24,8 +24,8 @@ defmodule Veridian.Test.LostReplyLedger do
 
   def fail_keys_next(n), do: Agent.update(__MODULE__, &%{&1 | fail_keys: &1.fail_keys + n})
 
-  @doc "Applied crash charges, by the key of the charged ticket."
-  def charges, do: Agent.get(__MODULE__, & &1.charges)
+  @doc "Applied crash counts, by the key of the counted ticket."
+  def counts, do: Agent.get(__MODULE__, & &1.counts)
 
   @doc "The arguments of every call of `op`, in order."
   def calls(op),
@@ -45,7 +45,7 @@ defmodule Veridian.Test.LostReplyLedger do
 
       with {:ok, answers} <- result do
         Agent.update(__MODULE__, fn s ->
-          %{s | charges: items |> Enum.zip(answers) |> Enum.reduce(s.charges, &count_charge/2)}
+          %{s | counts: items |> Enum.zip(answers) |> Enum.reduce(s.counts, &tally_attempt/2)}
         end)
       end
 
@@ -68,13 +68,13 @@ defmodule Veridian.Test.LostReplyLedger do
     if fail?, do: raise("key sequence unavailable"), else: Ledger.new_keys(n)
   end
 
-  defp count_charge({item, answer}, acc) when answer in [:requeue, :settled],
-    do: Map.update(acc, charge_key(item), 1, &(&1 + 1))
+  defp tally_attempt({item, answer}, acc) when answer in [:requeue, :settled],
+    do: Map.update(acc, count_key(item), 1, &(&1 + 1))
 
-  defp count_charge(_pair, acc), do: acc
+  defp tally_attempt(_pair, acc), do: acc
 
-  defp charge_key({_purpose, _calc, key, _next}), do: key
-  defp charge_key({_purpose, calc}), do: {:unkeyed, calc}
+  defp count_key({_purpose, _calc, key, _next}), do: key
+  defp count_key({_purpose, calc}), do: {:unkeyed, calc}
 
   # The call is recorded. Armed for `op`, the write runs and its reply is lost, or
   # the write does not run and the reply is lost.

@@ -94,7 +94,7 @@ in
     # there; each model in entities_migrated imports it and declares each
     # registered universe it has as NAME: Set[Type]. Every model file is listed;
     # the instance, scenario and timing files import entities through their model.
-    entities_migrated="host_supply dispatch_ledger ledger_fence bundled_dispatch calc_graph ephemeral_tier hub_layers pnl_explain release_gate release_impact scenario_register"
+    entities_migrated="host_supply dispatch_ledger ledger_fence bundled_dispatch calc_graph ephemeral_tier shared_inputs pnl_explain release_gate release_impact scenario_register"
     ent=models/entities.qnt
     if grep -Eq '^[[:space:]]*const ' "$ent"; then
       echo "entities: a const in $ent (QNT404 when re-exported)"; exit 1
@@ -147,25 +147,25 @@ in
     must_pass_tests bundled_dispatch dispatch --match=lossWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_no_reap lossWithReportTest
 
-    # Timeouts (D-094): only the ticket that timed out is charged.
-    must_hold bundled_dispatch dispatch bystanderUncharged
-    must_fail bundled_dispatch dispatch_mutant_charge_all bystanderUncharged
+    # Timeouts (D-094): only the ticket that timed out is counted.
+    must_hold bundled_dispatch dispatch unattributedUncounted
+    must_fail bundled_dispatch dispatch_mutant_count_all unattributedUncounted
     must_pass_tests bundled_dispatch dispatch --match=timeoutWithReportTest
     must_pass_tests bundled_dispatch dispatch --match=startTimeoutTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all timeoutWithReportTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all startTimeoutTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all timeoutWithReportTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all startTimeoutTest
 
     # Worker exit and host loss (D-094 for exits and losses): the running ticket
-    # is the only one charged; with nothing started, a loss charges nobody and an
-    # exit charges the ticket due next. The charge-all mutant must fail each.
+    # is the only one counted; with nothing started, a loss counts no attempt and an
+    # exit counts an attempt against the ticket due next. The count-all mutant must fail each.
     must_pass_tests bundled_dispatch dispatch --match=exitRunningTest
     must_pass_tests bundled_dispatch dispatch --match=exitNothingStartedTest
     must_pass_tests bundled_dispatch dispatch --match=lossRunningTest
     must_pass_tests bundled_dispatch dispatch --match=lossNothingStartedTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all exitRunningTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all exitNothingStartedTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all lossRunningTest
-    must_fail_test bundled_dispatch dispatch_mutant_charge_all lossNothingStartedTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all exitRunningTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all exitNothingStartedTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all lossRunningTest
+    must_fail_test bundled_dispatch dispatch_mutant_count_all lossNothingStartedTest
 
     # Release gate (specs 05, 21). Each mutant removes one control or reverts a
     # decision and must break the property that guards it (all_models: D-058,
@@ -240,13 +240,13 @@ in
     # Shared layers of the plan (spec 02e, D-077). Each mutant removes one
     # control and must break the property that guards it; the witness must be
     # violated.
-    must_hold hub_layers hubs safety
-    must_fail hub_layers hubs_mutant_no_layers hubAfterPrerequisites
-    must_fail hub_layers hubs_mutant_every_host_computes oneComputationPerHub
-    must_fail hub_layers hubs_mutant_cold_hosts dependentsRunOnWarmHosts
-    must_fail hub_layers hubs_mutant_mixed_bundles bundleSharesHubs
-    must_fail hub_layers hubs_mutant_no_cache payloadFetchedOncePerHost
-    must_fail hub_layers hubs notAllDone
+    must_hold shared_inputs inputs safety
+    must_fail shared_inputs inputs_mutant_no_stages sharedInputAfterPrerequisites
+    must_fail shared_inputs inputs_mutant_every_host_computes oneComputationPerSharedInput
+    must_fail shared_inputs inputs_mutant_cold_hosts dependentsRunOnWarmHosts
+    must_fail shared_inputs inputs_mutant_mixed_bundles bundleSharesSharedInputs
+    must_fail shared_inputs inputs_mutant_no_cache payloadFetchedOncePerHost
+    must_fail shared_inputs inputs notAllDone
 
     # Dispatch with the ledger and the dispatcher split (spec 07d, 02b; D-095
     # backpressure). Witnesses and the held-back control use deepStep, which
@@ -257,9 +257,9 @@ in
     (runs=5000; must_fail dispatch_ledger dispatch_ledger notRefusedSettled --step=deepStep)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_room computingHasTicket)
     # Unseeded, 5000 runs sometimes miss this one.
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCharge --seed=222)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_charges attemptsMatchCharges)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_charge_all chargesOnlyCulprit)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCount --seed=222)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_counts attemptsMatchCounts)
+    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_count_all countsOnlyAttributed)
     (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_recover computingHasTicket)
 
     # Without dispatchHeldBack a refused node never settles: the witness holds.
@@ -270,11 +270,11 @@ in
     must_pass_tests dispatch_ledger dispatch_ledger --match=crashThenRestartTest
 
     # Idempotent ledger writes (spec 07d, 02b; D-104): a write may commit while
-    # its reply is lost; its retry, fenced by the ticket key, charges nothing.
-    # The mutant without the fence charges a ticket twice. Witnesses: a replayed
+    # its reply is lost; its retry, fenced by the ticket key, counts no attempt.
+    # The mutant without the fence counts a ticket twice. Witnesses: a replayed
     # answer, a discarded late success, every node settles.
     must_hold ledger_fence ledger_fence safety
-    must_fail ledger_fence ledger_fence_mutant_no_fence chargedOncePerKey
+    must_fail ledger_fence ledger_fence_mutant_no_fence countedOncePerKey
     must_fail ledger_fence ledger_fence notAllSettled
     must_fail ledger_fence ledger_fence notReplayed
     must_fail ledger_fence ledger_fence notStaleDiscarded

@@ -20,8 +20,8 @@ defmodule Veridian.Dispatcher.Failures do
       {:error, _} ->
         forget(s, key)
 
-      {:ok, core, culprit, _requeued} ->
-        crash_culprit(s, key, worker, core, culprit, known, & &1, "start timeout")
+      {:ok, core, attributed, _requeued} ->
+        crash_attributed(s, key, worker, core, attributed, known, & &1, "start timeout")
     end
   end
 
@@ -35,25 +35,25 @@ defmodule Veridian.Dispatcher.Failures do
       {:error, _} ->
         forget(s, key)
 
-      {:ok, core, culprit, _requeued} ->
+      {:ok, core, attributed, _requeued} ->
         s = Veridian.Dispatcher.disarm(s, worker)
-        crash_culprit(s, key, worker, core, culprit, known, &{ticket_id, &1}, "timeout")
+        crash_attributed(s, key, worker, core, attributed, known, &{ticket_id, &1}, "timeout")
     end
   end
 
-  # The culprit's crash write, with its key and the next key (D-104). `arg` builds
+  # The attributed ticket's crash write, with its key and the next key (D-104). `arg` builds
   # the retry argument from the next keys.
-  defp crash_culprit(s, key, worker, core, culprit, known, arg, reason) do
-    case Fence.next_keys(s, [culprit], known) do
+  defp crash_attributed(s, key, worker, core, attributed, known, arg, reason) do
+    case Fence.next_keys(s, [attributed], known) do
       {:ok, next} ->
-        item = Fence.crash_item(culprit, next[culprit.id])
-        {details, s} = Attempts.details(s, key, worker, fn -> entries([culprit], reason) end)
+        item = Fence.crash_item(attributed, next[attributed.id])
+        {details, s} = Attempts.details(s, key, worker, fn -> entries([attributed], reason) end)
 
         case ledger_call(s, :crash_bundle, [[item], [requeue: true, details: details]]) do
           {:ok, [answer]} ->
             s
             |> forget(key)
-            |> stop_culprit(worker, core, {culprit, next[culprit.id]}, answer, reason)
+            |> stop_attributed(worker, core, {attributed, next[attributed.id]}, answer, reason)
 
           _failed ->
             s |> Attempts.keep(key, details) |> ledger_failed(key, arg.(next))
@@ -64,31 +64,31 @@ defmodule Veridian.Dispatcher.Failures do
     end
   end
 
-  # The culprit's answer is applied and the worker is stopped; the bystanders were
+  # The attributed ticket's answer is applied and the worker is stopped; the unattributed tickets were
   # requeued by the core, without a ledger call.
   @doc false
-  def stop_culprit(s, worker, core, {culprit, next}, answer, reason) do
+  def stop_attributed(s, worker, core, {attributed, next}, answer, reason) do
     s = %{s | core: core}
     s = stop_worker_or_alert(s, worker, reason)
 
     s
-    |> Veridian.Dispatcher.Work.apply_answers([{culprit, next, answer}])
+    |> Veridian.Dispatcher.Work.apply_answers([{attributed, next, answer}])
     |> Veridian.Dispatcher.Work.offer_work()
   end
 
   # Exit ------------------------------------------------------------------------
 
-  # The worker is gone. The core charges the culprit only (`mode`: :exit or :lost,
-  # D-094) and requeues the other held tickets in place, uncharged. The charged
+  # The worker is gone. The core counts an attempt against the attributed ticket only (`mode`: :exit or :lost,
+  # D-094) and requeues the other held tickets in place, uncounted. The counted
   # ticket is written in one ledger call, then requeued or failed. With nothing
-  # charged there is no ledger call. An unknown or stopped worker is ignored.
+  # counted there is no ledger call. An unknown or stopped worker is ignored.
   @doc false
   def exit_event(s, worker, reason, mode),
     do: exit_one(s, worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
 
-  # `then_fun` runs on the new state after a successful charge (offer, or nothing).
+  # `then_fun` runs on the new state after a successful count (offer, or nothing).
   # The gone worker's kept log text is freed here, for every path that ends it
-  # (exit, loss, host loss), after the charge has read what it needs (D-104).
+  # (exit, loss, host loss), after the count has read what it needs (D-104).
   @doc false
   def exit_one(s, worker, reason, mode, then_fun) do
     key = {:exit, worker}
@@ -101,22 +101,22 @@ defmodule Veridian.Dispatcher.Failures do
 
     case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
       {:error, _} ->
-        # A pending charge of this worker stays: its retry runs alone.
+        # A pending count of this worker stays: its retry runs alone.
         s = if Map.has_key?(s.retries, key), do: s, else: forget(s, key)
         Attempts.drop_logs(s, worker)
 
-      {:ok, core, charged} ->
-        {core, charged, known} = adopt_pending(s, core, charged, pending)
+      {:ok, core, counted} ->
+        {core, counted, known} = adopt_pending(s, core, counted, pending)
 
-        # The details of a timeout write that failed are kept under its key: its
-        # charge sends them again, as its own retry would have.
+        # The details of a timeout write that failed are kept under its key. A later
+        # attempt to write that same count sends them again, as its own retry would have.
         {details, s} =
           Attempts.details(s, details_key(pending, key), worker, fn ->
-            entries(charged, reason_text(reason))
+            entries(counted, reason_text(reason))
           end)
 
-        # Stopped at once, whether or not the charge is written: its reports are
-        # refused and it takes no work. Only the charge is retried, with what it held.
+        # Stopped at once, whether or not the count is written: its reports are
+        # refused and it takes no work. Only the count is retried, with what it held.
         s =
           s
           |> forget_worker(worker)
@@ -125,15 +125,15 @@ defmodule Veridian.Dispatcher.Failures do
           |> stop_exited(worker, reason)
 
         s =
-          case charge_exit(s, charged, known, details) do
+          case count_exit(s, counted, known, details) do
             {:ok, triples} ->
               Veridian.Dispatcher.Work.apply_answers(s, triples)
 
             {:failed, next} ->
               s
-              |> park(charged)
+              |> park(counted)
               |> Attempts.keep(key, details)
-              |> ledger_failed(key, {:charge, charged, next})
+              |> ledger_failed(key, {:count, counted, next})
           end
 
         s = follow_in_doubt(s, in_doubt)
@@ -142,13 +142,13 @@ defmodule Veridian.Dispatcher.Failures do
   end
 
   # The timeout write of `worker` that failed, and may have committed (D-104): its
-  # key, the culprit's ticket id and the keys it sent. Its culprit is still assigned
+  # key, the attributed ticket's ticket id and the keys it sent. Its attributed ticket is still assigned
   # to the worker, since the timeout's stop is adopted only once the write is.
   @doc false
   def pending_timeout(s, worker) do
     Enum.find_value([{:start_timeout, worker}, {:compute_timeout, worker}], fn key ->
       with {:ok, {_token, arg}} <- Map.fetch(s.retries, key),
-           {id, known} <- timeout_culprit(key, arg),
+           {id, known} <- timeout_attributed(key, arg),
            %{worker: ^worker, phase: :assigned} <- Map.get(s.core.tickets, id) do
         {key, id, known}
       else
@@ -157,63 +157,63 @@ defmodule Veridian.Dispatcher.Failures do
     end)
   end
 
-  # A start timeout keeps the keys of its one culprit; a compute timeout keeps
-  # `{ticket_id, keys}`. Nothing keyed (a node from before D-104): no culprit.
-  defp timeout_culprit({:start_timeout, _}, %{} = known) when map_size(known) == 1,
+  # A start timeout keeps the keys of its one attributed ticket; a compute timeout keeps
+  # `{ticket_id, keys}`. Nothing keyed (a node from before D-104): no attributed ticket.
+  defp timeout_attributed({:start_timeout, _}, %{} = known) when map_size(known) == 1,
     do: {known |> Map.keys() |> hd(), known}
 
-  defp timeout_culprit({:compute_timeout, _}, {id, %{} = known}) do
+  defp timeout_attributed({:compute_timeout, _}, {id, %{} = known}) do
     if Map.has_key?(known, id), do: {id, known}, else: nil
   end
 
-  defp timeout_culprit(_key, _arg), do: nil
+  defp timeout_attributed(_key, _arg), do: nil
 
   defp details_key(nil, key), do: key
   defp details_key({timeout_key, _id, _known}, _key), do: timeout_key
 
-  # The charge of a gone worker with a pending timeout write is that write's
+  # The count of a gone worker with a pending timeout write is that write's
   # ticket, with the keys it sent: the ledger replays it, or applies it if the
-  # first write never committed. The core requeues the culprit in place when it
-  # charges nobody (a loss with nothing started), with the key it replaced; that
+  # first write never committed. The core requeues the attributed ticket in place when it
+  # counts no attempt (a loss with nothing started), with the key it replaced; that
   # requeue is taken back here (D-104).
-  defp adopt_pending(_s, core, charged, nil), do: {core, charged, nil}
+  defp adopt_pending(_s, core, counted, nil), do: {core, counted, nil}
 
-  defp adopt_pending(s, core, charged, {_key, id, known}) do
-    if Enum.any?(charged, &(&1.id == id)) do
-      {core, charged, known}
+  defp adopt_pending(s, core, counted, {_key, id, known}) do
+    if Enum.any?(counted, &(&1.id == id)) do
+      {core, counted, known}
     else
       ticket = Map.fetch!(s.core.tickets, id)
-      {%{core | tickets: Map.delete(core.tickets, id)}, [ticket | charged], known}
+      {%{core | tickets: Map.delete(core.tickets, id)}, [ticket | counted], known}
     end
   end
 
-  # Until its charge is written, a charged node is still computing in the ledger, so
+  # Until its count is written, a counted node is still computing in the ledger, so
   # its ticket stays: held by the stopped worker, where no report or offer reaches it.
   @doc false
-  def park(s, charged),
+  def park(s, counted),
     do: %{
       s
-      | core: %{s.core | tickets: Map.merge(s.core.tickets, Map.new(charged, &{&1.id, &1}))}
+      | core: %{s.core | tickets: Map.merge(s.core.tickets, Map.new(counted, &{&1.id, &1}))}
     }
 
   @doc false
-  def unpark(s, charged),
-    do: %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, Enum.map(charged, & &1.id))}}
+  def unpark(s, counted),
+    do: %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, Enum.map(counted, & &1.id))}}
 
-  # The charged tickets' crash write, each with its key and the next key (D-104).
+  # The counted tickets' crash write, each with its key and the next key (D-104).
   # Answers `{:ok, [{ticket, next_key, answer}]}`, or `{:failed, next_keys}` with
   # the next keys to re-send (`known` when none could be drawn).
   @doc false
-  def charge_exit(_s, [], _known, _details), do: {:ok, []}
+  def count_exit(_s, [], _known, _details), do: {:ok, []}
 
-  def charge_exit(s, charged, known, details) do
-    case Fence.next_keys(s, charged, known) do
+  def count_exit(s, counted, known, details) do
+    case Fence.next_keys(s, counted, known) do
       {:ok, next} ->
-        items = Enum.map(charged, &Fence.crash_item(&1, next[&1.id]))
+        items = Enum.map(counted, &Fence.crash_item(&1, next[&1.id]))
 
         case ledger_call(s, :crash_bundle, [items, [requeue: true, details: details]]) do
-          {:ok, answers} when is_list(answers) and length(answers) == length(charged) ->
-            {:ok, Enum.zip_with(charged, answers, &{&1, next[&1.id], &2})}
+          {:ok, answers} when is_list(answers) and length(answers) == length(counted) ->
+            {:ok, Enum.zip_with(counted, answers, &{&1, next[&1.id], &2})}
 
           _failed ->
             {:failed, next}
@@ -276,22 +276,22 @@ defmodule Veridian.Dispatcher.Failures do
   def retry_event(s, {:commit, worker}, known),
     do: Veridian.Dispatcher.Work.commit_event(s, worker, known)
 
-  # A lost worker's charge that failed: the charge alone is written again. The worker
-  # is already stopped; its charged tickets are parked until the write succeeds.
-  def retry_event(s, {:exit, worker} = key, {:charge, charged, known}) do
-    # The details were kept when the charge failed: the retry sends them again.
+  # A lost worker's count that failed: the count alone is written again. The worker
+  # is already stopped; its counted tickets are parked until the write succeeds.
+  def retry_event(s, {:exit, worker} = key, {:count, counted, known}) do
+    # The details were kept when the count failed: the retry sends them again.
     {details, s} = Attempts.details(s, key, worker, fn -> [] end)
 
-    case charge_exit(s, charged, known, details) do
+    case count_exit(s, counted, known, details) do
       {:ok, triples} ->
         s
         |> forget(key)
-        |> unpark(charged)
+        |> unpark(counted)
         |> Veridian.Dispatcher.Work.apply_answers(triples)
         |> Veridian.Dispatcher.Work.offer_work()
 
       {:failed, next} ->
-        s |> Attempts.keep(key, details) |> ledger_failed(key, {:charge, charged, next})
+        s |> Attempts.keep(key, details) |> ledger_failed(key, {:count, counted, next})
     end
   end
 
@@ -333,7 +333,7 @@ defmodule Veridian.Dispatcher.Failures do
     }
   end
 
-  # The `{reason, log_excerpt}` entries of the keyed `tickets` that a crash charged.
+  # The `{reason, log_excerpt}` entries of the keyed `tickets` that a crash counted.
   @doc false
   def entries(tickets, reason) do
     for t <- tickets, t.key != nil, do: {t.node, reason}

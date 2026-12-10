@@ -21,8 +21,8 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
 
   Projection after every step: node status from the ticket phase, else the
   ledger; `attempts` is the ledger's attempts less one, unless the node failed
-  (the ledger counts every dispatch, the model every charge, and a failed node's
-  last dispatch was charged); `commits`, `everComplete` and `blamed` come from
+  (the ledger counts an attempt against every dispatch, the model every count, and a failed node's
+  last dispatch was counted); `commits`, `everComplete` and `attributedStops` come from
   `RecordingLedger`; `nodeWorker` is the ticket's worker, or for a node without a
   ticket the worker that took it last (a ghost, as in `DispatchAdapter`).
 
@@ -155,7 +155,8 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
     Ecto.Adapters.SQL.query!(Repo, "TRUNCATE ledger_steps, ledger_requests, ledger_nodes", [])
 
     {:ok, _} =
-      Agent.start_link(fn -> %{commits: %{}, blamed: %{}, ever: MapSet.new(), log: []} end,
+      Agent.start_link(
+        fn -> %{commits: %{}, attributedStops: %{}, ever: MapSet.new(), log: []} end,
         name: recorder()
       )
 
@@ -319,7 +320,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
   end
 
   # The process exits and the dispatcher is told at once (WorkerExited): the
-  # worker side is cleared here, the charge is the dispatcher's.
+  # worker side is cleared here, the count is the dispatcher's.
   def apply_action!(s, "procDies", %{w: w}) do
     if not s.alive[w], do: raise("procDies(#{w}) of a dead process")
 
@@ -375,7 +376,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter do
           # Keyed (D-104) or not, the node is the item's second element.
           node = elem(item, 1)
 
-          %{acc | blamed: Map.update(acc.blamed, node, 1, &(&1 + 1))}
+          %{acc | attributedStops: Map.update(acc.attributedStops, node, 1, &(&1 + 1))}
         end)
 
       %{r | log: [{:crash, items, answers} | r.log]}

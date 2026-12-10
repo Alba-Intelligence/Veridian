@@ -25,8 +25,8 @@ defmodule Veridian.Test.LedgerFenceProjection do
       "life" => state["life"],
       "pend" =>
         state["pend"] |> MapSet.to_list() |> Enum.map(&{&1["kind"], &1["node"]}) |> Enum.sort(),
-      "charges" => state["charges"],
-      "blamed" => state["blamed"],
+      "counts" => state["counts"],
+      "attributedStops" => state["attributedStops"],
       "replayed" => state["replayed"],
       "staleDiscarded" => state["staleDiscarded"]
     }
@@ -81,8 +81,8 @@ defmodule Veridian.Test.LedgerFenceProjection do
       "holder" => Map.new(@nodes, &{&1, holder_of(o, &1)}),
       "life" => Map.new(@workers, &{&1, o.snap.core.workers[o.refs[&1]].lifecycle}),
       "pend" => pend_of(o),
-      "charges" => Map.new(o.rec.charges, fn {k, c} -> {translate(to, k), c} end),
-      "blamed" => Map.new(@nodes, &{&1, Map.get(o.rec.blamed, calc(&1), 0)}),
+      "counts" => Map.new(o.rec.counts, fn {k, c} -> {translate(to, k), c} end),
+      "attributedStops" => Map.new(@nodes, &{&1, Map.get(o.rec.attributedStops, calc(&1), 0)}),
       "replayed" => o.rec.replayed,
       "staleDiscarded" => o.rec.stale_discarded
     }
@@ -128,8 +128,8 @@ defmodule Veridian.Test.LedgerFenceProjection do
   end
 
   def retry_kind({:dispatch, _}), do: "release"
-  def retry_kind({:exit, _}), do: "charge"
-  def retry_kind({:compute_timeout, _}), do: "charge"
+  def retry_kind({:exit, _}), do: "count"
+  def retry_kind({:compute_timeout, _}), do: "count"
   def retry_kind({:commit, _}), do: "commit"
   def retry_kind(other), do: {:unexpected_retry, other}
 
@@ -141,7 +141,7 @@ defmodule Veridian.Test.LedgerFenceProjection do
     end
   end
 
-  def retry_node(_snap, {:exit, _}, {:charge, [t | _], _}), do: node_int(t.node)
+  def retry_node(_snap, {:exit, _}, {:count, [t | _], _}), do: node_int(t.node)
 
   def retry_node(snap, {:compute_timeout, _}, {id, _known}) do
     case Map.get(snap.core.tickets, id) do

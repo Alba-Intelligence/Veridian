@@ -11,8 +11,8 @@
 --   Node execution (dispatch, retries, timeouts) is 02b-node-execution,
 --   payload retention and recomputation
 --   02c-payload-retention, attempt records and inspection
---   02d-attempts-and-inspection, shared layers of the plan (hubs, host
---   payload caches, hub-aware dispatch) 02e-shared-layers (D-077).
+--   02d-attempts-and-inspection, shared inputs of the plan (host
+--   payload caches, shared-input-aware dispatch) 02e-shared-inputs (D-077).
 -- Excludes:
 --   - Bitemporal input versions (01-bitemporal-data.allium).
 --   - Identity, rights, audit (04-identity-access-audit.allium).

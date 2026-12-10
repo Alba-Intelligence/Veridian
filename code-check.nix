@@ -219,9 +219,9 @@ in
       esac
     }
     lmut no_room computingHasTicket 11
-    lmut no_guard noStaleCharge 12
-    lmut send_charges attemptsMatchCharges 13
-    lmut charge_all chargesOnlyCulprit 14
+    lmut no_guard noStaleCount 12
+    lmut send_counts attemptsMatchCounts 13
+    lmut count_all countsOnlyAttributed 14
     lmut no_recover computingHasTicket 15
     ntmp="$(mktemp -d)"
     quint run models/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
@@ -248,13 +248,13 @@ in
       --out-itf="$fout/trace_{seq}.itf.json" --mbt > /dev/null
     for seed in 1 2; do
       if log="$(quint run models/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \
-        --invariant=chargedOncePerKey --max-samples=5000 --max-steps=60 --seed="$seed" \
+        --invariant=countedOncePerKey --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$fmout/no_fence_seed$seed.itf.json" --mbt 2>&1)"; then
-        echo "UNEXPECTED: no violation of chargedOncePerKey in the no_fence mutant" >&2; exit 1
+        echo "UNEXPECTED: no violation of countedOncePerKey in the no_fence mutant" >&2; exit 1
       fi
       case "$log" in
-        *"[violation]"*) echo "expected violation: chargedOncePerKey in ledger_fence_mutant_no_fence (seed $seed)" ;;
-        *) echo "$log" >&2; echo "FAILED: no verdict on chargedOncePerKey (seed $seed)" >&2; exit 1 ;;
+        *"[violation]"*) echo "expected violation: countedOncePerKey in ledger_fence_mutant_no_fence (seed $seed)" ;;
+        *) echo "$log" >&2; echo "FAILED: no verdict on countedOncePerKey (seed $seed)" >&2; exit 1 ;;
       esac
       if [ ! -e "$fmout/no_fence_seed$seed.itf.json" ]; then
         echo "no mutant trace written (seed $seed)" >&2; exit 1

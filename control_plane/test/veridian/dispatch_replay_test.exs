@@ -51,27 +51,27 @@ defmodule Veridian.DispatchReplayTest do
     assert length(Traces.dispatch_scenarios()) == 7, "run veridian-traces"
   end
 
-  # A process exit charges the running ticket only: the bystander is requeued.
-  test "the scenario where a worker exits with a running ticket charges only that ticket" do
+  # A process exit counts an attempt against the running ticket only: the unattributed ticket is requeued.
+  test "the scenario where a worker exits with a running ticket counts an attempt only against that ticket" do
     actions = Replay.inferred(DispatchAdapter, scenario!("exitRunningTest"))
     assert "procDies" in actions and "receiveStarted" in actions
   end
 
-  test "the scenario where a worker exits with nothing started charges the ticket due next" do
+  test "the scenario where a worker exits with nothing started counts an attempt against the ticket due next" do
     actions = Replay.inferred(DispatchAdapter, scenario!("exitNothingStartedTest"))
     assert "procDies" in actions
   end
 
-  # A host loss with a running ticket charges that ticket only.
+  # A host loss with a running ticket counts that ticket only.
   # The inference names a host loss and a compute timeout alike when they leave the
   # same state (see DispatchAdapter.candidates/0), so either name is the same run.
-  test "the scenario where a host is lost with a running ticket charges only that ticket" do
+  test "the scenario where a host is lost with a running ticket counts an attempt only against that ticket" do
     actions = Replay.inferred(DispatchAdapter, scenario!("lossRunningTest"))
     assert "declareLost" in actions or "computeTimeout" in actions
     assert "receiveStarted" in actions
   end
 
-  test "the scenario where a host is lost with nothing started charges nobody" do
+  test "the scenario where a host is lost with nothing started counts no attempt" do
     actions = Replay.inferred(DispatchAdapter, scenario!("lossNothingStartedTest"))
     assert "declareLost" in actions
   end
@@ -81,7 +81,7 @@ defmodule Veridian.DispatchReplayTest do
     assert "declareLost" in actions and "commitBundle" in actions
   end
 
-  test "the scenario that times out a worker holding a report charges only the culprit" do
+  test "the scenario that times out a worker holding a report counts an attempt only against the attributed" do
     actions = Replay.inferred(DispatchAdapter, scenario!("timeoutWithReportTest"))
     assert "computeTimeout" in actions and "commitBundle" in actions
   end

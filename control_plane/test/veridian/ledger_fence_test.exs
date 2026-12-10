@@ -63,7 +63,7 @@ defmodule Veridian.LedgerFenceTest do
   end
 
   describe "computation crash" do
-    test "a replayed crash charges one attempt, also at the last attempt" do
+    test "a replayed crash counts one attempt, also at the last attempt" do
       bind_nodes([:a])
       c = calc(:a)
       # The test environment has max_attempts 2 (config/test.exs): the second
@@ -75,7 +75,7 @@ defmodule Veridian.LedgerFenceTest do
       assert row(c).attempts == 2
       assert row(c).dispatch_key == k2
 
-      # The same write again: committed already, so nothing is charged.
+      # The same write again: committed already, so nothing is counted.
       assert {:ok, [{:replayed, :requeue}]} =
                Ledger.crash_bundle([{:computation, c, k1, k2}], requeue: true)
 
@@ -83,7 +83,7 @@ defmodule Veridian.LedgerFenceTest do
       assert row(c).status == :computing
 
       # Last attempt: the crash fails the node. Its retry must not fail it
-      # a second time or charge again.
+      # a second time or count again.
       assert {:ok, [:settled]} = Ledger.crash_bundle([{:computation, c, k2, k3}], requeue: true)
       assert %{status: :failed, attempts: 2, dispatch_key: ^k3} = row(c)
 
@@ -183,7 +183,7 @@ defmodule Veridian.LedgerFenceTest do
   end
 
   describe "recomputation crash" do
-    test "a replayed recomputation crash does not charge a second attempt" do
+    test "a replayed recomputation crash does not count a second attempt" do
       steps = bind_nodes([:a])
       c = calc(:a)
       [k0] = Ledger.new_keys(1)

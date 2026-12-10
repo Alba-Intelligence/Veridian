@@ -27,7 +27,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert [{1_000, _, {:dispatch_timer, :start, :w1, ^tok}}] = ManualClock.pending(c)
     end
 
-    test "a send failure stops the worker without charging anything; tickets stay queued" do
+    test "a send failure stops the worker without counting anything; tickets stay queued" do
       %{d: d, transport: t, clock: c} = start_dispatcher()
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [_, _]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -74,7 +74,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
   end
 
   describe "start timeout" do
-    test "charges only the culprit, requeues the rest, and stops the worker at capacity" do
+    test "counts an attempt only against the attributed ticket, requeues the rest, and stops the worker at capacity" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, queue_capacity: 2)
       [a, b, x, y] = pending_nodes(1, 4)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -88,9 +88,9 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
 
-      # Culprit a: charged, computing again on its second attempt.
+      # Attributed ticket a: counted, computing again on its second attempt.
       assert db_node(a).status == :computing and db_node(a).attempts == 2
-      # Bystander b: not charged, still computing on attempt 1.
+      # Unattributed ticket b: not counted, still computing on attempt 1.
       assert db_node(b).status == :computing and db_node(b).attempts == 1
 
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}]
@@ -108,7 +108,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert MapSet.new(Enum.map(queued, &elem(&1, 1))) == MapSet.new([a, b, x, y])
     end
 
-    test "at the last attempt the culprit node fails and gets no new ticket" do
+    test "at the last attempt the attributed node fails and gets no new ticket" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 1)
       [a] = pending_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -239,7 +239,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
 
       # Test-only state change: the worker is stopped while the retry waits.
       :sys.replace_state(d, fn s ->
-        {:ok, core, _charged} = Veridian.Dispatch.worker_gone(s.core, :w1, "test", :lost)
+        {:ok, core, _counted} = Veridian.Dispatch.worker_gone(s.core, :w1, "test", :lost)
         %{s | core: core}
       end)
 

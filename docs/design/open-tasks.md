@@ -4,6 +4,13 @@ Tasks the user has asked to keep for a later session. Not decisions: a decision
 is recorded in `decisions.md` only after the user answers. An entry is removed
 when the task is done and its outcome is recorded elsewhere.
 
+## Next increments after the vocabulary step 2 (D-120, 2026-12-10)
+
+1. Restructure `models/` and `specs/` into chapter subdirectories (own increment, gates green).
+2. Documentation spike: key principles, architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
+3. Vocabulary groups 1 to 6 (see `vocabulary-handoff.md` section 4); follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", `tools/test/fixtures/two_terminals/order.allium`, `tools/test/spec_diagrams_test.exs`, and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
+4. Veridian port of the vocabulary steps 1 and 2 is waiting on the lean-ctx copy guard (user to lift or run the copy).
+
 ## Gap review against a regulated financial institution's internal platform (marked 2026-11-17)
 
 Use the advisor model and its knowledge of a regulated financial institution's internal platform
@@ -71,7 +78,7 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
 - 3a: done (D-095). The Dispatcher process; start times kept in memory.
 - 3b: done (2026-12-08). Persist `dispatched_at`, `recompute_started_at` and a ComputationAttempt
   log (a new Ash resource). Also makes the writes idempotent, which closes the
-  double charge after a database timeout that follows a real commit.
+  double count after a database timeout that follows a real commit.
   Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
   modelled (`models/ledger_fence.qnt`) and implemented in the ledger and the
   Dispatcher, so the writes are idempotent. The start times are persisted
@@ -167,10 +174,10 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   - Arrow results after approval (f);
 
 Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
-- (a) Done (D-098): only the culprit ticket is charged. Still to confirm: with
-  nothing started, a process exit charges the next ticket due and a host loss
-  charges nobody.
-- (b) Done (D-098): requeue every computing node without a ticket, uncharged.
+- (a) Done (D-098): only the attributed ticket is counted. Still to confirm: with
+  nothing started, a process exit counts an attempt against the next ticket due and a host loss
+  counts no attempt.
+- (b) Done (D-098): requeue every computing node without a ticket, uncounted.
   Open: the production recipe (rebuild the spec and priority from the planner,
   with 3b). `Worker.Group` is wired into the Application under `start_group: true` (D-103).
 - (c) Confirmed: `start_timeout` 60 s, `compute_timeout` 600 s.
@@ -182,7 +189,7 @@ Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
   files until Arrow.jl is approved, a departure from D-001. Default pending
   the user's answer.
 - (g) Increment 4 default (D-096): any model exception is a terminal rejection,
-  not retried; OOM, interrupt and I/O errors exit 70 and are charged. Default
+  not retried; OOM, interrupt and I/O errors exit 70 and are counted. Default
   pending the user's answer.
 - (h) Increment 4 default (D-096): the job recipe (model, as_of, inputs,
   prerequisites) comes from the caller and is held in memory in the ticket
@@ -219,7 +226,7 @@ Done:
 - Stop reason `timeout`, per 07d.
 
 Open:
-- Bug g (named so in the work notes; not open question (g) above): double charge
+- Bug g (named so in the work notes; not open question (g) above): double count
   after a lost commit reply, when the database times out after a commit that
   really succeeded. Fixed (D-104, fencing keys; `models/ledger_fence.qnt`,
   `test/veridian/dispatcher_fence_test.exs`).
@@ -267,7 +274,7 @@ raise the test timeout.
 Open points from the implementation:
 - Design question for the user: spec 07d/D-112 says the previous run's hosts are
   marked gone "at start" (model: eager). The code is lazy: a heartbeat from an id
-  this run never joined is fenced at once, reason "previous run", no charge. Safety
+  this run never joined is fenced at once, reason "previous run", no count. Safety
   is the same. Either reword the spec to lazy, or keep a durable list and go eager.
 - Self-fence is checked on each heartbeat (1 s), so it can come up to 1 s after
   the 3 s mark; the margin to the control plane's silence limit is 2 s. Arm a

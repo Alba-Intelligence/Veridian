@@ -1,7 +1,7 @@
 defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
   @moduledoc """
   The ledger the replayed dispatcher uses: `Veridian.Ledger`, with the crash
-  answers that charge a node recorded, and one crash write that can be made to
+  answers that count a node recorded, and one crash write that can be made to
   fail. Test support.
   """
 
@@ -35,16 +35,16 @@ defmodule Veridian.Test.DispatchLedgerAdapter.FaultyLedger do
 
   defp record_crash(items, answers) do
     Agent.update(DispatchLedgerAdapter.recorder(), fn r ->
-      blamed =
+      attributedStops =
         items
         |> Enum.zip(answers)
         |> Enum.filter(fn {_item, answer} -> answer in [:requeue, :settled] end)
-        |> Enum.reduce(r.blamed, fn {item, _answer}, acc ->
+        |> Enum.reduce(r.attributedStops, fn {item, _answer}, acc ->
           # Keyed (D-104) or not, the node is the item's second element.
           Map.update(acc, elem(item, 1), 1, &(&1 + 1))
         end)
 
-      %{r | blamed: blamed}
+      %{r | attributedStops: attributedStops}
     end)
   end
 end

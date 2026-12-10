@@ -46,7 +46,7 @@ defmodule Veridian.Test.DispatchAdapter do
       inflight: MapSet.new(),
       run: Map.new(@workers, &{&1, -1}),
       start_msgs: MapSet.new(),
-      blamed: Map.new(@nodes, &{&1, 0}),
+      attributedStops: Map.new(@nodes, &{&1, 0}),
       graph: Map.new(@nodes, &{&1, %{status: nil, attempts: 0, commits: 0, worker: ""}}),
       ever: MapSet.new()
     }
@@ -96,7 +96,7 @@ defmodule Veridian.Test.DispatchAdapter do
     stop_for(s, w, Dispatch.compute_timeout(s.d, w, t.id))
   end
 
-  # Nothing started within start_timeout: the ticket due next is the culprit.
+  # Nothing started within start_timeout: the ticket due next is the attributed ticket.
   def apply_action!(s, "startTimeout", %{w: w, n: n}) do
     assigned = assigned_tickets(s.d, w)
     nodes = Enum.map(assigned, & &1.node)
@@ -182,7 +182,7 @@ defmodule Veridian.Test.DispatchAdapter do
   end
 
   # The process exits and the control plane learns of it at once (WorkerExited).
-  # The fake worker side is cleared; the core charges the culprit.
+  # The fake worker side is cleared; the core counts an attempt against the attributed ticket.
   def apply_action!(s, "procDies", %{w: w}) do
     if not (s.alive[w] and live?(s, w)), do: raise("procDies(#{w}) is not enabled")
 
@@ -202,9 +202,9 @@ defmodule Veridian.Test.DispatchAdapter do
     gone(s, w, "lost", :lost)
   end
 
-  # A charged ticket: one attempt and one blame for its node (ghost `blamed`).
+  # A counted ticket: one counted attempt and one attributed stop for its node (ghost `attributedStops`).
   defp lose(s, n) do
-    s = %{s | blamed: Map.update!(s.blamed, n, &(&1 + 1))}
+    s = %{s | attributedStops: Map.update!(s.attributedStops, n, &(&1 + 1))}
     g = %{s.graph[n] | attempts: s.graph[n].attempts + 1, worker: ""}
 
     if g.attempts >= @max_attempts do
@@ -216,8 +216,8 @@ defmodule Veridian.Test.DispatchAdapter do
     end
   end
 
-  # A process exit or a host loss: the core charges the culprit only and requeues
-  # the worker's other assigned and reported tickets in place, uncharged (D-094).
+  # A process exit or a host loss: the core counts an attempt against the attributed ticket only and requeues
+  # the worker's other assigned and reported tickets in place, uncounted (D-094).
   # Those nodes lose their worker in the graph, as the model's nodeWorker does.
   defp gone(s, w, reason, mode) do
     held =
@@ -226,23 +226,23 @@ defmodule Veridian.Test.DispatchAdapter do
           do: t.node
 
     case Dispatch.worker_gone(s.d, w, reason, mode) do
-      {:ok, d, charged} ->
+      {:ok, d, counted} ->
         graph =
           Enum.reduce(held, s.graph, fn n, g ->
             Map.update!(g, n, &%{&1 | worker: ""})
           end)
 
-        Enum.reduce(charged, %{s | d: d, graph: graph}, fn t, acc -> lose(acc, t.node) end)
+        Enum.reduce(counted, %{s | d: d, graph: graph}, fn t, acc -> lose(acc, t.node) end)
 
       {:error, error} ->
         raise "#{reason} of #{w} refused: #{inspect(error)}"
     end
   end
 
-  # A timeout stops the worker. The culprit is charged; the worker's other
+  # A timeout stops the worker. The attributed ticket is counted; the worker's other
   # tickets go back to the queue with their attempts unchanged (D-094).
   defp stop_for(s, w, result) do
-    {:ok, d, culprit, requeued} =
+    {:ok, d, attributed, requeued} =
       case result do
         {:ok, _, _, _} = ok -> ok
         {:error, reason} -> raise "timeout stop of #{w} refused: #{inspect(reason)}"
@@ -253,7 +253,7 @@ defmodule Veridian.Test.DispatchAdapter do
         Map.update!(g, s.d.tickets[id].node, &%{&1 | worker: ""})
       end)
 
-    lose(%{s | d: d, graph: graph}, culprit.node)
+    lose(%{s | d: d, graph: graph}, attributed.node)
   end
 
   defp live?(s, w), do: s.d.workers[w].lifecycle != :stopped
@@ -289,7 +289,7 @@ defmodule Veridian.Test.DispatchAdapter do
   @doc "Every action with arguments, for traces without action names."
   @spec candidates() :: [{String.t(), map()}]
   def candidates do
-    # A timeout and a host loss that charge the same running ticket leave the same
+    # A timeout and a host loss that count the same running ticket leave the same
     # state, so the inference cannot tell them apart: the timeouts come first, so a
     # timeout is named as one (the state is the same whichever name is given).
     timeouts =
@@ -322,7 +322,7 @@ defmodule Veridian.Test.DispatchAdapter do
       "wHeld" => s.held,
       "inflight" => s.inflight,
       "cpStarted" => Map.new(@nodes, &{&1, started?(s, &1)}),
-      "blamed" => s.blamed,
+      "attributedStops" => s.attributedStops,
       "wRun" => s.run,
       "startMsgs" => s.start_msgs
     }
@@ -343,7 +343,7 @@ defmodule Veridian.Test.DispatchAdapter do
       "wHeld",
       "inflight",
       "cpStarted",
-      "blamed",
+      "attributedStops",
       "wRun",
       "startMsgs"
     ])

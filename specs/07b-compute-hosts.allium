@@ -321,10 +321,10 @@ rule HostResumesStopped {
 
 -- A self-fence is local to the host (D-112 (3)). The supervisor kills the
 -- host's workers and rejoins as a new host (HostJoined, a new node name). It
--- declares nothing lost and charges no ticket. The fenced name sends no more
+-- declares nothing lost and counts no ticket. The fenced name sends no more
 -- heartbeats, and its workers' exits are not reported as WorkerExited, so the
 -- control plane learns of the loss only by HostSilent or HostDisconnected,
--- which then charge the running tickets once (HostLost).
+-- which then count the running tickets once (HostLost).
 rule HostSelfFenceOrdersRejoin {
     -- model: host_supply.selfFenceNoReply host_supply.selfFenceOnLoss host_supply.thaw host_supply.receiveAck host_supply.receiveHb host_supply.readyStale
     when: HostSelfFenced(host, reason)
@@ -382,8 +382,8 @@ rule HostDisconnected {
 }
 
 -- Host crash or network partition: each worker on it loses its running ticket,
--- the one charged (the graph retries elsewhere, node by node); a worker that has
--- started nothing charges nobody. Its other tickets are queued again (07d
+-- the one counted (the graph retries elsewhere, node by node); a worker that has
+-- started nothing counts no attempt. Its other tickets are queued again (07d
 -- WorkerDies). Nothing outside that host is affected.
 rule HostLost {
     -- model: bundled_dispatch.declareLost host_supply.tick
@@ -399,7 +399,7 @@ rule HostLost {
         else:
             host.left_as = lost
         for w in host.live_workers:
-            disp/WorkerGone(worker: w, reason: reason, culprit: running(w))
+            disp/WorkerGone(worker: w, reason: reason, attributed: running(w))
 }
 
 -- A host declared lost may still be alive (a false alarm). It never returns as

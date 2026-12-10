@@ -123,7 +123,7 @@ defmodule Veridian.DispatcherRematFenceTest do
   end
 
   describe "crash writes" do
-    test "a lost crash reply on a process exit: the retry is replayed, charged once, next key queued" do
+    test "a lost crash reply on a process exit: the retry is replayed, counted once, next key queued" do
       %{d: d, clock: c, calc: a, key: k1} = remat_running()
 
       LostReplyLedger.lose_next(:crash_bundle, 1)
@@ -137,13 +137,13 @@ defmodule Veridian.DispatcherRematFenceTest do
       assert [[[{:recomputation, ^a, ^k1, ^k2}]], [[{:recomputation, ^a, ^k1, ^k2}]]] =
                LostReplyLedger.calls(:crash_bundle)
 
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert [%{phase: :queued, key: ^k2}] = remat_tickets(d, a)
       assert_remat_ticket(d, a)
       assert Dispatcher.snapshot(d).retries == %{}
     end
 
-    test "a lost crash reply on a compute timeout: the retry is replayed, charged once" do
+    test "a lost crash reply on a compute timeout: the retry is replayed, counted once" do
       %{d: d, clock: c, calc: a, key: k1, transport: t} = remat_running()
 
       LostReplyLedger.lose_next(:crash_bundle, 1)
@@ -156,7 +156,7 @@ defmodule Veridian.DispatcherRematFenceTest do
       assert [[[{:recomputation, ^a, ^k1, ^k2}]], [[{:recomputation, ^a, ^k1, ^k2}]]] =
                LostReplyLedger.calls(:crash_bundle)
 
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert [%{phase: :queued, key: ^k2}] = remat_tickets(d, a)
       assert_remat_ticket(d, a)
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
@@ -182,12 +182,12 @@ defmodule Veridian.DispatcherRematFenceTest do
       assert_received {:settled, {^a, :settled}}
       refute_received {:settled, _}
       assert %{status: :complete, remat_in_flight: 0, reproducible: true} = node_of(a)
-      assert LostReplyLedger.charges() == %{}
+      assert LostReplyLedger.counts() == %{}
       assert remat_tickets(d, a) == []
       assert Dispatcher.snapshot(d).core.workers.w1.lifecycle == :idle
     end
 
-    test "a lost commit reply on a rejection: the retry is replayed, the next key queued, charged once" do
+    test "a lost commit reply on a rejection: the retry is replayed, the next key queued, counted once" do
       %{d: d, clock: c, calc: a, key: k1, ticket: tid} = remat_running()
 
       LostReplyLedger.lose_next(:commit_bundle, 1)
@@ -205,7 +205,7 @@ defmodule Veridian.DispatcherRematFenceTest do
              ] =
                LostReplyLedger.calls(:commit_bundle)
 
-      # The lost write charged the attempt once; its replay charges nothing more.
+      # The lost write counted the attempt once; its replay counts no attempt more.
       assert node_of(a).remat_attempts == attempts_after_lost
       assert [%{phase: :queued, key: ^k2, purpose: :recomputation}] = remat_tickets(d, a)
       assert_remat_ticket(d, a)
@@ -235,7 +235,7 @@ defmodule Veridian.DispatcherRematFenceTest do
       # No second crash write: the old retry finds its ticket gone.
       advance(d, c, 10_000)
       assert length(LostReplyLedger.calls(:crash_bundle)) == 1
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
 
       # The queued ticket completes on another worker.
       assert :ok = Dispatcher.register_worker(d, :w2, :build)
@@ -266,7 +266,7 @@ defmodule Veridian.DispatcherRematFenceTest do
 
       advance(d, c, 10_000)
       assert length(LostReplyLedger.calls(:crash_bundle)) == 1
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert remat_tickets(d, a) == []
       assert_remat_ticket(d, a)
     end

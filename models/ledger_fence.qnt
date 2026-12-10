@@ -6,6 +6,13 @@
 // (the database answers after the client timed out). The dispatcher then knows
 // nothing of the outcome and retries the same write, with the same keys, later.
 //
+// Vocabulary: "count" is the dispatch sense only: an attempt is counted against a
+// ticket when a stop counts it (the capital sense is another term). The attributed
+// ticket is the one a stop is attributed to; every other held ticket is an
+// unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
+// stops per node.
+// counts (ledger_fence) is the ledger's record of applied counts per fencing key.
+//
 // The ledger evaluates each write against the node's key:
 //   applied   the write's key is the node's current one: the write takes effect;
 //   replayed  the write took effect before (a crash write: the node's key is
@@ -31,7 +38,7 @@
 //
 // Instance `ledger_fence` is the behaviour. `ledger_fence_mutant_no_fence` is a
 // negative control, not behaviour: the ledger ignores the keys, so the retry of
-// a committed crash write charges the node a second time (chargedOncePerKey).
+// a committed crash write counts an attempt against the node a second time (countedOncePerKey).
 
 module ledger_fence_model {
   import entities.* from "./entities"
@@ -51,8 +58,8 @@ module ledger_fence_model {
   type Reply = | Ok | LostCommitted | LostUncommitted
   type Answer = | Applied | Replayed | Stale
 
-  // kind: "release" (first dispatch), "charge" (crash write), "commit"
-  // (success). next: the key of the requeued ticket (charge only, else 0).
+  // kind: "release" (first dispatch), "count" (crash write), "commit"
+  // (success). next: the key of the requeued ticket (count only, else 0).
   type Write = { kind: str, node: int, key: int, next: int }
   pure val NOWRITE: Write = { kind: "none", node: -1, key: 0, next: 0 }
 
@@ -61,8 +68,8 @@ module ledger_fence_model {
   var attempts: int -> int
   var key: int -> int                // dispatch_key of the node, 0 before any
   var nextKey: int                   // the key sequence: never reused
-  var charges: int -> int            // ghost: crash charges applied, per ticket key
-  var blamed: int -> int             // ghost: crash charges applied, per node
+  var counts: int -> int            // ghost: crash counts applied, per ticket key
+  var attributedStops: int -> int             // ghost: crash counts applied, per node
   // Dispatcher (lost on a restart).
   var phase: int -> Phase
   var tkey: int -> int               // key of the node's ticket, 0 when none
@@ -91,7 +98,7 @@ module ledger_fence_model {
     if (wr.kind == "release")
       if (s == LPending and attempts.get(wr.node) == 0) Applied
       else if (k == wr.key) Replayed else Stale
-    else if (wr.kind == "charge")
+    else if (wr.kind == "count")
       if (s == LComputing and (k == wr.key or not(FENCE))) Applied
       else if (k == wr.next) Replayed else Stale
     else
@@ -110,7 +117,7 @@ module ledger_fence_model {
   def attAfter(wr: Write): int =
     if (answerOf(wr) != Applied) attempts.get(wr.node)
     else if (wr.kind == "release") 1
-    else if (wr.kind == "charge" and attempts.get(wr.node) < MAX_ATTEMPTS) attempts.get(wr.node) + 1
+    else if (wr.kind == "count" and attempts.get(wr.node) < MAX_ATTEMPTS) attempts.get(wr.node) + 1
     else attempts.get(wr.node)
 
   // A crash write moves the key to its next key, also when the node fails, so
@@ -118,7 +125,7 @@ module ledger_fence_model {
   def keyAfter(wr: Write): int =
     if (answerOf(wr) != Applied) key.get(wr.node)
     else if (wr.kind == "release") wr.key
-    else if (wr.kind == "charge") wr.next
+    else if (wr.kind == "count") wr.next
     else key.get(wr.node)
 
   // ------------------------------------------------------------
@@ -130,8 +137,8 @@ module ledger_fence_model {
     attempts' = NODES.mapBy(n => 0),
     key' = NODES.mapBy(n => 0),
     nextKey' = 1,
-    charges' = Map(),
-    blamed' = NODES.mapBy(n => 0),
+    counts' = Map(),
+    attributedStops' = NODES.mapBy(n => 0),
     phase' = NODES.mapBy(n => NoTicket),
     tkey' = NODES.mapBy(n => 0),
     holder' = NODES.mapBy(n => ""),
@@ -152,7 +159,7 @@ module ledger_fence_model {
     val ans = answerOf(wr)
     val st2 = if (evald) stAfter(wr) else status.get(n)
     val k2 = if (evald) keyAfter(wr) else key.get(n)
-    val charged = evald and ans == Applied and wr.kind == "charge"
+    val counted = evald and ans == Applied and wr.kind == "count"
     val keep = st2 == LComputing and phase.get(n) != NoTicket and tkey.get(n) == k2
     val w = holder.get(n)
     val oldRuns = phase.get(n) == Running and not(keep)
@@ -161,8 +168,8 @@ module ledger_fence_model {
       status' = status.set(n, st2),
       attempts' = attempts.set(n, if (evald) attAfter(wr) else attempts.get(n)),
       key' = key.set(n, k2),
-      charges' = if (charged) bump(charges, wr.key) else charges,
-      blamed' = if (charged) blamed.set(n, blamed.get(n) + 1) else blamed,
+      counts' = if (counted) bump(counts, wr.key) else counts,
+      attributedStops' = if (counted) attributedStops.set(n, attributedStops.get(n) + 1) else attributedStops,
       if (r == Ok) all {
         phase' = phase.set(n, if (keep) phase.get(n) else if (st2 == LComputing) Queued else NoTicket),
         tkey' = tkey.set(n, if (st2 == LComputing) k2 else 0),
@@ -201,20 +208,20 @@ module ledger_fence_model {
     holder' = holder.set(n, w),
     life' = life.set(w, Busy),
     status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
-    charges' = charges, blamed' = blamed, tkey' = tkey, pend' = pend,
+    counts' = counts, attributedStops' = attributedStops, tkey' = tkey, pend' = pend,
     restarts' = restarts, replayed' = replayed, staleDiscarded' = staleDiscarded,
   }
 
-  // The worker process exits while it runs the ticket: the crash write charges
+  // The worker process exits while it runs the ticket: the crash write counts
   // the ticket and carries the next ticket's key. The process is gone whatever
   // the reply.
   // spec: 07d-job-dispatch#WorkerDies, 02b-node-execution#ComputationCrashes
-  // A pending charge of the same ticket (a timeout's write whose reply was lost)
+  // A pending count of the same ticket (a timeout's write whose reply was lost)
   // is reused, with its keys; a ticket whose commit waits is a reported one, see
   // reportedWorkerExits.
   action workerExits(w: str, n: int, r: Reply): bool = {
-    val p = pend.filter(x => x.kind == "charge" and x.node == n and x.key == tkey.get(n))
-    val fresh: Write = { kind: "charge", node: n, key: tkey.get(n), next: nextKey }
+    val p = pend.filter(x => x.kind == "count" and x.node == n and x.key == tkey.get(n))
+    val fresh: Write = { kind: "count", node: n, key: tkey.get(n), next: nextKey }
     val wr = if (p.size() == 0) fresh else p.getOnlyElement()
     all {
       life.get(w) != Stopped,
@@ -240,7 +247,7 @@ module ledger_fence_model {
       pend.exists(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n)),
       life' = life.set(w, Stopped),
       status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
-      charges' = charges, blamed' = blamed,
+      counts' = counts, attributedStops' = attributedStops,
       phase' = phase.set(n, if (status.get(n) == LComputing) Queued else NoTicket),
       tkey' = tkey.set(n, if (status.get(n) == LComputing) key.get(n) else 0),
       holder' = holder.set(n, ""),
@@ -262,7 +269,7 @@ module ledger_fence_model {
     not(pend.exists(x => x.node == n and x.key == tkey.get(n))),
     not(pend.exists(x => x.kind == "commit" and x.node == n and x.key == tkey.get(n))),
     nextKey' = nextKey + 1,
-    evaluate({ kind: "charge", node: n, key: tkey.get(n), next: nextKey }, r, life, pend),
+    evaluate({ kind: "count", node: n, key: tkey.get(n), next: nextKey }, r, life, pend),
     restarts' = restarts,
   }
 
@@ -281,7 +288,7 @@ module ledger_fence_model {
       not(pend.exists(x => x.kind == "commit" and x.node == n and x.key == k)),
       nextKey' = nextKey,
       evaluate({ kind: "commit", node: n, key: k, next: 0 }, r, life,
-               pend.filter(x => not(x.kind == "charge" and x.node == n and x.key == k))),
+               pend.filter(x => not(x.kind == "count" and x.node == n and x.key == k))),
       restarts' = restarts,
     }
   }
@@ -301,14 +308,14 @@ module ledger_fence_model {
     NODES.forall(n => not(phase.get(n) == Running and holder.get(n) == w)),
     life' = life.set(w, Idle),
     status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
-    charges' = charges, blamed' = blamed, phase' = phase, tkey' = tkey,
+    counts' = counts, attributedStops' = attributedStops, phase' = phase, tkey' = tkey,
     holder' = holder, pend' = pend, restarts' = restarts, replayed' = replayed,
     staleDiscarded' = staleDiscarded,
   }
 
   // The control plane restarts: the dispatcher's memory (tickets, pending
   // writes, workers) is gone; the ledger, its keys and the key sequence are kept.
-  // Every computing node is queued again, uncharged, with its current key; a
+  // Every computing node is queued again, uncounted, with its current key; a
   // committed write whose reply was lost is found in the ledger.
   // spec: 07d-job-dispatch#ControlPlaneRecovered
   action cpRestart = all {
@@ -320,7 +327,7 @@ module ledger_fence_model {
     pend' = Set(),
     restarts' = restarts + 1,
     status' = status, attempts' = attempts, key' = key, nextKey' = nextKey,
-    charges' = charges, blamed' = blamed, replayed' = replayed,
+    counts' = counts, attributedStops' = attributedStops, replayed' = replayed,
     staleDiscarded' = staleDiscarded,
   }
 
@@ -346,13 +353,13 @@ module ledger_fence_model {
   // Properties
   // ------------------------------------------------------------
 
-  // A ticket is charged at most once, however often its crash write is retried.
+  // A ticket is counted at most once, however often its crash write is retried.
   // spec: 02b-node-execution#ComputationCrashes, 02b-node-execution#CrashWriteNotCurrent
-  val chargedOncePerKey = charges.keys().forall(k => charges.get(k) <= 1)
+  val countedOncePerKey = counts.keys().forall(k => counts.get(k) <= 1)
 
-  // Attempts move only with a dispatch and a charge.
-  val attemptsMatchCharges = NODES.forall(n =>
-    attempts.get(n) == blamed.get(n) +
+  // Attempts move only with a dispatch and a count.
+  val attemptsMatchCounts = NODES.forall(n =>
+    attempts.get(n) == attributedStops.get(n) +
       (if (status.get(n) == LComputing or status.get(n) == LComplete) 1 else 0))
 
   // No node is left computing without a ticket: the dispatcher holds one, or a
@@ -371,7 +378,7 @@ module ledger_fence_model {
   val keysFromSequence = NODES.forall(n => key.get(n) < nextKey and tkey.get(n) < nextKey)
 
   val safety = and {
-    chargedOncePerKey, attemptsMatchCharges, computingHasTicket,
+    countedOncePerKey, attemptsMatchCounts, computingHasTicket,
     staleTicketResolving, keysFromSequence,
   }
 
@@ -383,7 +390,7 @@ module ledger_fence_model {
   val notStaleDiscarded = not(staleDiscarded)
 
   // Scenario: a crash write commits and its reply is lost; the retry answers
-  // replayed and charges nothing. Node 0 has one attempt left: a second charge
+  // replayed and counts no attempt. Node 0 has one attempt left: a second count
   // (mutant no_fence) fails it.
   run lostCrashReplyTest =
     init
@@ -392,7 +399,7 @@ module ledger_fence_model {
       .then(workerExits("w1", 0, LostCommitted))
       .expect(attempts.get(0) == 2 and key.get(0) == 2 and phase.get(0) == Running
               and pend.size() == 1)
-      .then(retry({ kind: "charge", node: 0, key: 1, next: 2 }, Ok))
+      .then(retry({ kind: "count", node: 0, key: 1, next: 2 }, Ok))
       .expect(status.get(0) == LComputing and attempts.get(0) == 2 and replayed
               and phase.get(0) == Queued and tkey.get(0) == 2 and pend == Set()
               and safety)

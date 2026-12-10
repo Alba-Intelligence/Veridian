@@ -127,11 +127,11 @@ rule ComputationSucceeds {
 
 -- Infrastructure failure (crash, OOM kill, lost worker): retry while allowed.
 rule ComputationCrashes {
-    -- model: calc_graph.crash ledger_fence.workerExits ledger_fence.timeout ledger_fence.chargedOncePerKey
-    -- A lost worker crashes only its culprit; its other tickets are queued again (07d WorkerDies).
+    -- model: calc_graph.crash ledger_fence.workerExits ledger_fence.timeout ledger_fence.countedOncePerKey
+    -- A lost worker crashes only its attributed ticket; its other tickets are queued again (07d WorkerDies).
     when: ComputationCrashed(worker, node, key, next_key, reason, log_excerpt?)
     requires: node.status = computing
-    -- The crash write is fenced (D-104): it charges the ticket whose key is the
+    -- The crash write is fenced (D-104): it counts an attempt against the ticket whose key is the
     -- node's, once, and moves the node to the next ticket's key.
     requires: key = node.dispatch_key
     ensures:
@@ -156,9 +156,9 @@ rule ComputationCrashes {
 -- (D-104). It is replayed when the node's key is already the write's next key:
 -- the same write committed before and its reply was lost, and the answer is the
 -- one it had. Otherwise it is stale. Either way the dispatcher follows the
--- ledger (07d TicketFollowsLedger), so a retry never charges a second time.
+-- ledger (07d TicketFollowsLedger), so a retry never counts a second time.
 rule CrashWriteNotCurrent {
-    -- model: ledger_fence.answerOf ledger_fence.retry ledger_fence.chargedOncePerKey
+    -- model: ledger_fence.answerOf ledger_fence.retry ledger_fence.countedOncePerKey
     when: ComputationCrashed(worker, node, key, next_key, reason, log_excerpt?)
     requires: key != node.dispatch_key or node.status != computing
     ensures: disp/LedgerWriteNotApplied(node: node, purpose: computation)

@@ -7,7 +7,7 @@ defmodule Veridian.Dispatcher.Fence do
   recomputation). Keys are drawn from the ledger before the write that needs
   them, and a retry re-sends the keys of the write it repeats. A ticket with no
   key (a node recovered from before D-104, which has none stored) is written
-  unkeyed, as before D-104: it has no fence, so a lost reply can still charge it
+  unkeyed, as before D-104: it has no fence, so a lost reply can still count it
   twice.
 
   After a stale answer the dispatcher follows the ledger: it reads the node and,
@@ -48,7 +48,7 @@ defmodule Veridian.Dispatcher.Fence do
   end
 
   @doc false
-  # The crash item of a charged ticket (WorkerDies, WorkerStoppedForTimeout).
+  # The crash item of a counted ticket (WorkerDies, WorkerStoppedForTimeout).
   def crash_item(%{key: nil} = t, _next), do: {t.purpose, t.node}
   def crash_item(t, next), do: {t.purpose, t.node, t.key, next}
 

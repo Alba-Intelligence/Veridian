@@ -29,7 +29,7 @@ defmodule Veridian.Test.HostSupplyAdapter do
   Compared after every step: `Veridian.Test.HostSupplyViews` (presence, loss
   class, process, last heartbeat and reply, time, unclaimed losses).
 
-  Not compared, and not replayed: tickets, charges, accepts and executions
+  Not compared, and not replayed: tickets, counts, accepts and executions
   (the dispatcher, WP8), allocations and places (WP8). The actions that perform
   only those are `not_replayable/0`; a replay skips them, counted, and stops
   (cut) at the first one that changes what is compared.

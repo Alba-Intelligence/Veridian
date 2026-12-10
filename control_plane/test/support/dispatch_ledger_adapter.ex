@@ -14,7 +14,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
   Each model action is one event of the code, so no step is owed: the code
   releases held-back nodes inside the assignment that frees room (`takeBundle`),
   commits a bundle inside the report that completes it (`reportSuccess`), and
-  requeues a charged ticket in the same ledger transaction (`loseWorker`,
+  requeues a counted ticket in the same ledger transaction (`loseWorker`,
   `timeout`, `retryFires`).
 
   Mapping of the model's actions:
@@ -25,8 +25,8 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     * `takeBundleSendFails(w)` -> `FakeTransport.fail_next_send/1`, then assign.
     * `started(w)` -> `report_started` of the ticket the worker starts next.
     * `reportSuccess(w, n)` -> `report_success`.
-    * `workerExits(w)` -> `worker_exited` (the culprit is the dispatcher's).
-    * `hostLost(w)` -> `worker_lost` (the culprit is the dispatcher's).
+    * `workerExits(w)` -> `worker_exited` (the attributed ticket is the dispatcher's).
+    * `hostLost(w)` -> `worker_lost` (the attributed ticket is the dispatcher's).
     * `cpRestart` -> the dispatcher is stopped and a new one is started with
       `recover: true` over the same ledger, with a recipe for every node of the
       set-up; the workers register again. Recovery runs before any message.
@@ -37,7 +37,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
   Projection compared after every step (the model's variables the code can show):
 
     * `ledger` (pending, computing, complete, failed), `attempts` (ledger dispatch
-      count), `blamed` (crash answers `requeue` or `settled` per node, recorded
+      count), `attributedStops` (crash answers `requeue` or `settled` per node, recorded
       from the ledger calls);
     * `phase` and `holder` of each node's ticket (`:no_ticket` when it has none);
     * `life` of each worker (`idle`, `busy`, `stopped`);
@@ -45,7 +45,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     * `timer` (the timer armed for each worker: none, start, compute);
     * `retry` (whether a failed timeout write is pending for each worker).
 
-  Not compared: `epoch`, `staleCharge`, `running` and `refused` (ghosts of the
+  Not compared: `epoch`, `staleCount`, `running` and `refused` (ghosts of the
   model; the code has no epoch, its timers carry tokens that are not in the
   model), ticket ids and result hashes, and the time at which a timer would fire.
   """
@@ -286,7 +286,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
       "heldBack" => MapSet.new(for(%{calc_id: c} <- o.snap.held_back, do: node_int(c))),
       "timer" => Map.new(@workers, &{&1, TimerContract.timer_of(o.snap, &1)}),
       "retry" => Map.new(@workers, &{&1, TimerContract.retry_pending?(o.snap, &1)}),
-      "blamed" => Map.new(@nodes, &{&1, Map.get(o.rec.blamed, calc(&1), 0)})
+      "attributedStops" => Map.new(@nodes, &{&1, Map.get(o.rec.attributedStops, calc(&1), 0)})
     }
   end
 
@@ -301,7 +301,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
       "heldBack" => state["heldBack"],
       "timer" => state["timer"],
       "retry" => Map.new(state["retry"], fn {w, v} -> {w, v >= 0} end),
-      "blamed" => state["blamed"]
+      "attributedStops" => state["attributedStops"]
     }
   end
 
@@ -345,7 +345,7 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
     Ecto.Adapters.SQL.query!(Repo, "TRUNCATE ledger_steps, ledger_requests, ledger_nodes", [])
 
     {:ok, _} =
-      Agent.start_link(fn -> %{blamed: %{}, fail: false} end, name: recorder())
+      Agent.start_link(fn -> %{attributedStops: %{}, fail: false} end, name: recorder())
 
     s = start_dispatcher!([])
     bind_nodes!()

@@ -67,7 +67,7 @@ defmodule Veridian.Test.DispatcherLedgerAdapter.Projection do
       "wHeld" => s.held,
       "inflight" => s.inflight,
       "cpStarted" => Map.new(@nodes, &{&1, cp_started?(snap, &1)}),
-      "blamed" => Map.new(@nodes, &{&1, Map.get(rec.blamed, calc(&1), 0)}),
+      "attributedStops" => Map.new(@nodes, &{&1, Map.get(rec.attributedStops, calc(&1), 0)}),
       "wRun" => s.run,
       "startMsgs" => s.start_msgs
     }

@@ -230,7 +230,7 @@ defmodule Veridian.DispatcherTest do
       assert [{:w1, jobs}] = FakeTransport.sent(t)
       assert Enum.all?(jobs, &(&1.payload == spec))
 
-      # The start timeout charges the culprit and requeues the rest: the requeued
+      # The start timeout counts an attempt against the attributed ticket and requeues the rest: the requeued
       # tickets keep the spec.
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)

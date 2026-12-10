@@ -78,7 +78,7 @@ defmodule Veridian.DispatchTest do
     test "a late report from a stopped worker is ignored" do
       d = started() |> enqueue!(1, 1)
       {:ok, d, [1]} = Dispatch.take_bundle(d, "w1")
-      {:ok, d, _charged} = Dispatch.worker_gone(d, "w1", "lost", :lost)
+      {:ok, d, _counted} = Dispatch.worker_gone(d, "w1", "lost", :lost)
       assert {:ignored, ^d} = Dispatch.report_success(d, "w1", 1, "r", "h")
     end
 
@@ -145,20 +145,20 @@ defmodule Veridian.DispatchTest do
   end
 
   describe "worker_gone" do
-    test "an idle worker stops and charges nothing" do
+    test "an idle worker stops and counts no attempt" do
       assert {:ok, d, []} = Dispatch.worker_gone(started(), "w1", "lost", :lost)
 
       assert Map.take(d.workers["w1"], [:lifecycle, :stop_reason]) ==
                %{lifecycle: :stopped, stop_reason: "lost"}
     end
 
-    test "a starting worker stops and charges nothing" do
+    test "a starting worker stops and counts no attempt" do
       {:ok, d} = Dispatch.worker_started(Dispatch.new(), "w1", :b1)
       assert {:ok, d, []} = Dispatch.worker_gone(d, "w1", "start timeout", :exit)
       assert d.workers["w1"].lifecycle == :stopped
     end
 
-    test "a host loss with nothing started charges nobody and requeues every ticket in place" do
+    test "a host loss with nothing started counts no attempt and requeues every ticket in place" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
       assert {:ok, d, []} = Dispatch.worker_gone(d, "w1", "lost", :lost)
@@ -166,42 +166,42 @@ defmodule Veridian.DispatchTest do
       assert Map.take(d.tickets[2], [:phase, :worker]) == %{phase: :queued, worker: nil}
     end
 
-    test "a host loss charges the running ticket only" do
+    test "a host loss counts an attempt against the running ticket only" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
       {:ok, d} = Dispatch.report_started(d, "w1", 1)
-      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "lost", :lost)
-      assert charged.id == 1
+      assert {:ok, d, [counted]} = Dispatch.worker_gone(d, "w1", "lost", :lost)
+      assert counted.id == 1
       refute Map.has_key?(d.tickets, 1)
       assert d.tickets[2].phase == :queued
     end
 
-    test "a process exit with nothing started charges the lowest assigned ticket only" do
+    test "a process exit with nothing started counts an attempt against the lowest assigned ticket only" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
-      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
-      assert charged.id == 1
+      assert {:ok, d, [counted]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert counted.id == 1
       refute Map.has_key?(d.tickets, 1)
       assert d.tickets[2].phase == :queued
     end
 
-    test "a process exit charges the running ticket, not a reported bystander" do
+    test "a process exit counts an attempt against the running ticket, not a reported unattributed" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
       {:ok, d} = Dispatch.report_success(d, "w1", 1, "r", "h")
       {:ok, d} = Dispatch.report_started(d, "w1", 2)
-      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
-      assert charged.id == 2 and charged.phase == :assigned
+      assert {:ok, d, [counted]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert counted.id == 2 and counted.phase == :assigned
       assert d.tickets[1].phase == :queued
       assert map_size(d.tickets) == 1
     end
 
-    test "a process exit with a reported ticket and nothing started charges the assigned one" do
+    test "a process exit with a reported ticket and nothing started counts an attempt against the assigned one" do
       d = started(bundle_size: 2) |> enqueue!(1, 1) |> enqueue!(2, 2)
       {:ok, d, [1, 2]} = Dispatch.take_bundle(d, "w1")
       {:ok, d} = Dispatch.report_success(d, "w1", 1, "r", "h")
-      assert {:ok, d, [charged]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
-      assert charged.id == 2
+      assert {:ok, d, [counted]} = Dispatch.worker_gone(d, "w1", "killed", :exit)
+      assert counted.id == 2
       assert d.tickets[1].phase == :queued
     end
 

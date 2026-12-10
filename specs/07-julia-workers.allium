@@ -15,7 +15,7 @@
 --     time (the jobs of a bundle run one after another, D-044). A crash,
 --     kill or lost host affects only the jobs of its bundle not yet
 --     committed (D-056), which the graph retries one by one; a timeout
---     charges only the job that timed out (D-094). Nothing else in Veridian
+--     counts an attempt only against the job that timed out (D-094). Nothing else in Veridian
 --     is touched (ringfencing, D-001).
 --   - Workers are long-lived to avoid Julia start-up and compilation cost,
 --     but hold no state between jobs that could change a result.
@@ -399,7 +399,7 @@ surface BuildPublication {
 -- queued_count(), priority_of(node), next_tickets_for(build, limit): queue
 -- black boxes; next_tickets_for returns up to `limit` queued tickets in
 -- priority order that the build can run, and, when the plan has shared layers,
--- only those the worker's host is warm for (02e HubAwareDispatch).
+-- only those the worker's host is warm for (02e SharedInputAwareDispatch).
 -- next_to_start(worker): the assigned ticket the worker runs next, in the order
 -- next_tickets_for returned.
 -- A ticket is requeued (assigned or reported -> queued) when a build is withdrawn

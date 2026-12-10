@@ -75,7 +75,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     refute_received {:wire, {:worker_exited, ^ref, _}}
   end
 
-  test "a crash (exit 70) charges the held ticket and requeues it; a second crash exhausts the attempts" do
+  test "a crash (exit 70) counts an attempt against the held ticket and requeues it; a second crash exhausts the attempts" do
     [c] = pending_nodes(10, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1)
     ref1 = new_ref(:crash_first)
@@ -85,7 +85,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
 
     assert_receive {:wire, {:worker_exited, ^ref1, "exit 70"}}, @long
 
-    # Charged and requeued in one ledger transaction (Graph.retry_crash: the crash,
+    # Counted and requeued in one ledger transaction (Graph.retry_crash: the crash,
     # then the dispatch of the retry): the node is computing again with attempts 2,
     # and a new ticket is queued.
     assert poll(fn -> db_node(c).status == :computing and queued_tickets(d) == 1 end),
@@ -121,7 +121,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert_receive {:wire, {:worker_exited, ^ref, _reason}}, @long
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
 
-    # Charged and requeued as for a crash: computing again, attempts 2, one queued.
+    # Counted and requeued as for a crash: computing again, attempts 2, one queued.
     assert poll(fn -> db_node(h).status == :computing and queued_tickets(d) == 1 end),
            "after the timeout: node #{inspect(Map.take(db_node(h), [:status, :attempts]))}, " <>
              "tickets #{inspect(core(d).tickets)}"
@@ -201,7 +201,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert Process.alive?(d)
   end
 
-  test "a missing input file fails the load as an I/O crash (exit 70): the ticket is charged and requeued",
+  test "a missing input file fails the load as an I/O crash (exit 70): the ticket is counted and requeued",
        %{dir: dir} do
     [m] = pending_nodes(60, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1)
@@ -219,7 +219,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert_receive {:wire, {:worker_exited, ^ref, "exit 70"}}, @long
     refute_receive {:wire, {:worker_exited, ^ref, _}}, 300
 
-    # Charged and requeued exactly as the crash test: computing again, attempts 2,
+    # Counted and requeued exactly as the crash test: computing again, attempts 2,
     # one queued ticket, and no rejection (the load is a crash, not a rejection).
     assert poll(fn -> db_node(m).status == :computing and queued_tickets(d) == 1 end),
            "after the failed load: node #{inspect(Map.take(db_node(m), [:status, :attempts]))}, " <>
@@ -230,7 +230,7 @@ defmodule Veridian.Worker.JuliaE2ETest do
     assert Process.alive?(d)
   end
 
-  test "a SIGKILL in the middle of a job is reported once (exit 137): the ticket is charged and requeued" do
+  test "a SIGKILL in the middle of a job is reported once (exit 137): the ticket is counted and requeued" do
     [k] = pending_nodes(70, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1, compute_timeout_ms: 120_000)
     ref = new_ref(:sigkill)

@@ -53,7 +53,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   defp phase(snap, id), do: Map.fetch!(snap.core.tickets, id).phase
 
-  test "a host loss charges the started ticket only and offers nothing to a lost idle sibling" do
+  test "a host loss counts an attempt against the started ticket only and offers nothing to a lost idle sibling" do
     %{d: d, transport: t} = start_dispatcher([])
     [a, b] = pending_nodes(1, 2)
     assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -79,7 +79,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert snap.core.workers.w2.lifecycle == :stopped
   end
 
-  test "a lost host with a started ticket on one worker and a bundle on another charges one ticket" do
+  test "a lost host with a started ticket on one worker and a bundle on another counts one ticket" do
     %{d: d, transport: t} = start_dispatcher([])
     [a, b, c, e] = pending_nodes(1, 4)
     assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
@@ -97,7 +97,7 @@ defmodule Veridian.DispatcherHostLossTest do
     Dispatcher.workers_lost(d, "H", [:w1, :w2], "heartbeat lost")
     snap = Dispatcher.snapshot(d)
 
-    # Only the started ticket is charged; a worker with nothing started charges nobody.
+    # Only the started ticket is counted; a worker with nothing started counts no attempt.
     assert Enum.map([a, b, c, e], &attempts/1) == [Enum.at(before, 0) + 1 | tl(before)]
     assert phase(snap, tc) == :queued
     assert phase(snap, te) == :queued
@@ -162,7 +162,7 @@ defmodule Veridian.DispatcherHostLossTest do
     refute Map.has_key?(snap.core.tickets, ta)
   end
 
-  test "a lost worker is stopped at once even when its charge fails; only the charge is retried" do
+  test "a lost worker is stopped at once even when its count fails; only the count is retried" do
     Application.put_env(:veridian, :flaky_crash_ledger, true)
     on_exit(fn -> Application.delete_env(:veridian, :flaky_crash_ledger) end)
 
@@ -190,7 +190,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert [{"H/1", _}] = FakeTransport.sent(t)
     assert phase(Dispatcher.snapshot(d), tb) == :queued
 
-    # The charge alone is retried, with what the worker held at the loss.
+    # The count alone is retried, with what the worker held at the loss.
     Application.delete_env(:veridian, :flaky_crash_ledger)
     :ok = ManualClock.advance(clock, 1_000)
     snap = Dispatcher.snapshot(d)

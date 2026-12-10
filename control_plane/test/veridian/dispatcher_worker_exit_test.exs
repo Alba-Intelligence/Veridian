@@ -8,7 +8,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   describe "worker exit" do
-    test "worker_exited charges only the next ticket due when nothing runs; the reported one is requeued uncharged" do
+    test "worker_exited counts an attempt only against the next ticket due when nothing runs; the reported one is requeued uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -17,8 +17,8 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
       assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
 
-      # ta is reported (a bystander, uncharged), tb is only assigned and nothing is
-      # running: tb is the ticket due next, so it is the one charged.
+      # ta is reported (an unattributed ticket, uncounted), tb is only assigned and nothing is
+      # running: tb is the ticket due next, so it is the one counted.
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
@@ -29,7 +29,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap = Dispatcher.snapshot(d)
       assert db_node(a).status == :computing and db_node(a).attempts == 1
       assert db_node(b).status == :computing and db_node(b).attempts == 2
-      # The bystander keeps its ticket and is queued; the charged ticket is replaced.
+      # The unattributed ticket keeps its ticket and is queued; the counted ticket is replaced.
       assert %{phase: :queued, node: ^a} = Map.fetch!(snap.core.tickets, ta)
       refute Map.has_key?(snap.core.tickets, tb)
       queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.node
@@ -39,7 +39,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert snap.armed == %{}
     end
 
-    test "a process exit charges the running ticket only and requeues the others uncharged" do
+    test "a process exit counts an attempt against the running ticket only and requeues the others uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -61,7 +61,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
-    test "a process exit with nothing started charges the ticket due next and no other" do
+    test "a process exit with nothing started counts an attempt against the ticket due next and no other" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -106,7 +106,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert FakeTransport.stopped(t) == [{:w1, "killed"}, {:w2, "killed"}]
     end
 
-    test "a host loss with nothing started charges nobody and makes no ledger call" do
+    test "a host loss with nothing started counts no attempt and makes no ledger call" do
       {:ok, _} = FlakyLedger.start_link()
       %{d: d, transport: t} = start_dispatcher(ledger: FlakyLedger, bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
@@ -127,7 +127,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
-    test "a host loss with a running ticket charges that ticket only" do
+    test "a host loss with a running ticket counts that ticket only" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])

@@ -15,16 +15,16 @@ defmodule Veridian.Dispatcher do
       replaced by a compute timer for that ticket.
     * `report_success/5` and `report_rejection/4`: a ticket is reported. When the
       worker holds no assigned ticket any more, its bundle is committed.
-    * `worker_exited/3` and `worker_lost/2`: the worker is gone. The culprit
+    * `worker_exited/3` and `worker_lost/2`: the worker is gone. The attributed
       (the running ticket; for an exit with nothing started, the ticket due next)
-      is charged and requeued, or failed at its last attempt. The other held
-      tickets are requeued with no charge. A loss with nothing started charges
+      is counted and requeued, or failed at its last attempt. The other held
+      tickets are requeued with no count. A loss with nothing started counts
       nobody and makes no ledger call.
     * `{:dispatch_timer, :start, worker, token}`: a busy worker has started nothing
-      in time (WorkerStartTimesOut). The culprit is charged, the worker is stopped.
+      in time (WorkerStartTimesOut). The attributed ticket is counted, the worker is stopped.
     * `{:dispatch_timer, :compute, worker, token, ticket_id}`: the running ticket is
-      past its compute timeout (ComputationTimeoutKillsWorker). The culprit is
-      charged, the worker is stopped.
+      past its compute timeout (ComputationTimeoutKillsWorker). The attributed ticket
+      is counted, the worker is stopped.
     * `{:retry, key, token}`: a ledger event that failed is run again.
 
   In `:auto` mode every idle worker is offered work after `worker_ready/2`, after
@@ -71,7 +71,7 @@ defmodule Veridian.Dispatcher do
   key and the next ticket's key, drawn before the write. A database timeout can
   come after a write that committed, so a failed write is retried with the same
   keys: the ledger answers `{:replayed, :requeue}` or `{:replayed, :settled}` and
-  the dispatcher acts as the lost reply would have said, charging nothing again.
+  the dispatcher acts as the lost reply would have said, with no attempt counted again.
   A `{:stale, _}` answer is discarded; a stale commit stops its worker (reason
   `"stale ticket"`), and the dispatcher follows the ledger (07d
   TicketFollowsLedger): a node still computing gets a ticket with its current
@@ -231,7 +231,7 @@ defmodule Veridian.Dispatcher do
   def worker_log(server, worker, scope, text),
     do: GenServer.cast(server, {:worker_log, worker, scope, text})
 
-  @doc "The worker process `worker` exited. One ticket is charged (see the moduledoc); the others are requeued."
+  @doc "The worker process `worker` exited. One ticket is counted (see the moduledoc); the others are requeued."
   def worker_exited(server, worker, reason),
     do: GenServer.cast(server, {:worker_exited, worker, reason})
 

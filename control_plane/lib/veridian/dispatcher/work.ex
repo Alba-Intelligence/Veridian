@@ -29,10 +29,10 @@ defmodule Veridian.Dispatcher.Work do
   end
 
   # The bundle never reached the worker: the old state is kept, the worker is
-  # stopped, and nothing is charged (it held nothing in the old state).
+  # stopped, and nothing is counted (it held nothing in the old state).
   @doc false
   def send_failed(s, worker) do
-    {:ok, core, _charged} = Dispatch.worker_gone(s.core, worker, "send failed", :lost)
+    {:ok, core, _counted} = Dispatch.worker_gone(s.core, worker, "send failed", :lost)
     s = %{s | core: core}
     Veridian.Dispatcher.Failures.stop_worker_or_alert(s, worker, "send failed")
   end
@@ -178,7 +178,7 @@ defmodule Veridian.Dispatcher.Work do
   end
 
   # 07d BundleCommitted: a bundle with a stale ticket stops its worker, which was
-  # running a replaced ticket. It holds nothing more, so nothing is charged.
+  # running a replaced ticket. It holds nothing more, so nothing is counted.
   defp stop_after_commit(s, worker, false), do: stop_if_recycled(s, worker)
 
   defp stop_after_commit(s, worker, true) do

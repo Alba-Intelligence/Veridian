@@ -142,7 +142,7 @@ defmodule Veridian.DispatcherReportedExitTest do
       refute_received {:settled, _}
     end
 
-    test "a timeout's crash write committed with its reply lost, the success reported, the commit lost: one ticket with the ledger's key, charged once" do
+    test "a timeout's crash write committed with its reply lost, the success reported, the commit lost: one ticket with the ledger's key, counted once" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_nodes(1, 1)
       {ta, k1} = running(d, a, :w1)
@@ -162,7 +162,7 @@ defmodule Veridian.DispatcherReportedExitTest do
       _ = Dispatcher.snapshot(d)
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
-      assert LostReplyLedger.charges() == %{k1 => 1}
+      assert LostReplyLedger.counts() == %{k1 => 1}
       assert node_of(a).attempts == 2
       refute_received {:settled, _}
     end

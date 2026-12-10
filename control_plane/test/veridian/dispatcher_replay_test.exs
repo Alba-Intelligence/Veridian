@@ -14,7 +14,7 @@ defmodule Veridian.DispatcherReplayTest do
   use Veridian.DataCase, async: false
 
   alias Veridian.Test.{DispatchAdapter, DispatcherLedgerAdapter, Itf, Replay, Traces}
-  alias Veridian.Test.DispatcherLedgerAdapter.DropChargeLedger
+  alias Veridian.Test.DispatcherLedgerAdapter.DropCountLedger
 
   @random_traces Traces.dispatch_traces()
   @scenarios Traces.dispatch_scenarios()
@@ -87,15 +87,15 @@ defmodule Veridian.DispatcherReplayTest do
     assert error.message =~ ~r/after step \d+ \((declareLost|computeTimeout|startTimeout)\)/
   end
 
-  # Planted bug: a ledger that answers a charge without charging the node. The
-  # scenario where a start timeout charges the next ticket must diverge there,
-  # on the attempts of the charged node.
-  test "a ledger that does not charge diverges from the model at the charge" do
+  # Planted bug: a ledger that answers a count without counting the node. The
+  # scenario where a start timeout counts an attempt against the next ticket must diverge there,
+  # on the attempts of the counted node.
+  test "a ledger that does not count diverges from the model at the count" do
     trace = scenario!("startTimeoutTest")
 
     error =
       assert_raise ExUnit.AssertionError, fn ->
-        DispatcherLedgerAdapter.replay_inferred(trace, ledger: DropChargeLedger)
+        DispatcherLedgerAdapter.replay_inferred(trace, ledger: DropCountLedger)
       end
 
     assert error.message =~ ~r/after step \d+ \(startTimeout\)/

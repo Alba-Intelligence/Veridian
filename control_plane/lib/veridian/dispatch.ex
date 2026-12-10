@@ -33,8 +33,8 @@ defmodule Veridian.Dispatch do
   Timers live with the caller (D-094). The compute timeout runs from
   `report_started/3` to the report of that ticket. The start timeout runs from
   `take_bundle/3` (or the last report) to the next `report_started/3`.
-  `compute_timeout/3` and `start_timeout/2` stop the worker, charge only the
-  culprit and refuse a stale timer; the caller records that charge before it
+  `compute_timeout/3` and `start_timeout/2` stop the worker, count only the
+  attributed and refuse a stale timer; the caller records that count before it
   adopts the new state. Requeued tickets keep their ids, so a later report from
   the stopped worker is ignored because that worker is stopped.
 
@@ -45,8 +45,8 @@ defmodule Veridian.Dispatch do
   worker.
 
   Not modelled here: time, build compatibility beyond the `can_run?` callback,
-  memo hits, and retries. `worker_gone/4` hands back the one charged ticket and
-  requeues the others in place; whether a charged node is retried belongs to the
+  memo hits, and retries. `worker_gone/4` hands back the one counted ticket and
+  requeues the others in place; whether a counted node is retried belongs to the
   calculation graph.
   """
 
@@ -256,7 +256,7 @@ defmodule Veridian.Dispatch do
 
   @doc """
   The ticket worker `w` is due to start: the first one assigned to it in
-  `take_bundle/3` order, or nil. The culprit of a start timeout.
+  `take_bundle/3` order, or nil. It is the attributed ticket of a start timeout.
   """
   @spec next_to_start(t(), worker_ref()) :: ticket_id() | nil
   def next_to_start(d, w) do
@@ -274,9 +274,9 @@ defmodule Veridian.Dispatch do
   @doc """
   ComputationTimeoutKillsWorker: the started ticket `id` of worker `w` is past
   its compute timeout (D-093, D-094). The worker stops with reason `"timeout"`.
-  The culprit is removed and returned. Every other assigned or reported ticket
+  The attributed ticket is removed and returned. Every other assigned or reported ticket
   of `w` returns to the queue with the same id, seq and priority, its outcome
-  cleared and no attempt charged; their ids come back in seq order. Queue
+  cleared and no attempt counted; their ids come back in seq order. Queue
   capacity does not apply to them. `{:error, :not_running}` when `id` is not a
   started ticket of `w`, as for the timer of a ticket already reported. A refused
   call changes nothing.
@@ -296,7 +296,7 @@ defmodule Veridian.Dispatch do
   @doc """
   WorkerStartTimesOut: busy worker `w` has started nothing in time (D-094). It
   stops with reason `"start timeout"` and the ticket `next_to_start/2` names is
-  the culprit; the effect is that of `compute_timeout/3`. `{:error,
+  the attributed; the effect is that of `compute_timeout/3`. `{:error,
   :not_waiting}` when the worker is not busy, holds no assigned ticket or has a
   started one. A refused call changes nothing.
   """
@@ -321,17 +321,17 @@ defmodule Veridian.Dispatch do
     end
   end
 
-  # Stops the worker: the culprit leaves the state, its other tickets are queued.
-  defp stop(d, w, wk, culprit, reason) do
+  # Stops the worker: the attributed ticket leaves the state, its other tickets are queued.
+  defp stop(d, w, wk, attributed, reason) do
     others =
       d.tickets
       |> Map.values()
       |> Enum.filter(&(&1.worker == w and &1.phase in [:assigned, :reported]))
-      |> Enum.reject(&(&1.id == culprit.id))
+      |> Enum.reject(&(&1.id == attributed.id))
       |> Enum.sort_by(& &1.seq)
 
     tickets =
-      Enum.reduce(others, Map.delete(d.tickets, culprit.id), fn t, acc ->
+      Enum.reduce(others, Map.delete(d.tickets, attributed.id), fn t, acc ->
         Map.put(acc, t.id, requeue(t))
       end)
 
@@ -339,7 +339,7 @@ defmodule Veridian.Dispatch do
       %{d | tickets: tickets}
       |> put_worker(w, %{wk | lifecycle: :stopped, stop_reason: reason})
 
-    {:ok, d, culprit, Enum.map(others, & &1.id)}
+    {:ok, d, attributed, Enum.map(others, & &1.id)}
   end
 
   defp requeue(t) do
@@ -419,13 +419,13 @@ defmodule Veridian.Dispatch do
 
   @doc """
   The worker is gone (any state but `:stopped`): a process exit (`mode` `:exit`)
-  or a host loss (`:lost`). It becomes `:stopped` with `reason`. Only the charged
-  ticket leaves the state; it is returned as the only element of `charged` (or
+  or a host loss (`:lost`). It becomes `:stopped` with `reason`. Only the counted
+  ticket leaves the state; it is returned as the only element of `counted` (or
   none). Every other assigned or reported ticket is requeued in place, with its
-  id, seq, priority and no attempt charged, as in `compute_timeout/3`. Nothing is
+  id, seq, priority and no attempt counted, as in `compute_timeout/3`. Nothing is
   re-enqueued with a new id here.
 
-  The culprit (D-094):
+  The attributed (D-094):
 
     * `:lost`: the running ticket, if one started. With nothing started, nobody.
     * `:exit`: the running ticket, if one started; else the ticket due to start
@@ -448,13 +448,13 @@ defmodule Veridian.Dispatch do
           |> Enum.filter(&(&1.worker == w and &1.phase in [:assigned, :reported]))
           |> Enum.sort_by(& &1.seq)
 
-        charged = culprits(held, mode)
-        charged_ids = Enum.map(charged, & &1.id)
+        counted = attributed_tickets(held, mode)
+        counted_ids = Enum.map(counted, & &1.id)
 
         tickets =
           held
-          |> Enum.reject(&(&1.id in charged_ids))
-          |> Enum.reduce(Map.drop(d.tickets, charged_ids), fn t, acc ->
+          |> Enum.reject(&(&1.id in counted_ids))
+          |> Enum.reduce(Map.drop(d.tickets, counted_ids), fn t, acc ->
             Map.put(acc, t.id, requeue(t))
           end)
 
@@ -462,15 +462,16 @@ defmodule Veridian.Dispatch do
           %{d | tickets: tickets}
           |> put_worker(w, %{wk | lifecycle: :stopped, stop_reason: reason})
 
-        {:ok, d, charged}
+        {:ok, d, counted}
     end
   end
 
-  # The charged ticket of a gone worker, from its held tickets in seq order.
-  defp culprits(held, :lost), do: Enum.filter(held, &(&1.phase == :assigned and &1.started))
+  # The counted ticket of a gone worker, from its held tickets in seq order.
+  defp attributed_tickets(held, :lost),
+    do: Enum.filter(held, &(&1.phase == :assigned and &1.started))
 
-  defp culprits(held, :exit) do
-    case culprits(held, :lost) do
+  defp attributed_tickets(held, :exit) do
+    case attributed_tickets(held, :lost) do
       [] ->
         held
         |> Enum.filter(&(&1.phase == :assigned))
