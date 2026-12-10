@@ -47,6 +47,18 @@ defmodule Veridian.Host.MonitorGraceTest do
     refute_received {:fenced, _}
   end
 
+  # D-116 (reason recorded): a freed place keeps its reason in the monitor's state,
+  # as the model's leftBecause does (the reason is what 07d PreviousRunGraceEnds
+  # records). The first reason is kept: a later message does not replace it.
+  test "a place freed by the grace records the reason previous run", ctx do
+    hosts = Enum.reduce(1..30, nil, fn _, _ -> tick(ctx) end)
+    assert %{"old/A" => %{presence: :gone, left: "previous run"}} = hosts
+    assert %{"old/B" => %{presence: :gone, left: "previous run"}} = hosts
+
+    Monitor.heartbeat(ctx.monitor, "old/A")
+    assert %{"old/A" => %{presence: :gone, left: "previous run"}} = Monitor.snapshot(ctx.monitor)
+  end
+
   test "a host of this run is not touched when the grace ends", ctx do
     Monitor.host_joined(ctx.monitor, "new/C")
     Monitor.host_ready(ctx.monitor, "new/C")

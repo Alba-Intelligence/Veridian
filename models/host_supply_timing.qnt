@@ -16,7 +16,6 @@ run replyArrivalTest =
     .then(tick).then(heartbeat(0)).then(receiveHb({ h: 0, sent: 1 }))
     .then(tick).then(tick).then(receiveAck({ h: 0, sent: 1 }))
     .then(tick).then(tick).then(tick)
-    .then(declareSilent(0))
     .expect(selfFenceFirst)
 }
 

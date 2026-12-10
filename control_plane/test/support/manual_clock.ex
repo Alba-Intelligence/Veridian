@@ -50,6 +50,30 @@ defmodule Veridian.Test.ManualClock do
     end)
   end
 
+  @doc """
+  Sends the first pending timer for `target` whose message satisfies `pred`,
+  without moving time (a replay fires one process's timer at a time).
+  """
+  @spec fire_to(pid(), pid(), (term() -> boolean())) :: :ok | {:error, :no_timer}
+  def fire_to(pid, target, pred) do
+    Agent.get_and_update(pid, fn s ->
+      case s.timers
+           |> Enum.sort_by(&order/1)
+           |> Enum.find(&(&1.pid == target and pred.(&1.msg))) do
+        nil ->
+          {{:error, :no_timer}, s}
+
+        t ->
+          send(t.pid, t.msg)
+          {:ok, %{s | timers: Enum.reject(s.timers, &(&1.ref == t.ref))}}
+      end
+    end)
+  end
+
+  @doc "Moves time forward by `ms` without sending any timer (the pending ones stay pending)."
+  @spec move(pid(), non_neg_integer()) :: :ok
+  def move(pid, ms), do: Agent.update(pid, &%{&1 | elapsed: &1.elapsed + ms})
+
   @doc "The pending timers in order, as `{deadline_ms, target_pid, msg}`."
   @spec pending(pid()) :: [{integer(), pid(), term()}]
   def pending(pid) do

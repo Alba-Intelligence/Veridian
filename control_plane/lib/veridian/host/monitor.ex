@@ -228,7 +228,9 @@ defmodule Veridian.Host.Monitor do
   defp fence(s, id, reason \\ "heartbeat lost") do
     now = now(s)
     :ets.insert(s.gone, {id, now})
-    s = put(s, id, %{presence: :gone, last_heartbeat: now})
+    # The first reason is kept: a later message from a gone host does not change it.
+    left = get_in(s.hosts, [id, :left]) || reason
+    s = put(s, id, %{presence: :gone, last_heartbeat: now, left: left})
     Dispatcher.workers_lost(s.dispatcher, id, [], reason)
     s.on_fence.(id)
     s
@@ -249,7 +251,7 @@ defmodule Veridian.Host.Monitor do
     Enum.reduce(places, s, fn id, acc ->
       Logger.warning("host #{id} gone: previous run")
       :ets.insert(acc.gone, {id, now})
-      put(acc, id, %{presence: :gone, last_heartbeat: now})
+      put(acc, id, %{presence: :gone, last_heartbeat: now, left: "previous run"})
     end)
   end
 

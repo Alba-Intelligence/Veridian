@@ -260,6 +260,65 @@ in
         echo "no mutant trace written (seed $seed)" >&2; exit 1
       fi
     done
+    # Host supply (increment 6, WP6; D-102 to D-116): random runs of the behaviour
+    # by fixed seed, and one violating run per gated mutant (the property that
+    # spec-check.nix names for it, seed 1). Replayed by
+    # control_plane/test/veridian/host_supply_replay_test.exs. Mutants whose gate
+    # is a scenario test (count_gone_in_array, presence_gated_fence, lost_frees_retiring,
+    # retired_guard, reply_at_arrival) have no violating run here.
+    hout="$out/host_supply"
+    hmout="$out/host_supply_mutants"
+    mkdir -p "$hout" "$hmout"
+    find "$hout" "$hmout" -name '*.itf.json' -delete
+    # Seed 3: its 20 runs contain selfFenceNoReply (in trace_15, step 22, a due host
+    # with no room) and receiveAck (in 2 runs); the scenario runs below supply the rest.
+    quint run models/host_supply.qnt --main=host_supply \
+      --max-steps=40 --max-samples=200 --n-traces=20 --seed=3 \
+      --out-itf="$hout/trace_{seq}.itf.json" --mbt > /dev/null
+    # The seed (default 1) is the first one whose violating run has the property
+    # observable before any action the replay cannot perform (jobEnds, hostDown, ...).
+    hmut() {
+      name="$1" prop="$2" seed="''${3:-1}"
+      if log="$(quint run models/host_supply.qnt --main=host_supply_mutant_$name \
+        --invariant="$prop" --max-samples=5000 --max-steps=60 --seed="$seed" \
+        --out-itf="$hmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
+        echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1
+      fi
+      case "$log" in
+        *"[violation]"*) echo "expected violation: $prop in host_supply_mutant_$name" ;;
+        *) echo "$log" >&2; echo "FAILED: no verdict on $prop in $name" >&2; exit 1 ;;
+      esac
+      if [ ! -e "$hmout/''${name}_0.itf.json" ]; then
+        echo "no mutant trace written: $name" >&2; exit 1
+      fi
+      mv "$hmout/''${name}_0.itf.json" "$hmout/$name.itf.json"
+      find "$hmout" -name "''${name}_*.itf.json" -delete
+    }
+    hmut no_grace_release unheardFreedAfterGrace 2
+    hmut accept_gone_heartbeat goneNeverServes
+    hmut no_self_fence selfFenceFirst
+    hmut timeout_equal_cp selfFenceFirst
+    hmut release_on_zero_live releasedOnlyWhenJobEnded
+    hmut duplicate_restart_ticket oneOpenTicket
+    hmut restart_keeps_assign noTicketOnDeadId 3
+    hmut room_ignores_retired withinArray
+    hmut thaw_no_fence noExecOnGoneAfterDue 10
+    # Scenario runs (the model's own witnesses): one trace per run of host_supply_tests.
+    # The replay takes their actions from the run's .then chain, one per state.
+    hsout="$out/host_supply_scenarios"
+    mkdir -p "$hsout"
+    find "$hsout" -name '*.itf.json' -delete
+    tmp="$(mktemp -d)"
+    quint test models/host_supply_scenarios.qnt --main=host_supply_tests \
+      --out-itf="$tmp/{test}.itf.json" > /dev/null
+    for f in "$tmp"/*.itf.json; do
+      n="''${f##*::}"
+      cp "$f" "$hsout/$n"
+    done
+    rm -r "$tmp"
+    # The traces are valid for exactly these model files; a test compares.
+    ls models/host_supply.qnt models/host_supply_scenarios.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
+      > "$out/host_supply.models.sha256"
   '';
 
   # Ledger measurements (D-073, D-078, D-079): not part of any gate. Wall time

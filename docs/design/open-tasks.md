@@ -280,6 +280,22 @@ Open points from the implementation:
 - Remote `send_bundle` and `stop` are now casts; the pids table forgets dead
   entries (WP1 leftovers closed).
 
+## Work package 6 (host_supply replay) done; open points (2026-12-10)
+
+- Replay (`host_supply_replay_test.exs`, adapter `host_supply_adapter.ex`) runs 20
+  random runs (seed 3), 10 scenario runs and 9 mutant runs. Its exact lists:
+  one known divergence (graceFreesPlaceTest step 11 join) and seven "eager
+  rejoins the model does not make". Both come from the code rejoining a host
+  at once, with no place gating, until WP8 (HostAllocation): then the Agent
+  must wait for a place and these lists must become empty.
+- Mutants not observable through Monitor and Agent (accept_gone_heartbeat,
+  no_self_fence and the ticket and allocation mutants) are listed with reasons in
+  the test; they need the dispatcher and allocation records (WP8, WP9).
+- Question for the user: should the order-fence path (a gone host's beat answered
+  with a fence order) and a previous-run host's ready also rejoin, as a
+  self-fence does (D-112)? The model does not; the code does.
+- `host_supply.qnt` is over the 500-line rule (see the entities section).
+
 ## Shared entities (D-117) done; open points (2026-12-10)
 
 - Model files over the 500-line rule: dispatch_ledger.qnt 573 (558 before),

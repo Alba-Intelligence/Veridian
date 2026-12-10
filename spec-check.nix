@@ -311,7 +311,7 @@ in
     must_fail host_supply host_supply_mutant_duplicate_restart_ticket oneOpenTicket --seed=0x3932bdd24453dda9 --backend=rust
     must_fail host_supply host_supply_mutant_restart_keeps_assign noTicketOnDeadId --seed=0x74d9683a0cc65ede --backend=rust
     must_fail host_supply host_supply_mutant_room_ignores_retired withinArray --seed=0x667617c125628021 --backend=rust
-    must_fail host_supply host_supply_mutant_thaw_no_fence noExecOnGoneAfterDue --seed=0x7e75b5c78c8aec6e --backend=rust
+    must_fail host_supply host_supply_mutant_thaw_no_fence noExecOnGoneAfterDue --seed=1 --backend=rust
     must_pass_tests host_supply_scenarios host_supply_tests
     must_fail_test host_supply_scenarios host_supply_tests_count_gone_in_array rejoinAfterFenceTest
     must_fail_test host_supply_scenarios host_supply_tests_no_grace_release graceFreesPlaceTest

@@ -265,7 +265,9 @@ rule HostHeartbeatReceived {
 
 -- The host's supervisor receives a reply to its heartbeat. The reply counts from
 -- the send time of the heartbeat it answers, not from its arrival, and an older
--- reply never moves the clock back (D-112 (1)). A host whose control plane
+-- reply never moves the clock back (D-112 (1)). A reply reaching a host whose fence
+-- is due makes it stop at that moment, before the reply is handled
+-- (HostFencesWithoutReply), and the reply does not count. A host whose control plane
 -- restarted stops through the connection (HostFencesOnControlPlaneLoss), a fence
 -- order (HostObeysFence) or the no-reply timer (HostFencesWithoutReply).
 rule HostReplyReceived {
@@ -279,9 +281,12 @@ rule HostReplyReceived {
 -- A host with no reply for config.self_fence_timeout fences itself (D-111 (4),
 -- D-112 (1)): it stops taking jobs and kills its workers before the control
 -- plane declares it lost. The timeout counts from the send time of the last
--- answered heartbeat.
+-- answered heartbeat. Once its fence is due, a running host stops itself before any
+-- other step: it sends no heartbeat, takes no reply and does not ready. A paused node
+-- (its process frozen) does not run this rule: it fences when it resumes
+-- (HostResumesStopped).
 rule HostFencesWithoutReply {
-    -- model: host_supply.selfFenceNoReply
+    -- model: host_supply.selfFenceNoReply host_supply.receiveAck
     when: host: ComputeHost.last_reply + core/config.self_fence_timeout <= now
     requires: host.self_fenced_at = null
     ensures: HostSelfFenced(host: host, reason: "no reply")
@@ -290,7 +295,8 @@ rule HostFencesWithoutReply {
 -- A paused node that resumes (for example after a long GC) stops itself before
 -- anything else, when its fence is due or it has left (HostResumesStopped, D-114).
 -- The host's supervisor loses its connection to the control plane: it fences
--- at once (D-111 (4)).
+-- at once (D-111 (4)). A paused node observes the loss only when it resumes
+-- (HostResumesStopped).
 rule HostFencesOnControlPlaneLoss {
     -- model: host_supply.selfFenceOnLoss
     when: ControlPlaneConnectionLost(supervisor, host)
@@ -317,7 +323,7 @@ rule HostResumesStopped {
 -- control plane learns of the loss only by HostSilent or HostDisconnected,
 -- which then charge the running tickets once (HostLost).
 rule HostSelfFenceOrdersRejoin {
-    -- model: host_supply.selfFenceNoReply
+    -- model: host_supply.selfFenceNoReply host_supply.selfFenceOnLoss host_supply.thaw host_supply.receiveAck
     when: HostSelfFenced(host, reason)
     requires: host.self_fenced_at = null
     ensures:
@@ -342,7 +348,7 @@ rule HostObeysFence {
 -- The control plane declares a silent host lost itself (D-045): the grid's
 -- own view is slower and is only a hint.
 rule HostSilent {
-    -- model: bundled_dispatch.declareLost host_supply.declareSilent
+    -- model: bundled_dispatch.declareLost host_supply.tick
     when: host: ComputeHost.last_heartbeat + core/config.heartbeat_timeout <= now
     requires: host.joined_at >= core/config.run_started_at
     requires: host.presence in {joining, serving, retiring}
@@ -374,7 +380,7 @@ rule HostDisconnected {
 -- started nothing charges nobody. Its other tickets are queued again (07d
 -- WorkerDies). Nothing outside that host is affected.
 rule HostLost {
-    -- model: bundled_dispatch.declareLost host_supply.declareSilent
+    -- model: bundled_dispatch.declareLost host_supply.tick
     when: HostLostDeclared(host, reason)
     requires: host.presence in {joining, serving, retiring}
     -- A host that was retiring leaves as retired, not lost (D-112 (2)).

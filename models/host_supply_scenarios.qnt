@@ -18,6 +18,19 @@ run rejoinAfterFenceTest =
     .then(join(1, 0)).then(ready(1))
     .expect(cpPres.get(1) == PServing and cpPres.get(0) == PGone and proc.get(0) == HFenced and safety)
 
+// D-112 (3): a self-fenced host that is still present rejoins at once under a fresh
+// id when its array has room (the join rule): the new incarnation (id 1) joins at the
+// fence time, with the stamps join gives, and is ready like any joined host.
+run selfFenceRejoinsAtOnceTest =
+  init
+    .then(submit(1)).then(grant(1))
+    .then(join(0, 1)).then(ready(0))
+    .then(partition(0)).then(selfFenceOnLoss(0))
+    .expect(proc.get(0) == HFenced and proc.get(1) == HRunning and hAlloc.get(1) == 1
+      and cpPres.get(1) == PJoining and joinRun.get(1) == restarts and safety)
+    .then(ready(1))
+    .expect(cpPres.get(1) == PServing and safety)
+
 // A restart leaves the old host of the previous run, undeclared; its heartbeat, once
 // the link is back, declares it gone (previous_run) and fences it (D-115); the
 // ticket reruns elsewhere.
@@ -51,17 +64,17 @@ run retiringLostStaysDownTest =
     .then(retire(0)).then(partition(0)).then(cpSeesDisconnect(0))
     .expect(leftBecause.get(0) == "retired" and not(roomFor(0)) and safety)
 
-// A late report is refused: the frozen host's fence is due, so it cannot thaw;
-// its timer fences it; the ticket is accepted once, from the new host.
+// A late report is refused: the paused host is declared lost while frozen (the tick
+// to 5), and on resuming it fences itself before any other step (D-114); the ticket
+// is accepted once, from the new host.
 run lateReportRejectedTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
     .then(assignTicket(0, 0)).then(freeze(0))
     .then(tick).then(tick).then(tick).then(tick).then(tick)
-    .then(declareSilent(0))
     .expect(not(thawAllowed(0)) and tix.exists(x => x.t == 0 and x.h == -1 and x.k == 2) and accepts.get(0) == 0 and safety)
-    .then(selfFenceNoReply(0))
+    .then(thaw(0))
     .expect(proc.get(0) == HFenced and accepts.get(0) == 0 and safety)
     .then(join(1, 0)).then(ready(1))
     .then(assignTicket(0, 1)).then(report(1, 0, 2))
