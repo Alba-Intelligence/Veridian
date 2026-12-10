@@ -5,7 +5,32 @@ Allium (`specs/`) describes the whole system in domain terms. Quint
 the few protocols where ordering, retries and crashes decide correctness. They
 are complementary, not alternatives. This document fixes who owns what.
 
-## 0. CRITICAL RULE: vocabulary is chosen for the reviewer
+## 0. CRITICAL PRINCIPLE: minimum surprise (D-124)
+
+Everything a user, reviewer, approver, developer or operator meets (a name, a
+number base, a default, a unit, a behaviour, an error message) must be what that
+person already expects: from their own field, and from the rest of this system.
+Nobody should have to wonder, and a reader who stops to ask "why is it like
+this?" has found a defect (log it in `docs/dev-log/defects.md`).
+
+- Where two expectations conflict, the owner of the decision chooses once, and
+  the choice is written down where the reader meets it (a `Vocabulary:` line, a
+  header comment, a decision).
+- One name per concept and one concept per name. A word that covers two things
+  is split (D-123: "ledger" is the calculation store, not the result store).
+- The base of a number is never implicit: numbering is 0-based everywhere,
+  "none" is a named negative constant and never 0, and an ordinal is called an
+  ordinal (D-121).
+- A convention that can be broken silently is enforced mechanically, with a
+  negative control that proves the check can fail: the ordinal lint, the
+  entities gate, shared golden vectors. Prose alone is not enough.
+- A fallback is never silent: when a tool or input is missing the work stops
+  and says so; nothing is substituted unseen.
+
+The two rules that follow are this principle applied: 0.1 to words, section 4
+and `models/README.md` to numbers.
+
+### 0.1 CRITICAL RULE: vocabulary is chosen for the reviewer
 
 Every spec and model is read and signed off by people who are not its author.
 Before a term enters a spec or a model (a type, a variable, an action, an

@@ -1,6 +1,6 @@
 # Vocabulary audit of the Quint models (2026-12-09)
 
-Applies the critical rule of `spec-and-model-policy.md` section 0: each term is
+Applies the critical rule of `spec-and-model-policy.md` section 0.1: each term is
 worded for the person who reviews the concept. First pass by three independent
 read-only readers over every file in `models/`; judgements below are marked
 *verified* (stated in a file) or *inferred* (reading of standard usage). Nothing
@@ -48,7 +48,7 @@ traces and the Elixir adapter, so each group below is a decision.
 - `HPending/HComputing/HComplete` in `valuation_cores.qnt` keep the old "hub" prefix.
 - ephemeral_tier: spec tag says "Official", model says durable; the LRU comment is wrong (lowest id).
 - `HPL`, `RTPL`, `TOL`, `RESP`, `cp`, `tix`, `eph`, `att`: abbreviations never expanded.
-- None of the models has a `Vocabulary:` block (policy section 0).
+- None of the models has a `Vocabulary:` block (policy section 0.1).
 
 ## 4. The shared-computation vocabulary (valuation_cores.qnt)
 

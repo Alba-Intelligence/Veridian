@@ -2,7 +2,7 @@
 
 Consolidated glossary of the terms used in `models/` (Quint) and the specs they
 describe. Terms are grouped by who reviews the concept, as required by
-`spec-and-model-policy.md` section 0. Each line gives the term as it appears in
+`spec-and-model-policy.md` section 0.1. Each line gives the term as it appears in
 the files today and what it means there. A **bold** entry names a term another
 audience misreads; the last column of `vocabulary-audit.md` lists the planned
 rewording. New terms add a line here and in the file's `Vocabulary:` block.

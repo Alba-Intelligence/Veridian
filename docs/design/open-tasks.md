@@ -75,7 +75,8 @@ port. Sequence: after the 0-based ordinals increments A and B.
 ## Next increments after the vocabulary step 2 (D-120, 2026-12-10)
 
 1. Done (D-120): `models/` and `specs/` restructured into chapter subdirectories.
-2. Documentation spike: key principles, architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
+2. Documentation spike: key principles (the principle of minimum surprise, D-124, first, with
+   reviewer-first vocabulary and 0-based numbering shown as its consequences), architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
 3. Vocabulary groups 1 to 6 (see `vocabulary-handoff.md` section 4); follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", `tools/test/fixtures/two_terminals/order.allium`, `tools/test/spec_diagrams_test.exs`, and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
 4. Veridian port of the vocabulary steps 1 and 2 is waiting on the lean-ctx copy guard (user to lift or run the copy).
 
