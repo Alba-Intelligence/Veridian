@@ -161,7 +161,7 @@ rule RecomputationStartsOnWorker {
                 a.reason = "requeued"
         insp/ComputationAttempt.created(
             node: payload.node,
-            sequence: payload.node.attempt_log.count + 1,
+            sequence: payload.node.attempt_log.count,
             purpose: recomputation,
             key: key,
             worker: worker,

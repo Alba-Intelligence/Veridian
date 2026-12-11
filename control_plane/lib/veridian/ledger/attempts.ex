@@ -44,7 +44,7 @@ defmodule Veridian.Ledger.Attempts do
   node's `dispatch_key` while it computes; recomputation: the node's `remat_key`
   while it has a recomputation in flight), so `:stale` and nothing changes;
   otherwise `:opened`: the node's earlier running attempt is closed as crashed,
-  reason "requeued", and a running attempt is inserted with sequence = count + 1.
+  reason "requeued", and a running attempt is inserted with sequence = count (0-based: the node's first attempt is sequence 0, D-121).
 
   Returns one result per assignment, in order. An empty list is `{:ok, []}`. A
   malformed assignment, or a node twice in one call, changes nothing.
@@ -204,7 +204,7 @@ defmodule Veridian.Ledger.Attempts do
         %{
           id: Ecto.UUID.bingenerate(),
           node_digest: digest,
-          sequence: length(Map.get(by_node, digest, [])) + 1,
+          sequence: length(Map.get(by_node, digest, [])),
           purpose: Atom.to_string(a.purpose),
           key: a.key,
           worker: a.worker,

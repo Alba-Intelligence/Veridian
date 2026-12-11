@@ -36,6 +36,7 @@ entity RunEnvironment {
 -- is assigned (02b, 02c; D-104).
 entity ComputationAttempt {
     node: graph/CalculationNode
+    -- 0-based ordinal of the attempt within its node: the first attempt is 0.
     sequence: Integer
     purpose: computation | recomputation
     -- The ticket's fencing key (D-104). With worker it identifies the attempt,

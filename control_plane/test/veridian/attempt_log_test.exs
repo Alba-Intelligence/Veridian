@@ -103,7 +103,7 @@ defmodule Veridian.AttemptLogTest do
       assert {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
 
       assert [a] = attempts(c)
-      assert a.sequence == 1
+      assert a.sequence == 0
       assert a.purpose == :computation
       assert a.key == k1
       assert a.worker == "h1/1"
@@ -122,7 +122,7 @@ defmodule Veridian.AttemptLogTest do
 
       assert {:ok, [:replayed]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
 
-      assert [%{outcome: :running, sequence: 1}] = attempts(c)
+      assert [%{outcome: :running, sequence: 0}] = attempts(c)
     end
 
     test "a new worker for the same ticket closes the earlier attempt as requeued" do
@@ -134,7 +134,7 @@ defmodule Veridian.AttemptLogTest do
       assert first.outcome == :crashed
       assert first.reason == "requeued"
       assert %DateTime{} = first.ended_at
-      assert second.sequence == 2
+      assert second.sequence == 1
       assert second.worker == "h1/2"
       assert second.outcome == :running
     end

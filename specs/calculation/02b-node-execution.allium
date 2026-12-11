@@ -76,7 +76,7 @@ rule ComputationStartsOnWorker {
                 a.reason = "requeued"
         insp/ComputationAttempt.created(
             node: node,
-            sequence: node.attempt_log.count + 1,
+            sequence: node.attempt_log.count,
             purpose: computation,
             key: key,
             worker: worker,

@@ -140,7 +140,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       key = key_of(d, ticket)
 
       assert [att] = attempts(a)
-      assert att.sequence == 1
+      assert att.sequence == 0
       assert att.purpose == :computation
       assert att.key == key
       assert att.worker == "h1/1"
