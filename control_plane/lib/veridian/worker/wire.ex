@@ -69,17 +69,17 @@ defmodule Veridian.Worker.Wire do
           threads: pos_integer(),
           models: [String.t()]
         }
-  @type started :: %{type: :started, ticket: pos_integer()}
+  @type started :: %{type: :started, ticket: non_neg_integer()}
   @type succeeded :: %{
           type: :succeeded,
-          ticket: pos_integer(),
+          ticket: non_neg_integer(),
           result_ref: String.t(),
           result_hash: String.t(),
           compute_us: non_neg_integer()
         }
   @type rejected :: %{
           type: :rejected,
-          ticket: pos_integer(),
+          ticket: non_neg_integer(),
           reason: String.t(),
           log_excerpt: String.t()
         }
@@ -208,7 +208,8 @@ defmodule Veridian.Worker.Wire do
   defp wrap({:ok, value}, _ticket, _field), do: {:ok, value}
   defp wrap(:error, ticket, field), do: {:error, {:invalid_job, ticket, field}}
 
-  defp check_ticket(t, _ticket, _field) when is_integer(t) and t >= 1 and t <= @max_ticket,
+  # A ticket id is an identity: 0 is a valid id (the first one). Never test it for truth.
+  defp check_ticket(t, _ticket, _field) when is_integer(t) and t >= 0 and t <= @max_ticket,
     do: :ok
 
   defp check_ticket(_t, ticket, field), do: {:error, {:invalid_job, ticket, field}}
@@ -362,7 +363,7 @@ defmodule Veridian.Worker.Wire do
      ]}
   end
 
-  defp ticket_entry, do: {"ticket", :ticket, &int_value(&1, 1, @max_ticket)}
+  defp ticket_entry, do: {"ticket", :ticket, &int_value(&1, 0, @max_ticket)}
 
   defp models_value(v), do: list_value(v, &model_id/1)
 

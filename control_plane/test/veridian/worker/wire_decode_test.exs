@@ -148,11 +148,12 @@ defmodule Veridian.Worker.WireDecodeTest do
                decode_with(ready_msg(), %{"reduction_order" => String.duplicate("r", 33)})
     end
 
-    test "started.ticket and succeeded.ticket: 1 and 2^53-1 accepted, 0 and 2^53 refused" do
+    test "ticket: 0, 1 and 2^53-1 accepted, -1 and 2^53 refused" do
       for msg <- [started_msg(), succeeded_msg(), rejected_msg()] do
+        assert {:ok, %{ticket: 0}} = decode_with(msg, %{"ticket" => 0})
         assert {:ok, _} = decode_with(msg, %{"ticket" => 1})
         assert {:ok, _} = decode_with(msg, %{"ticket" => @max_ticket})
-        assert {:error, {:invalid_field, :ticket}} = decode_with(msg, %{"ticket" => 0})
+        assert {:error, {:invalid_field, :ticket}} = decode_with(msg, %{"ticket" => -1})
 
         assert {:error, {:invalid_field, :ticket}} =
                  decode_with(msg, %{"ticket" => @max_ticket + 1})

@@ -67,12 +67,12 @@ defmodule Veridian.DispatcherTest.Helpers do
     key = Map.get(Ledger.lookup(calc), :remat_key)
 
     :sys.replace_state(d, fn s ->
-      id = s.next_id + 1
+      id = s.next_id
 
       {:ok, core} =
         Veridian.Dispatch.enqueue(s.core, id, calc, :recomputation, 0, payload, key: key)
 
-      %{s | core: core, next_id: id}
+      %{s | core: core, next_id: id + 1}
     end)
   end
 

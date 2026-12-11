@@ -1,0 +1,5 @@
+{
+  "about": "Golden vectors for the wire ticket id (docs/design/worker-wire.md, section 2.1 and Conventions). Read by julia/VeridianWorker/test/runtests.jl and control_plane/test/veridian/worker/ticket_vectors_test.exs. Ticket ids are 0-based identities: 0 is the first id; valid range 0 to 2^53-1. Both sides must accept exactly the valid values and reject exactly the invalid ones.",
+  "valid": [0, 1, 9007199254740991],
+  "invalid": [-1, 9007199254740992, 1.5, "0", null]
+}

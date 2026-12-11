@@ -106,7 +106,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
       clock: clock,
       pool: pool,
       last: nil,
-      ids: {MapSet.new(), 0}
+      ids: {MapSet.new(), nil}
     }
 
     try do

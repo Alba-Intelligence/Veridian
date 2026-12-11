@@ -105,10 +105,11 @@ defmodule Veridian.Dispatcher do
   A ledger failure during recovery crashes the process, so the supervisor restarts
   it (`Veridian.Worker.Group`).
 
-  Ticket ids: with `recover: true` the counter starts at the wall clock in
-  milliseconds times 1000, so ids of a new process are above those of the old one
-  (below 2^53, as the worker wire carries them as numbers). With `recover: false`
-  the counter starts at 0, as the tests expect.
+  Ticket ids are 0-based. `next_id` is the id the next ticket gets. With
+  `recover: true` it starts at the wall clock in milliseconds times 1000, so ids of
+  a new process are meant to be above those of the old one (assumed, not checked;
+  see `init/1`); the value stays below 2^53, the wire's bound. With `recover: false`
+  the first ticket gets id 0, as the tests expect.
 
   ## Not covered yet
 
@@ -146,6 +147,7 @@ defmodule Veridian.Dispatcher do
     :on_settled,
     :validate_spec,
     :recipe,
+    # The id the next ticket gets (0-based; Dispatcher.Enqueue.queue_ticket/6 hands it out).
     next_id: 0,
     next_token: 0,
     # Items refused for capacity, in arrival order: %{calc_id, priority, spec}.
@@ -274,6 +276,9 @@ defmodule Veridian.Dispatcher do
       on_settled: Keyword.get(opts, :on_settled, fn _event -> :ok end),
       validate_spec: Keyword.get(opts, :validate_spec, fn _spec -> :ok end),
       recipe: Keyword.get(opts, :recipe, fn _calc_id, _purpose -> :error end),
+      # A recovered dispatcher starts its ids at the wall clock in ms * 1000. Ids of an
+      # earlier dispatcher stay below that when it handed out fewer than 1000 ids per
+      # millisecond and the clock did not step back (assumed, not checked).
       next_id: if(recover?, do: System.os_time(:millisecond) * 1000, else: 0)
     }
 

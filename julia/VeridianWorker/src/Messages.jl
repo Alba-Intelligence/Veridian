@@ -148,8 +148,9 @@ end
 
 is_int(x) = x isa Integer && !(x isa Bool)
 
+# A ticket id is an identity, 0-based: 0 is the first id, valid range 0 to 2^53-1.
 function check_ticket(ticket)
-    (is_int(ticket) && 1 <= ticket <= MAX_TICKET) || throw(ArgumentError("ticket out of bounds: $ticket"))
+    (is_int(ticket) && 0 <= ticket <= MAX_TICKET) || throw(ArgumentError("ticket out of bounds: $ticket"))
     return Int(ticket)
 end
 
@@ -327,7 +328,7 @@ function decode_job(j)
     has_duplicate_names(i.name for i in inputs) && throw(ProtocolError("duplicate input name"))
     has_duplicate_names(p.name for p in prerequisites) && throw(ProtocolError("duplicate prerequisite name"))
     return Job(
-        int_field(j, "ticket", 1, MAX_TICKET),
+        int_field(j, "ticket", 0, MAX_TICKET),
         purpose_sym,
         id_field(j, "calc_id", "calc"),
         id_field(j, "model", "model_code"),

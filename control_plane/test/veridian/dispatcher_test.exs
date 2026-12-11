@@ -5,7 +5,7 @@ defmodule Veridian.DispatcherTest do
 
   alias Veridian.{Dispatcher, Ledger}
   alias Veridian.DispatcherTest.FlakyLedger
-  alias Veridian.Test.{FakeTransport, ManualClock}
+  alias Veridian.Test.{FakeTransport, ManualClock, TicketVectors}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
 
@@ -38,6 +38,19 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "enqueue" do
+    test "the first ticket has the first id (0), the next one the id after it" do
+      %{d: d} = start_dispatcher(mode: :auto)
+      [a, b] = pending_nodes(1, 2)
+      assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
+
+      first = TicketVectors.first()
+
+      assert Dispatcher.snapshot(d).core.tickets |> Map.keys() |> Enum.sort() == [
+               first,
+               first + 1
+             ]
+    end
+
     test "dispatches the nodes with room, queues their tickets, answers the rest" do
       {:ok, _} = FlakyLedger.start_link()
       %{d: d} = start_dispatcher(ledger: FlakyLedger, queue_capacity: 3)

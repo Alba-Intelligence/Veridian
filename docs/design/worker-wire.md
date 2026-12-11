@@ -26,13 +26,27 @@ ordering it relies on is the one `models/compute/bundled_dispatch.qnt` assumes
   frame is a protocol error (section 4).
 - Every message has `"v": 1` and a `"type"` string. Field names are lower
   snake case. Unknown extra fields are a protocol error (fields are closed).
-- Integers are JSON numbers without fraction or exponent. `ticket` is at most
-  2^53-1.
+- Integers are JSON numbers without fraction or exponent. `ticket` is 0 to
+  2^53-1 (section 1.1).
 - Timestamps: ISO 8601 UTC with exactly six fractional digits,
   `YYYY-MM-DDTHH:MM:SS.ffffffZ` (D-015: microseconds), exactly 27 bytes.
 
 Frame-level EOF: EOF on the worker's stdin means "no more bundles"; the worker
 exits 0. EOF in the middle of a frame on either side is a protocol error.
+
+### 1.1 Conventions
+
+- A ticket id is an identity, not a count. The Dispatcher assigns it once and
+  never reuses it. The first id is 0, and the valid range is 0 to 2^53-1
+  (section 2.1). Zero is an ordinary id: it is never "none", and no field uses
+  0 to mean "no ticket". An absent ticket is a missing field or `null`, which
+  is refused.
+- No ordinal (a rank, sequence number or position) is sent on this wire. The
+  messages carry ids and counts only. The order of the jobs in a bundle is the
+  order of the `jobs` array: the worker runs them in that order (section 2.2).
+- Julia converts an ordinal in exactly one place: the Arrow decoder helper
+  (increment B3 of `open-tasks.md`, "0-based ordinals"). Ticket ids are not
+  converted: Julia carries them unchanged, as read.
 
 ## 2. Messages
 
@@ -44,7 +58,7 @@ Direction: C = control plane to worker; W = worker to control plane.
 |---|---|---|---|
 | `v` | integer | protocol version | must be `1` |
 | `type` | string | message kind | one of the names below |
-| `ticket` | integer | ticket id assigned by the Dispatcher; never reused | 1 to 2^53-1 |
+| `ticket` | integer | ticket id assigned by the Dispatcher; never reused; the first id is 0 (section 1.1) | 0 to 2^53-1 |
 | `calc_id` | string | calc_id Id text | `calc/sha256_v1/<64 hex>`, parsed by `Veridian.Id.parse`; exactly 79 bytes |
 | `result_hash` | string | result Id text of the canonical result | `result/sha256_v1/<64 hex>`; exactly 81 bytes |
 | `result_id` | string | result Id text of a prerequisite | `result/sha256_v1/<64 hex>`; exactly 81 bytes |

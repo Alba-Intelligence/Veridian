@@ -92,7 +92,7 @@ defmodule Veridian.Host.AgentTest do
 
   # The live workers of the host: [{ref, port_pid}], read from the Registry.
   defp workers_of(ctx, host_id) do
-    for n <- 1..2,
+    for n <- 0..1,
         [{pid, _}] <- [Registry.lookup(ctx.registry, "#{host_id}/#{n}")],
         do: {"#{host_id}/#{n}", pid}
   end
@@ -122,7 +122,7 @@ defmodule Veridian.Host.AgentTest do
 
     old_workers = workers_of(ctx, old_id)
     assert length(old_workers) == 2
-    assert registered_refs(ctx, old_id) == ["#{old_id}/1", "#{old_id}/2"]
+    assert registered_refs(ctx, old_id) == ["#{old_id}/0", "#{old_id}/1"]
 
     old_pool = Process.whereis(ctx.pool_name)
     pool_ref = Process.monitor(old_pool)
@@ -143,7 +143,7 @@ defmodule Veridian.Host.AgentTest do
     new_pool = Process.whereis(ctx.pool_name)
     assert is_pid(new_pool) and new_pool != old_pool
     assert %{live: 2, refs: refs} = Veridian.Host.Pool.status(new_pool)
-    assert refs == ["#{new_id}/1", "#{new_id}/2"]
+    assert refs == ["#{new_id}/0", "#{new_id}/1"]
     assert registered_refs(ctx, new_id) == refs
     assert registered_refs(ctx, old_id) == []
   end

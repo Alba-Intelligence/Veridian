@@ -18,7 +18,8 @@ defmodule Veridian.Test.LedgerFenceAdapter do
   report success; `reportedWorkerExits(w, n)` exits the worker of a reported
   ticket whose commit is pending, with no write; `retry(wr, r)` fires the pending retry of the write's kind and
   node with its reply armed; `respawn(w)` is a new process in slot w, registered
-  under a new ref (`"w1#2"`); the old ref stays known, since a ticket it parked is
+  under a new ref (`"w1#1"`, the generation counter starts at 0: the first process
+  of a slot is generation 0, `"w1#0"`); the old ref stays known, since a ticket it parked is
   still held by it. `cpRestart` restarts the dispatcher with `recover: true` over
   the same ledger, with fresh refs for both slots. Every call uses the slot's
   current ref; the projection maps refs back to slots.
@@ -411,9 +412,9 @@ defmodule Veridian.Test.LedgerFenceAdapter do
         prio: Map.get(prios, 0, %{}),
         refs: %{},
         ref_slot: %{},
-        gen: 1
+        gen: 0
       })
-      |> then(&Enum.reduce(@workers, &1, fn w, acc -> register!(acc, w, w) end))
+      |> then(&Enum.reduce(@workers, &1, fn w, acc -> register!(acc, w, "#{w}#0") end))
 
     Process.put(@cur, s)
     s

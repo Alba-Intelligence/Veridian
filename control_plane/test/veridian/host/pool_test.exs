@@ -54,45 +54,46 @@ defmodule Veridian.Host.PoolTest do
   test "fills to max_workers and spawns nothing more", ctx do
     pool = start_pool(ctx, 3, @ready_script)
 
-    for n <- 1..3, do: assert_spawned(ctx, n)
+    # Worker refs are 0-based: the first worker of a host is "host/0".
+    for n <- 0..2, do: assert_spawned(ctx, n)
 
     assert %{live: 3, max_workers: 3, refs: refs} = Pool.status(pool)
-    assert refs == Enum.map(1..3, &worker_ref(ctx, &1))
+    assert refs == Enum.map(0..2, &worker_ref(ctx, &1))
     refute_received {:"$gen_cast", {:worker_spawned, _, _}}
   end
 
   test "workers/1 lists each live worker's ref and Port pid, without a call to any Port", ctx do
     pool = start_pool(ctx, 2, @ready_script)
+    assert_spawned(ctx, 0)
     assert_spawned(ctx, 1)
-    assert_spawned(ctx, 2)
 
     workers = pool |> Pool.workers() |> Enum.sort_by(& &1.ref)
 
-    assert Enum.map(workers, & &1.ref) == [worker_ref(ctx, 1), worker_ref(ctx, 2)]
-    assert Enum.map(workers, & &1.pid) == [port_of(ctx, pool, 1), port_of(ctx, pool, 2)]
+    assert Enum.map(workers, & &1.ref) == [worker_ref(ctx, 0), worker_ref(ctx, 1)]
+    assert Enum.map(workers, & &1.pid) == [port_of(ctx, pool, 0), port_of(ctx, pool, 1)]
   end
 
   test "a killed worker is replaced under a new ref", ctx do
     pool = start_pool(ctx, 2, @ready_script)
+    assert_spawned(ctx, 0)
     assert_spawned(ctx, 1)
-    assert_spawned(ctx, 2)
 
     # Both workers survive the start timeout, so their deaths are not failed starts.
     ManualClock.advance(ctx.clock_pid, @start_timeout)
-    kill_port(ctx, pool, 1)
+    kill_port(ctx, pool, 0)
 
-    assert_spawned(ctx, 3)
+    assert_spawned(ctx, 2)
     assert %{live: 2, refs: refs} = Pool.status(pool)
-    assert refs == [worker_ref(ctx, 2), worker_ref(ctx, 3)]
+    assert refs == [worker_ref(ctx, 1), worker_ref(ctx, 2)]
   end
 
   test "the count never exceeds max_workers while a killed Port has not stopped", ctx do
     pool = start_pool(ctx, 2, @ready_script)
+    assert_spawned(ctx, 0)
     assert_spawned(ctx, 1)
-    assert_spawned(ctx, 2)
     ManualClock.advance(ctx.clock_pid, @start_timeout)
 
-    port = port_of(ctx, pool, 1)
+    port = port_of(ctx, pool, 0)
     os = WorkerPort.os_pid(port)
     # Suspended, the Port cannot read its exit status, so it has not stopped.
     :sys.suspend(port)
@@ -105,7 +106,7 @@ defmodule Veridian.Host.PoolTest do
     :sys.resume(port)
     await_down(port)
 
-    assert_spawned(ctx, 3)
+    assert_spawned(ctx, 2)
     assert %{live: 2} = Pool.status(pool)
     assert alive_ports(ctx, pool) <= 2
   end
@@ -120,30 +121,30 @@ defmodule Veridian.Host.PoolTest do
 
   test "a worker that survives the start timeout resets the backoff", ctx do
     pool = start_pool(ctx, 1, @ready_script)
-    assert_spawned(ctx, 1)
+    assert_spawned(ctx, 0)
 
     # Killed inside the start timeout: a failed start, so a 1 s backoff.
-    kill_port(ctx, pool, 1)
+    kill_port(ctx, pool, 0)
     assert %{failures: 1, not_before: 1_000} = Pool.status(pool)
 
     ManualClock.advance(ctx.clock_pid, 1_000)
-    assert_spawned(ctx, 2)
+    assert_spawned(ctx, 1)
 
     # Survives the start timeout, then dies: replaced at once.
     ManualClock.advance(ctx.clock_pid, @start_timeout)
-    kill_port(ctx, pool, 2)
+    kill_port(ctx, pool, 1)
 
     now = Clock.now_ms(ctx.clock)
     assert %{failures: 0, not_before: ^now} = Pool.status(pool)
-    assert_spawned(ctx, 3)
+    assert_spawned(ctx, 2)
   end
 
   test "fence stops every OS process and nothing is respawned", ctx do
     pool = start_pool(ctx, 2, @ready_script)
+    assert_spawned(ctx, 0)
     assert_spawned(ctx, 1)
-    assert_spawned(ctx, 2)
 
-    ports = [port_of(ctx, pool, 1), port_of(ctx, pool, 2)]
+    ports = [port_of(ctx, pool, 0), port_of(ctx, pool, 1)]
     oses = Enum.map(ports, &WorkerPort.os_pid/1)
     pool_mon = Process.monitor(pool)
 
@@ -154,7 +155,7 @@ defmodule Veridian.Host.PoolTest do
     Enum.each(ports, &await_down/1)
     refute Enum.any?(oses, &os_alive?/1)
     refute_received {:"$gen_cast", {:worker_spawned, _, _}}
-    assert [] = Registry.lookup(ctx.registry, worker_ref(ctx, 3))
+    assert [] = Registry.lookup(ctx.registry, worker_ref(ctx, 2))
   end
 
   # Helpers ----------------------------------------------------------------------
@@ -228,8 +229,9 @@ defmodule Veridian.Host.PoolTest do
   # One failed start: the attempt's worker dies at once, the status is read after
   # the pool handled its DOWN, and the next spawn is due at the backoff deadline.
   defp crash_cycle(ctx, pool, attempt, last) do
-    assert_spawned(ctx, attempt)
-    port = port_of(ctx, pool, attempt)
+    # `attempt` counts the failures (1-based); the worker of attempt k is ref k - 1.
+    assert_spawned(ctx, attempt - 1)
+    port = port_of(ctx, pool, attempt - 1)
     await_down(port)
 
     st = Pool.status(pool)

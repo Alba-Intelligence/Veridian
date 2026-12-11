@@ -351,20 +351,21 @@ defmodule Veridian.Worker.PortTest do
         start_fake([
           %{"send" => ready()},
           %{"expect" => "bundle"},
-          %{"send" => started(1)},
+          %{"send" => started(0)},
           %{"expect" => "bundle"},
-          %{"send" => started(2)},
+          %{"send" => started(1)},
           %{"expect" => "stop"},
           exit_with(0)
         ])
 
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
+      # Ticket ids are 0-based: the first ticket is 0.
+      assert :ok = Port.send_bundle(pid, [job(0)])
+      assert_receive {:dispatcher, {:report_started, ^ref, 0}}, 5_000
+
       assert :ok = Port.send_bundle(pid, [job(1)])
       assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
-
-      assert :ok = Port.send_bundle(pid, [job(2)])
-      assert_receive {:dispatcher, {:report_started, ^ref, 2}}, 5_000
 
       assert :ok = Port.stop(pid, "recycled", 5_000)
       assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 0"}}, 5_000
@@ -373,8 +374,8 @@ defmodule Veridian.Worker.PortTest do
       # worker's file writes are not ordered with the Port's messages, so wait for
       # the lines rather than read the file once.
       [first, second, stop] = await_log_lines(log, 3)
-      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 1}]} = Jason.decode!(first)
-      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 2}]} = Jason.decode!(second)
+      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 0}]} = Jason.decode!(first)
+      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 1}]} = Jason.decode!(second)
       assert %{"type" => "stop", "reason" => "recycled"} = Jason.decode!(stop)
     end
 

@@ -102,12 +102,12 @@ defmodule Veridian.Worker.PortDispatcherTest do
     start_worker(d, ref, [
       %{"send" => ready()},
       %{"expect" => "bundle"},
-      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 1}},
+      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 0}},
       %{
         "send" => %{
           "v" => 1,
           "type" => "succeeded",
-          "ticket" => 1,
+          "ticket" => 0,
           "result_ref" => "file:///tmp/result-1",
           "result_hash" => @result_hash,
           "compute_us" => 5

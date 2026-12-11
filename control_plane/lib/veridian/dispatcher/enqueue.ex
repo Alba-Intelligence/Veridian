@@ -380,10 +380,12 @@ defmodule Veridian.Dispatcher.Enqueue do
   # The one place where tickets get their ids. Requeued tickets come through here
   # too, with `retry: true`.
   @doc false
+  # `next_id` is the id the next ticket gets: hand it out, then count up. The first
+  # ticket of a dispatcher that does not recover is 0 (see `Veridian.Dispatcher`).
   def queue_ticket(s, calc, priority, purpose, payload, opts) do
-    id = s.next_id + 1
+    id = s.next_id
     {:ok, core} = Dispatch.enqueue(s.core, id, calc, purpose, priority, payload, opts)
-    %{s | core: core, next_id: id}
+    %{s | core: core, next_id: id + 1}
   end
 
   # A ticket like `t` (node, priority, purpose, payload) with `key`, as a retry. A

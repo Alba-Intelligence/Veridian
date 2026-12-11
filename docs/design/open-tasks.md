@@ -38,6 +38,11 @@ Planned after the restructure lands; one small increment, cheap steps first.
 Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented on
 `worktree-ordinals-zero-based` and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
 bijection tests) are open; increment B covers the wire and persisted attempt numbers (D-121).
+Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wire ticket id is
+0-based (0 to 2^53-1, `worker-wire.md` section 1.1), in Julia (`Messages.jl`) and Elixir
+(`Wire`, `Dispatcher.Enqueue.queue_ticket/6`, `Host.Pool` worker refs `host/0`), with the golden
+vectors `julia/VeridianWorker/test/fixtures/ticket_vectors.json` read by both test suites.
+B2 (persisted attempt numbers) and B3 (Arrow decoder helper, lints, adapters) remain.
 1. State: D-121 (done), header of `models/entities.qnt`, policy doc, glossary entry
    "ordinal (0-based)" in `vocabulary.md`, a "conventions" section in
    `docs/design/worker-wire.md` listing every ordinal field as 0-based.

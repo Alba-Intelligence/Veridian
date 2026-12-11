@@ -10,6 +10,8 @@ defmodule Veridian.Worker.WireTest.Helpers do
   alias Veridian.Worker.Wire
 
   @max_ticket 9_007_199_254_740_991
+  # The first ticket id is 0 (shared golden vectors, Veridian.Test.TicketVectors).
+  @first_ticket Veridian.Test.TicketVectors.first()
 
   @calc "calc/sha256_v1/" <> String.duplicate("4f", 32)
   @model "model_code/sha256_v1/" <> String.duplicate("9d", 32)
@@ -36,7 +38,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def job(changes \\ %{}) do
     Map.merge(
-      %{ticket_id: 1, calc_id: @calc, purpose: :computation, payload: recipe()},
+      %{ticket_id: @first_ticket, calc_id: @calc, purpose: :computation, payload: recipe()},
       changes
     )
   end
@@ -86,13 +88,13 @@ defmodule Veridian.Worker.WireTest.Helpers do
     }
   end
 
-  def started_msg, do: %{"v" => 1, "type" => "started", "ticket" => 1}
+  def started_msg, do: %{"v" => 1, "type" => "started", "ticket" => @first_ticket}
 
   def succeeded_msg do
     %{
       "v" => 1,
       "type" => "succeeded",
-      "ticket" => 1,
+      "ticket" => @first_ticket,
       "result_ref" => @ref,
       "result_hash" => @result,
       "compute_us" => 0
@@ -100,7 +102,13 @@ defmodule Veridian.Worker.WireTest.Helpers do
   end
 
   def rejected_msg do
-    %{"v" => 1, "type" => "rejected", "ticket" => 1, "reason" => "r", "log_excerpt" => ""}
+    %{
+      "v" => 1,
+      "type" => "rejected",
+      "ticket" => @first_ticket,
+      "reason" => "r",
+      "log_excerpt" => ""
+    }
   end
 
   def decode_with(base, changes) do
@@ -159,14 +167,14 @@ defmodule Veridian.Worker.WireTest.Helpers do
   end
 
   def started_gen do
-    gen all(ticket <- StreamData.integer(1..@max_ticket)) do
+    gen all(ticket <- StreamData.integer(0..@max_ticket)) do
       %{type: :started, ticket: ticket}
     end
   end
 
   def succeeded_gen do
     gen all(
-          ticket <- StreamData.integer(1..@max_ticket),
+          ticket <- StreamData.integer(0..@max_ticket),
           result_ref <- file_ref_gen(),
           result_hash <- ident("result"),
           compute_us <- StreamData.integer(0..@max_ticket)
@@ -183,7 +191,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def rejected_gen do
     gen all(
-          ticket <- StreamData.integer(1..@max_ticket),
+          ticket <- StreamData.integer(0..@max_ticket),
           reason <- StreamData.string(:printable, max_length: 200),
           log_excerpt <- StreamData.string(:printable, max_length: 2000)
         ) do
@@ -236,7 +244,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def job_gen do
     gen all(
-          ticket <- StreamData.integer(1..@max_ticket),
+          ticket <- StreamData.integer(0..@max_ticket),
           purpose <- StreamData.member_of([:computation, :recomputation]),
           calc <- ident("calc"),
           model <- ident("model_code"),

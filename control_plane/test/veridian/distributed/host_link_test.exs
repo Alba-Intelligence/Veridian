@@ -56,12 +56,12 @@ defmodule Veridian.Distributed.HostLinkTest do
     [
       %{"send" => ready_frame()},
       %{"expect" => "bundle"},
-      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 1}},
+      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 0}},
       %{
         "send" => %{
           "v" => 1,
           "type" => "succeeded",
-          "ticket" => 1,
+          "ticket" => 0,
           "result_ref" => "file:///tmp/host-link-result-1",
           "result_hash" => @result_hash,
           "compute_us" => 5
@@ -141,7 +141,7 @@ defmodule Veridian.Distributed.HostLinkTest do
     assert_receive {:settled, {^a, :settled}}, 30_000
 
     # The worker's pid is on the peer, and the control plane reached it by pid.
-    ref = "#{host}/1"
+    ref = "#{host}/0"
     assert [{^ref, pid}] = :ets.lookup(table, ref)
     assert node(pid) == ctx.node
     assert Map.has_key?(Monitor.snapshot(monitor), host)

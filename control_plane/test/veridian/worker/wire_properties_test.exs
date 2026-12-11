@@ -14,7 +14,7 @@ defmodule Veridian.Worker.WirePropertiesTest do
       assert :ok = Wire.validate_spec(valid_spec())
 
       job = %{
-        ticket_id: 1,
+        ticket_id: 0,
         calc_id: Veridian.Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "k")),
         purpose: :computation,
         payload: valid_spec()

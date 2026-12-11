@@ -135,20 +135,30 @@ defmodule Veridian.Test.TimerContract do
   Ticket ids are never reused. The counter only grows, so a ticket id that
   appears in this snapshot and was not in the previous one must be above every id
   seen before. Returns the reasons and the state for the next step, given as
-  `{previous_ids, max_id}` (start with `{MapSet.new(), 0}`).
+  `{previous_ids, highest_id}`. `highest_id` is nil until a ticket has been seen:
+  id 0 is a valid id, so 0 cannot stand for "none" (start with `{MapSet.new(), nil}`).
   """
-  def id_reasons(core, {previous, max}) do
+  def id_reasons(core, {previous, highest}) do
     ids = MapSet.new(Map.keys(core.tickets))
     appeared = MapSet.difference(ids, previous)
 
     reasons =
       for id <- appeared,
-          not (is_integer(id) and id > max),
-          do: "ticket id #{inspect(id)} appeared at or below the highest id #{max} (reused?)"
+          not (is_integer(id) and above?(id, highest)),
+          do:
+            "ticket id #{inspect(id)} appeared at or below the highest id " <>
+              "#{inspect(highest)} (reused?)"
 
     ints = Enum.filter(MapSet.to_list(ids), &is_integer/1)
-    {reasons, {ids, Enum.max([max | ints])}}
+    {reasons, {ids, highest_of(highest, ints)}}
   end
+
+  defp above?(_id, nil), do: true
+  defp above?(id, highest), do: id > highest
+
+  defp highest_of(highest, []), do: highest
+  defp highest_of(nil, ints), do: Enum.max(ints)
+  defp highest_of(highest, ints), do: Enum.max([highest | ints])
 
   @doc "The id of the ticket that runs on `worker` (started and still assigned), or nil."
   def running_ticket(core, worker) do

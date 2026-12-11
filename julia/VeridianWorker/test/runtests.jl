@@ -163,7 +163,7 @@ end
     @test rej["reason"] == repeat("é", 512)           # 1024 bytes, whole characters
     @test ncodeunits(rej["log_excerpt"]) == 8192
 
-    @test_throws ArgumentError W.encode_started(0)
+    @test_throws ArgumentError W.encode_started(-1)
     @test_throws ArgumentError W.encode_started(2^53)
     @test_throws ArgumentError W.encode_succeeded(1, "file:///x", CONTENT, 0)
     @test_throws ArgumentError W.encode_succeeded(1, "file:///x", RESULT, -1)
@@ -187,6 +187,28 @@ end
     @test s isa W.Stop && s.reason == "recycled"
 end
 
+@testset "ticket ids are 0-based identities: 0 is the first, 2^53-1 the last" begin
+    b = W.decode_command(frame_of(bundle_json(job_json(ticket = 0, model = ECHO))))
+    @test b.jobs[1].ticket == 0
+    @test JSON.parse(String(W.encode_started(0))) == Dict("v" => 1, "type" => "started", "ticket" => 0)
+    @test_throws ArgumentError W.encode_started(-1)
+    @test_throws ArgumentError W.encode_started(2^53)
+end
+
+# The shared golden vectors (test/fixtures/ticket_vectors.json), also read by the Elixir wire test.
+@testset "shared ticket golden vectors" begin
+    vectors = JSON.parsefile(joinpath(@__DIR__, "fixtures", "ticket_vectors.json"))
+    for v in vectors["valid"]
+        b = W.decode_command(frame_of(bundle_json(job_json(ticket = v, model = ECHO))))
+        @test b.jobs[1].ticket == v
+        @test JSON.parse(String(W.encode_started(v)))["ticket"] == v
+    end
+    for v in vectors["invalid"]
+        @test_throws W.ProtocolError W.decode_command(frame_of(bundle_json(job_json(ticket = v, model = ECHO))))
+        v isa Integer && @test_throws ArgumentError W.encode_started(v)
+    end
+end
+
 @testset "invalid control-plane frames are protocol errors" begin
     bad = Any[
         Vector{UInt8}("not json"),
@@ -202,7 +224,7 @@ end
         frame_of(Dict("v" => 1, "type" => "stop", "reason" => repeat("r", 129))),
         frame_of(Dict("v" => 1, "type" => "bundle", "jobs" => Any[])),
         frame_of(Dict("v" => 1, "type" => "bundle", "jobs" => Any[job_json(ticket = i, model = ECHO) for i in 1:1001])),
-        bundle_with(j -> (j["ticket"] = 0)),
+        bundle_with(j -> (j["ticket"] = -1)),
         bundle_with(j -> (j["ticket"] = 2^53)),
         bundle_with(j -> (j["ticket"] = 1.5)),
         bundle_with(j -> (j["purpose"] = "other")),

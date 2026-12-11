@@ -133,8 +133,8 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
          supervisor: supervisor}
       )
 
-    ref1 = host <> "/1"
-    ref2 = host <> "/2"
+    ref1 = host <> "/0"
+    ref2 = host <> "/1"
     assert_receive {:"$gen_cast", {:worker_spawned, ^host, ^ref1}}, @long
     assert_receive {:wire, {:worker_exited, ^ref1, "start timeout"}}, @long
 
@@ -212,7 +212,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     )
 
     host1 = Agent.host_id(agent)
-    ref1 = host1 <> "/1"
+    ref1 = host1 <> "/0"
     assert_receive {:wire, {:worker_ready, ^ref1, _handshake}}, ready()
 
     # The bundle runs its jobs in order: the hang starts, the echo waits behind it.
@@ -326,7 +326,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     # interval of the worker configuration).
     start_supervised!({MemoryWatch, pool: pool_name, log_dir: Path.join(dir, "logs")})
 
-    ref = host <> "/1"
+    ref = host <> "/0"
     %{pid: worker_pid} = Enum.find(Pool.workers(pool_name), &(&1.ref == ref))
     os_pid = Port.os_pid(worker_pid)
     assert is_integer(os_pid)

@@ -6,7 +6,8 @@ defmodule Veridian.Host.Pool do
   Options:
 
     * `:host_id` (required): the node name plus a fresh incarnation id. Worker
-      refs are `"<host_id>/<n>"`, with `n` counting from 1 and never reused.
+      refs are `"<host_id>/<n>"`, with `n` counting from 0 (the first worker is
+      `"<host_id>/0"`) and never reused.
     * `:max_workers` (required).
     * `:port_opts` (required): the options of `Veridian.Worker.Port.start_link/1`
       without `:worker_ref`, `:registry` and `:host_id`, which the pool sets.
@@ -169,9 +170,10 @@ defmodule Veridian.Host.Pool do
   end
 
   defp spawn_one(s, now) do
-    n = s.seq + 1
+    # `seq` is the number of the next worker to start: the first worker is "host/0".
+    n = s.seq
     ref = "#{s.host_id}/#{n}"
-    s = %{s | seq: n}
+    s = %{s | seq: n + 1}
 
     if s.monitor, do: GenServer.cast(s.monitor, {:worker_spawned, s.host_id, ref})
 

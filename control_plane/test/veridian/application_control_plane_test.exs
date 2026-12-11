@@ -60,7 +60,7 @@ defmodule Veridian.ApplicationControlPlaneTest do
 
   test "the local host's workers register with the Dispatcher" do
     host_id = Agent.host_id(Veridian.Host.Agent)
-    refs = ["#{host_id}/1", "#{host_id}/2"]
+    refs = ["#{host_id}/0", "#{host_id}/1"]
 
     for ref <- refs, do: sync_port(ref)
 
@@ -69,7 +69,7 @@ defmodule Veridian.ApplicationControlPlaneTest do
 
   test "killing the Dispatcher recovers it, and the host runs new workers" do
     host_id = Agent.host_id(Veridian.Host.Agent)
-    old_refs = ["#{host_id}/1", "#{host_id}/2"]
+    old_refs = ["#{host_id}/0", "#{host_id}/1"]
     for ref <- old_refs, do: sync_port(ref)
 
     old_dispatcher = Process.whereis(Veridian.Dispatcher)
@@ -86,7 +86,7 @@ defmodule Veridian.ApplicationControlPlaneTest do
     assert Dispatcher.snapshot(Veridian.Dispatcher).core.workers == %{}
 
     # The host replaces its workers under new refs; they register with the new Dispatcher.
-    new_refs = ["#{host_id}/3", "#{host_id}/4"]
+    new_refs = ["#{host_id}/2", "#{host_id}/3"]
     eventually(fn -> if registered(host_id) == new_refs, do: {:ok, true}, else: :retry end)
 
     assert registered(host_id) == new_refs
