@@ -20,7 +20,8 @@ this?" has found a defect (log it in `docs/dev-log/defects.md`).
   is split (D-123: "ledger" is the calculation store, not the result store).
 - The base of a number is never implicit: numbering is 0-based everywhere,
   "none" is a named negative constant and never 0, and an ordinal is called an
-  ordinal (D-121).
+  ordinal (D-121). The full convention, the grep recipes and the known gaps are in
+  `docs/design/ordinal-conventions.md`.
 - A convention that can be broken silently is enforced mechanically, with a
   negative control that proves the check can fail: the ordinal lint, the
   entities gate, shared golden vectors. Prose alone is not enough.

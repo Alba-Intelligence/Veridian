@@ -525,3 +525,5 @@ end
 @testset "JET" begin
     JET.test_package(VeridianWorker; target_modules = (VeridianWorker,))
 end
+
+include("ordinal_lint_test.jl")

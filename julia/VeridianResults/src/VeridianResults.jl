@@ -22,6 +22,7 @@ export write_result, read_result
 "Refuses a value or file with an ArgumentError: the codec never rounds or widens."
 refuse(msg::AbstractString) = throw(ArgumentError(msg))
 
+include("ordinal.jl")
 include("wire.jl")
 include("encode.jl")
 include("decode.jl")

@@ -42,7 +42,16 @@ Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wir
 0-based (0 to 2^53-1, `worker-wire.md` section 1.1), in Julia (`Messages.jl`) and Elixir
 (`Wire`, `Dispatcher.Enqueue.queue_ticket/6`, `Host.Pool` worker refs `host/0`), with the golden
 vectors `julia/VeridianWorker/test/fixtures/ticket_vectors.json` read by both test suites.
-B2 (persisted attempt numbers) and B3 (Arrow decoder helper, lints, adapters) remain.
+B2 (persisted attempt numbers) done (`worktree-ordinals-b2`, commit 2be26d8).
+B3, status: implemented on `worktree-ordinals-b3`, awaits the gate, tests not run in
+this session: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
+(`julia/VeridianResults/src/ordinal.jl`) used at the decoder's Arrow sites; the Julia
+lint `julia/ordinal_lint.jl` in the three packages' test suites (rules and self-test
+controls there); Elixir bijection tests for the calc graph request map, the dispatch
+ledger and ledger fence node maps (`control_plane/test/veridian/ordinal_bijection_test.exs`);
+the convention and grep recipes in `docs/design/ordinal-conventions.md`. Open after B3:
+the Arrow list offsets (`decode_untagged`) are not verified against Arrow.jl, and the
+Elixir side has review only (no gate).
 1. State: D-121 (done), header of `models/entities.qnt`, policy doc, glossary entry
    "ordinal (0-based)" in `vocabulary.md`, a "conventions" section in
    `docs/design/worker-wire.md` listing every ordinal field as 0-based.

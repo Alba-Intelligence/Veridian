@@ -79,9 +79,9 @@ to_wire(x) = refuse(
 function table_columns(wire)
     (wire isa AbstractVector && !isempty(wire)) || return nothing
     all(w -> w isa RecordWire, wire) || return nothing
-    T = typeof(wire[1])
+    T = typeof(first(wire))
     all(w -> typeof(w) === T, wire) || return nothing
-    names = keys(wire[1].fields)
+    names = keys(first(wire).fields)
     (isempty(names) || VALUE_COLUMN in names) && return nothing
     return NamedTuple{names}(Tuple([getfield(w.fields, n) for w in wire] for n in names))
 end

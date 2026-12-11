@@ -32,7 +32,8 @@ defmodule Veridian.Test.CalcGraphLedgerAdapter do
 
   defp node_id(n), do: Id.new!(:calc, :sha256_v1, hash(:node, n))
   defp result_id(h), do: Id.new!(:result, :sha256_v1, hash(:result, h))
-  defp req_uuid(r), do: uuid(:req, r)
+  # Public for the bijection test (test/veridian/ordinal_bijection_test.exs, D-121).
+  def req_uuid(r), do: uuid(:req, r)
   defp step_uuid(r, k), do: uuid(:step, {r, k})
 
   @spec init() :: :db

@@ -44,6 +44,32 @@ in
       icm
     ]);
 
+  # The ledger's database (D-014), as a devenv service. It listens on a unix
+  # socket only and its data is in .devenv/state/postgres, one cluster per
+  # checkout (keep .devenv out of any file-sync tool). It is for tests and
+  # benchmarks: durability is traded for speed (they check behaviour, not crash
+  # safety) and memory is kept small.
+  services.postgres = {
+    enable = true;
+    listen_addresses = "";
+    createDatabase = false; # Ash creates the databases (D-080)
+    settings = {
+      fsync = false;
+      synchronous_commit = false;
+      full_page_writes = false;
+      shared_buffers = "128MB";
+      max_connections = 60;
+    };
+  };
+
+  languages = {
+    elixir = {
+      enable = true;
+      directory = "./control_plane";
+    };
+    julia.enable = true;
+  };
+
   # Builds and runs the QuantLib golden-vector generator (D-049). Output goes
   # to VERIDIAN_GOLDEN_OUT (default golden/quantlib/golden_vectors.json).
   scripts.veridian-golden-quantlib.exec = ''

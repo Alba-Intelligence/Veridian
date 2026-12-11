@@ -23,7 +23,7 @@ function decode_file(bytes::Vector{UInt8})
     value = if cols == [VALUE_COLUMN]
         column = getproperty(tbl, VALUE_COLUMN)
         length(column) == 1 || refuse("the value layout must hold exactly one row, not $(length(column))")
-        decode_at(column, 1)
+        decode_at(column, ordinal_to_index(0))
     else
         decode_rows(tbl, cols)
     end
@@ -53,8 +53,8 @@ end
 "The value at row `i` of a raw Arrow vector."
 function decode_at(v, i::Integer)
     if v isa Arrow.DenseUnion
-        child = v.data[Int(v.typeIds[i]) + 1]
-        return decode_at(child, Int(v.offsets[i]) + 1)
+        child = v.data[ordinal_to_index(Int(v.typeIds[i]))]
+        return decode_at(child, ordinal_to_index(Int(v.offsets[i])))
     end
     is_null(v, i) && refuse("null inside a result: nulls are refused")
     tag = extension_name(v)

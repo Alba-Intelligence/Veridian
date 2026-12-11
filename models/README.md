@@ -31,6 +31,9 @@ their model.
 
 ## Ordinals are 0-based (D-121, amended)
 
+The whole-repository convention (Julia conversion helper, Elixir and wire rules,
+known gaps) is in `docs/design/ordinal-conventions.md`; this section covers the models.
+
 Every dense id universe in a model is 0-based and built by `idsOf(count)` (or a
 typed builder such as `reqsOf(3)`), never a literal `Set(...)` and never `1.to(n)`.
 Instance files pass builder calls, e.g. `NODES = nodesOf(4)`.

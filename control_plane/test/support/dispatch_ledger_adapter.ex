@@ -435,7 +435,8 @@ defmodule Veridian.Test.DispatchLedgerAdapter do
 
   # Ids --------------------------------------------------------------------------
 
-  defp calc(n),
+  # Public for the bijection test (test/veridian/ordinal_bijection_test.exs, D-121).
+  def calc(n),
     do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "dispatch-ledger-replay-node-#{n}"))
 
   defp result(n),

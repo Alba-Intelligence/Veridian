@@ -212,3 +212,5 @@ end
 @testset "JET" begin
     JET.test_package(VeridianCanonical; target_modules = (VeridianCanonical,))
 end
+
+include("ordinal_lint_test.jl")
