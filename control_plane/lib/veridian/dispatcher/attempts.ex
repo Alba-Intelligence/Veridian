@@ -3,13 +3,13 @@ defmodule Veridian.Dispatcher.Attempts do
   Part of `Veridian.Dispatcher`: the ComputationAttempt log (D-104; specs 02b, 02c, 02d).
 
   The log is for inspection only. Opening the attempts of an assigned bundle and
-  the details of a keyed write never change a dispatch decision: a failing ledger
+  the details of a keyed write never change a dispatch decision: a failing calculation store
   call or log tail is alerted and nothing else.
 
     * `open_assigned/3` opens the keyed tickets of a bundle the worker was sent, in
-      one ledger call.
+      one calculation store call.
     * `details/4` gives a keyed write its `details:` option, the reason and the log
-      excerpt of each rejected or crashed node. It is captured on the first attempt
+      excerpt of each rejected or crashed calculation node. It is captured on the first attempt
       of the write; `keep/3` stores it when the write fails, so the retry sends the
       same details.
     * `environment/2` is the RunEnvironment of a worker: its handshake, its
@@ -35,7 +35,7 @@ defmodule Veridian.Dispatcher.Attempts do
     if assignments == [] do
       s
     else
-      case Failures.ledger_call(s, :open_attempts, [assignments]) do
+      case Failures.calc_store_call(s, :open_attempts, [assignments]) do
         {:ok, results} when is_list(results) and length(results) == length(assignments) ->
           s
 
@@ -47,7 +47,7 @@ defmodule Veridian.Dispatcher.Attempts do
 
   defp assignment(s, worker, t) do
     %{
-      calc_id: t.node,
+      calc_id: t.calc_node,
       purpose: t.purpose,
       key: t.key,
       worker: worker_text(worker),
@@ -56,7 +56,7 @@ defmodule Veridian.Dispatcher.Attempts do
     }
   end
 
-  # The worker ref as the ledger keeps it: a string ("<host_id>/<n>").
+  # The worker ref as the calculation store keeps it: a string ("<host_id>/<n>").
   defp worker_text(worker) when is_binary(worker), do: worker
   defp worker_text(worker) when is_atom(worker), do: Atom.to_string(worker)
   defp worker_text(worker), do: inspect(worker)
@@ -86,7 +86,7 @@ defmodule Veridian.Dispatcher.Attempts do
 
   @doc false
   # The `details:` of a keyed write of `worker`, with `entries_fun` giving
-  # `[{calc_id, reason}]` for its keyed rejected or crashed nodes. The first call
+  # `[{calc_id, reason}]` for its keyed rejected or crashed calculation nodes. The first call
   # for `key` captures the log tail once; a retry gets what was kept for `key`.
   @spec details(map(), term(), term(), (-> [{term(), term()}])) :: {map(), map()}
   def details(s, key, worker, entries_fun) do
@@ -103,8 +103,8 @@ defmodule Veridian.Dispatcher.Attempts do
 
   defp capture(s, _worker, []), do: {%{}, s}
 
-  # A node's own excerpt comes first, then the tail sent before an exit, and only
-  # then the transport, which is asked only if some node still has no excerpt.
+  # A calculation node's own excerpt comes first, then the tail sent before an exit, and only
+  # then the transport, which is asked only if some calculation node still has no excerpt.
   defp capture(s, worker, entries) do
     keys = Enum.map(entries, fn {calc_id, _} -> {worker, calc_id} end)
     exit_tail = s.logs[{worker, :exit}]
@@ -125,12 +125,12 @@ defmodule Veridian.Dispatcher.Attempts do
 
   @doc false
   # Keeps log text the worker's Port sent: its tail before an exit (`:exit`), or a
-  # job's own excerpt before the rejection of `ticket_id`, kept under its node.
+  # job's own excerpt before the rejection of `ticket_id`, kept under its calculation node.
   def keep_log(s, worker, :exit, text), do: put_in(s.logs[{worker, :exit}], text)
 
   def keep_log(s, worker, ticket_id, text) do
     case s.core.tickets do
-      %{^ticket_id => %{node: node}} -> put_in(s.logs[{worker, node}], text)
+      %{^ticket_id => %{calc_node: calc_node}} -> put_in(s.logs[{worker, calc_node}], text)
       _ -> s
     end
   end
@@ -141,8 +141,11 @@ defmodule Veridian.Dispatcher.Attempts do
   # its commit's details.
   def rejected_unkeyed(s, worker, ticket_id, {:ok, _core}) do
     case s.core.tickets do
-      %{^ticket_id => %{node: node, key: nil}} -> %{s | logs: Map.delete(s.logs, {worker, node})}
-      _ -> s
+      %{^ticket_id => %{calc_node: calc_node, key: nil}} ->
+        %{s | logs: Map.delete(s.logs, {worker, calc_node})}
+
+      _ ->
+        s
     end
   end
 

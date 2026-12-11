@@ -131,7 +131,7 @@ config {
 -- Rules
 ------------------------------------------------------------
 
--- Each publication starts the P&L of every node of the run's perimeters,
+-- Each publication starts the P&L of every calculation node of the run's perimeters,
 -- against the run published before it on the same schedule (none: unavailable).
 rule StartPnl {
     -- model: pnl_explain.publish
@@ -139,7 +139,7 @@ rule StartPnl {
     requires: pub.run.rerun_mode != reproduce
     let prior = prior_published_run(pub.run)
     ensures:
-        for n in pnl_nodes(pub.run.schedule):
+        for n in pnl_calculation_nodes(pub.run.schedule):
             if prior = null:
                 PnlRun.created(
                     run: pub.run,
@@ -255,7 +255,7 @@ rule AcceptResidual {
         PnlReleasable(pnl_run: finding.pnl_run)
 }
 
--- Left open for a business day: an alert to the owner of the node (13).
+-- Left open for a business day: an alert to the owner of the calculation node (13).
 rule FindingOverdue {
     -- model: pnl_explain.tick
     when: f: PnlFinding.review_due_at <= now
@@ -307,7 +307,7 @@ invariant AcceptorIsIndependent {
         f.accepted_by != responsible_for(f.pnl_run.node_ref)
 }
 
--- Superseded runs stay for audit, but no two are current for a day and node.
+-- Superseded runs stay for audit, but no two are current for a day and calculation node.
 ------------------------------------------------------------
 -- Deferred Specifications
 ------------------------------------------------------------
@@ -315,18 +315,18 @@ invariant AcceptorIsIndependent {
 -- Black boxes owned by Elixir (and Julia for the model):
 --   prior_published_run(run): the run most recently published (in effect)
 --     before it on the same schedule, or null.
---   pnl_nodes(schedule), reporting_currency(node), responsible_for(node):
+--   pnl_calculation_nodes(schedule), reporting_currency(calculation node), responsible_for(calculation node):
 --     hierarchy nodes of the schedule's perimeters (16), a node's currency
 --     (11) and the person responsible for it (04).
---   prior_run_inputs(run, node): the input versions the earlier run resolved
---     for the node (positions and markets), pinned in the request.
---   pnl_model(), pnl_subjects(run, node), pnl_ref(p),
+--   prior_run_inputs(run, calculation node): the input versions the earlier run resolved
+--     for the calculation node (positions and markets), pinned in the request.
+--   pnl_model(), pnl_subjects(run, calculation node), pnl_ref(p),
 --   pnl_result(request), platform_service(), figure_retention(publication): the
 --     model of a release that computes the three P&Ls, their components and
 --     the residual from both runs' positions, markets and sensitivities; its
 --     subjects; the origin reference; the result read back.
---   pnl_tolerance(release, node): absolute and relative tolerance of the
---     residual, per node, read from the release (05), never from a candidate
+--   pnl_tolerance(release, calculation node): absolute and relative tolerance of the
+--     residual, per calculation node, read from the release (05), never from a candidate
 --     (24).
 -- Fees and adjustments are a new feed kind of 10 and 16 (pnl_adjustments).
 

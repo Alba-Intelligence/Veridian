@@ -11,7 +11,7 @@ defmodule Veridian.Worker.Group do
 
   When the Dispatcher dies, the children after it are stopped first, so every
   Port (and so every OS worker process) is gone before the new Dispatcher starts
-  and recovers from the ledger. The other children are not restarted by a worker
+  and recovers from the calculation store. The other children are not restarted by a worker
   crash; a worker is a temporary child of the DynamicSupervisor.
 
   Options:

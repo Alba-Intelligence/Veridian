@@ -10,10 +10,10 @@
 --
 -- The stress is a CalculationRequest of data class production that pins the
 -- version's definition input (25) besides the perimeter's positions, so a
--- scenario node differs from the base node through its input hashes (02) and
+-- scenario calculation node differs from the base calculation node through its input hashes (02) and
 -- is memoized. Scheduled runs are
 -- durable and part of a batch run; ad-hoc runs are ephemeral (23) and
--- unofficial (14); a durable run adopts an ad-hoc node with the same calc_id.
+-- unofficial (14); a durable run adopts an ad-hoc calculation node with the same calc_id.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../calculation/02-calculation-graph.allium" as graph
@@ -175,7 +175,7 @@ invariant RunsUseApprovedVersions {
         s.version.status in {approved, retired}
 }
 
--- A scenario node belongs to one version: the request pins its definition.
+-- A scenario calculation node belongs to one version: the request pins its definition.
 invariant StressReadsDefinition {
     for s in StressRuns:
         s.request.pinned_inputs.contains(s.version.definition_input)

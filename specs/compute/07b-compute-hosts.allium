@@ -382,7 +382,7 @@ rule HostDisconnected {
 }
 
 -- Host crash or network partition: each worker on it loses its running ticket,
--- the one counted (the graph retries elsewhere, node by node); a worker that has
+-- the one counted (the graph retries elsewhere, calculation node by calculation node); a worker that has
 -- started nothing counts no attempt. Its other tickets are queued again (07d
 -- WorkerDies). Nothing outside that host is affected.
 rule HostLost {

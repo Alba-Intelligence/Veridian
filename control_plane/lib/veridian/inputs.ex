@@ -20,8 +20,8 @@ defmodule Veridian.Inputs do
   ## Locks
 
   Recording takes the series row `FOR UPDATE` before checking for overlapping
-  versions: the series is the serialisation point, as the node row is for the
-  ledger. These tables share no locks with the ledger's.
+  versions: the series is the serialisation point, as the calculation node row is for the
+  calculation store. These tables share no locks with the calculation store's.
 
   Not yet here: rights (`permitted`, spec 04), corrections, four-eyes approval
   and succession.

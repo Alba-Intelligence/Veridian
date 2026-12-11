@@ -48,7 +48,7 @@ this session: the one Julia conversion pair `ordinal_to_index` and `index_to_ord
 (`julia/VeridianResults/src/ordinal.jl`) used at the decoder's Arrow sites; the Julia
 lint `julia/ordinal_lint.jl` in the three packages' test suites (rules and self-test
 controls there); Elixir bijection tests for the calc graph request map, the dispatch
-ledger and ledger fence node maps (`control_plane/test/veridian/ordinal_bijection_test.exs`);
+calculation store and calculation store fence node maps (`control_plane/test/veridian/ordinal_bijection_test.exs`);
 the convention and grep recipes in `docs/design/ordinal-conventions.md`. Open after B3:
 the Arrow list offsets (`decode_untagged`) are not verified against Arrow.jl, and the
 Elixir side has review only (no gate).
@@ -57,9 +57,9 @@ Elixir side has review only (no gate).
    `docs/design/worker-wire.md` listing every ordinal field as 0-based.
 2. Models: `firstId`, `lastOf(count)`, `isFirst(id)` in `entities.qnt`; no raw `.to(`
    or `== 0` / `== 1` on an id outside `entities.qnt`; tag the two `1.to(12)` fault-selector
-   rolls (`bundled_dispatch.qnt:352`, `dispatch_ledger.qnt:412`) with `ordinal-ok`: they
+   rolls (`bundled_dispatch.qnt:352`, `dispatch_calc_store.qnt:412`) with `ordinal-ok`: they
    roll a fault, they are neither ids nor attempt counts; a universe invariant (universe equals `idsOf(size)`) in each model whose universe is a
-   literal or an instance parameter (seven models; host_supply, dispatch_ledger and ledger_fence
+   literal or an instance parameter (seven models; host_supply, dispatch_calc_store and calc_store_fence
    build theirs in a pure val, so the invariant would be a tautology and is not added); lint in the entities gate with an allow tag; two negative controls
    that must fail the gate (a `1.to(n)` universe, `== 1` as first-entity test).
 3. Wire: shared golden JSON vectors read by Elixir and Julia, always including
@@ -73,16 +73,24 @@ Elixir side has review only (no gate).
 First check which ordinals really cross the wire (the Julia scan so far covered
 19 of 34 files and found none; `worker-wire.md` mentions none).
 
-## Vocabulary rename of core concepts (D-123, user 2026-12-11), queued after ordinals
+## Vocabulary rename of core concepts (D-123, user 2026-12-11)
+
+Status: ordinals A and B done; R1 (ledger to calculation store) done and gated
+(658 tests, spec check, Dialyzer, traces regenerated, Ash snapshot check clean;
+mapping in `rename-r1-table.md`). Remaining: R2 node to calculation node (must not
+touch Erlang `node`, `Node.`, peer nodes, nor `Veridian.Store.Node` without a
+table decision), R3 work queue together with ticket to work item (vocabulary
+group 1), R4 result store and the worker glossary entry. Each stage: table first,
+one agent, independent audit, full gates, Veridian port.
 
 Rename as one increment, like vocabulary steps 1 and 2 (table, one Haiku agent,
 independent audit against the table, gates, traces regenerated, never hand-edited):
 node to calculation node (`calc_node`, `calcNode`); the dispatcher's queue to work
 queue (dispatch queue until "ticket" becomes "work item", vocabulary group 1);
-ledger to calculation store (specs 02b/02c/07d, models `dispatch_ledger`,
-`ledger_fence`, `ledger.ex`, adapters, tests, file and module names, mutant names);
+calculation store to calculation store (specs 02b/02c/07d, models `dispatch_calc_store`,
+`calc_store_fence`, `calc_store.ex`, adapters, tests, file and module names, mutant names);
 result files named result store; worker defined in the glossary with host and
-allocation. Heavy: `ledger` appears in many file names, so plan the file renames
+allocation. Heavy: `calc_store` appears in many file names, so plan the file renames
 (`git mv`) and the trace and fixture directory names together with the Veridian
 port. Sequence: after the 0-based ordinals increments A and B.
 
@@ -120,7 +128,7 @@ this task stays open until the user has chosen what to specify.
 All spec files (Allium, Quint, Alloy if adopted) target between 300 and 500
 lines. This replaces the earlier upper limits of D-065 and D-070. On 2026-12-07:
 38 of 58 Allium specs and 6 of 11 Quint files are under 300;
-`dispatch_ledger.qnt` (558) and `bundled_dispatch.qnt` (535) are over 500.
+`dispatch_calc_store.qnt` (558) and `bundled_dispatch.qnt` (535) are over 500.
 Bring files into range together with the reorganisation task below, merging
 small files by subject. Do not pad a file, or join unrelated subjects, to reach
 the lower bound. New material goes into a new file rather than pushing one over.
@@ -163,7 +171,7 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   log (a new Ash resource). Also makes the writes idempotent, which closes the
   double count after a database timeout that follows a real commit.
   Done (D-104, 2026-12-08): fencing keys specified (02b, 02c, 02d, 07, 07d),
-  modelled (`models/compute/ledger_fence.qnt`) and implemented in the ledger and the
+  modelled (`models/compute/calc_store_fence.qnt`) and implemented in the calculation store and the
   Dispatcher, so the writes are idempotent. The start times are persisted
   (`test/veridian/start_times_test.exs`); a failed start write is alerted and
   changes nothing else. The ComputationAttempt log is written at assignment and
@@ -172,7 +180,7 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   Left open by the implementation: (i) closed by D-105; (ii) a node
   that was computing before D-104 has no key and is written unfenced; (iii) the
   lost-reply paths of a recomputation have no Dispatcher test of their own;
-  (iv) closed: `ledger_fence_replay_test.exs` replays the model (6 of 20 traces
+  (iv) closed: `calc_store_fence_replay_test.exs` replays the model (6 of 20 traces
   are excluded, where the model's takes cannot be set by priority); (v) attempts record release
   `no-release-system` until release intake (spec 05) is implemented and supplies
   the `:release` option; (vi) nothing checks that a model keeps the reduction
@@ -284,38 +292,38 @@ Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
 Not covered by the replay (unit tests only):
 - auto-mode offers
 - timer deadline order
-- ledger failures and retries
+- calculation store failures and retries
 - `worker_exited` (same path as `worker_lost`)
 - recomputation and rejections (the model has neither)
 - capacity, priorities and recycling
 - send and stop failures
-- concurrent ledger writers
+- concurrent calculation store writers
 - restart recovery
 - the delayed-commit interleaving
 
-Note (D-097): the `dispatch_ledger` model covers capacity, held-back nodes, send
+Note (D-097): the `dispatch_calc_store` model covers capacity, held-back nodes, send
 failure, the crash write and the timers, as its README states. Not in it: time
 (deadline order), priorities, recycling, the failed release write (unit tests
 only), restart recovery. The other rows above were not checked against it here.
 
-## dispatch_ledger: done and open (marked 2026-12-03, D-097)
+## dispatch_calc_store: done and open (marked 2026-12-03, D-097)
 
 Done:
-- Model `models/compute/dispatch_ledger.qnt`, with its negative controls.
-- Replay through the real Dispatcher: `control_plane/test/veridian/dispatch_ledger_replay_test.exs`
-  and the adapter `control_plane/test/support/dispatch_ledger_adapter.ex`.
+- Model `models/compute/dispatch_calc_store.qnt`, with its negative controls.
+- Replay through the real Dispatcher: `control_plane/test/veridian/dispatch_calc_store_replay_test.exs`
+  and the adapter `control_plane/test/support/dispatch_calc_store_adapter.ex`.
 - Architecture test `control_plane/test/veridian/architecture/call_graph_test.exs`.
-- Held-back queue: `QueueRoomFreed` and `HeldBackNodeDispatched`.
+- Held-back queue: `QueueRoomFreed` and `HeldBackCalculationNodeDispatched`.
 - Stop reason `timeout`, per 07d.
 
 Open:
 - Bug g (named so in the work notes; not open question (g) above): double count
   after a lost commit reply, when the database times out after a commit that
-  really succeeded. Fixed (D-104, fencing keys; `models/compute/ledger_fence.qnt`,
+  really succeeded. Fixed (D-104, fencing keys; `models/compute/calc_store_fence.qnt`,
   `test/veridian/dispatcher_fence_test.exs`).
-- Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_ledger.qnt`
-  as crash-then-cpRestart; with a lost reply, `ledger_fence.lostReplyRestartTest`.
-  Partly closed by 3b (review, 2026-12-08): the ledger keeps the requeue and
+- Bug g: lost requeue after a dispatcher crash. Reachable in `dispatch_calc_store.qnt`
+  as crash-then-cpRestart; with a lost reply, `calc_store_fence.lostReplyRestartTest`.
+  Partly closed by 3b (review, 2026-12-08): the calculation store keeps the requeue and
   recovery queues the node with its stored key, but only with a `:recipe`. The
   application passes none, so recovered nodes wait in `needs_recipe`, computing
   with no ticket, until enqueued again, and nothing in `lib/` does that. Needs the
@@ -347,7 +355,7 @@ with other work loading the machine; alone, the file passes. Find out whether
 enqueue can really take that long. Diagnosis 2026-12-09: not reproduced in 11
 runs (enqueue 6 to 38 ms, also under load 25; heavy load instead starves the
 worker, a different symptom). Unproven guess: a Postgres row-lock wait in the
-ledger write (the repo timeout is 300 s, with no `lock_timeout`). Next: on any
+calculation store write (the repo timeout is 300 s, with no `lock_timeout`). Next: on any
 enqueue exit dump `pg_stat_activity`; if lock waits show, give the dispatch
 transactions a `lock_timeout` so they fail into the existing retry path. Do not
 raise the test timeout.
@@ -374,7 +382,7 @@ Open points from the implementation:
 
 Investigate other checking backends for the Quint models: Veil and Lean (and
 whatever else turns up). Questions to answer, as a short report with evidence
-from our own models (host_supply, dispatch_ledger, ledger_fence, calc_graph):
+from our own models (host_supply, dispatch_calc_store, calc_store_fence, calc_graph):
 - What does each backend prove that `quint run` (random simulation, rust
   backend) does not: unbounded or bounded proofs, liveness, inductive
   invariants? Today the gates only simulate; Apalache 0.63.0 (`quint verify`)
@@ -406,7 +414,7 @@ Not started; needs the user's go-ahead for any download.
 
 ## Shared entities (D-117) done; open points (2026-12-10)
 
-- Model files over the 500-line rule: dispatch_ledger.qnt 573 (558 before),
+- Model files over the 500-line rule: dispatch_calc_store.qnt 573 (558 before),
   host_supply.qnt 561, bundled_dispatch.qnt 536 (535 before), calc_graph.qnt 501.
   Split them (a Quint file's basename must equal its tag prefix, so split by
   moving scenarios and mutant instances out, as host_supply does).
@@ -438,7 +446,7 @@ ids never speak, so under the lazy rule their places stay taken (model witness
 the user: (A, recommended) a configurable grace period after restart, then places
 held by unheard hosts are freed; (B) the restarted control plane asks connected
 hosts for their ids. Also: the Julia e2e enqueue timeout and a 60 s
-`DispatchLedgerReplayTest` timeout each failed once at load about 15; both pass on
+`DispatchCalcStoreReplayTest` timeout each failed once at load about 15; both pass on
 rerun.
 
 ## Increment 6, work package 4 (libcluster, 2026-12-09)
@@ -464,7 +472,7 @@ rerun.
 ## Split oversize code files (D-100, after increment 5)
 
 Elixir and Julia files stay under about 500 lines, tests included.
-Done 2026-12-08: `dispatcher.ex`, `ledger.ex` and the oversize test and test
+Done 2026-12-08: `dispatcher.ex`, `calc_store.ex` and the oversize test and test
 support files were split. Keep new files under the limit.
 
 ## Mermaid diagrams generated from the specs and models (user, 2026-12-08)
@@ -481,7 +489,7 @@ Starting plan, to be checked before building:
   as states, the rules that move between them as transitions.
 - Sequence diagrams: from the named scenario runs of the Quint models (their ITF
   traces), so each diagram is a run the model checker has executed.
-- Swimlane diagrams: the same traces, one lane per actor (dispatcher, ledger,
+- Swimlane diagrams: the same traces, one lane per actor (dispatcher, calculation store,
   worker). Needs a declared mapping from model actions to actors, checked for
   completeness by the gate.
 - To check first: what the Allium output really holds about transitions, which

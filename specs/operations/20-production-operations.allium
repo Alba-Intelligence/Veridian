@@ -18,11 +18,11 @@
 -- Dependencies: 01, 02, 06, 07, 13.
 --
 -- Principles (D-048):
---   - The ledger is the single source of truth. Anything in memory, on a
+--   - The calculation store is the single source of truth. Anything in memory, on a
 --     worker or in a cache can be lost and rebuilt from it; nothing a run
 --     needs lives only on one host.
 --   - Recovery objectives are configuration the bank overrides with its own
---     policy; the defaults are zero data loss for the ledger, the audit
+--     policy; the defaults are zero data loss for the calculation store, the audit
 --     trail and the reported figures (a synchronous standby), and a restore
 --     within one hour so that an end-of-day run can still make its cut-off.
 --   - A platform change is a release like any other: authored, approved by
@@ -48,10 +48,10 @@ use "./20c-restore-and-storage.allium" as store
 contract RunRecovery {
     resume: (run_ref: String) -> String
 
-    @invariant ResumeFromLedger
+    @invariant ResumeFromCalcStore
         -- After a failover or restore, every run that was running continues
-        -- from the ledger: nodes already complete stay complete and are never
-        -- recomputed (memoization, 02); nodes that were assigned to a worker
+        -- from the calculation store: calculation nodes already complete stay complete and are never
+        -- recomputed (memoization, 02); calculation nodes that were assigned to a worker
         -- the platform can no longer vouch for are dispatched again (07).
 
     @invariant SameCutoffAndAsOf
@@ -59,8 +59,8 @@ contract RunRecovery {
         -- (06, D-029). No second run is created for the same run reference.
 
     @invariant NoLoss
-        -- No acknowledged ledger write is lost when the recovery point
-        -- objective is zero: a completed node, a sign-off, an audit entry or
+        -- No acknowledged calculation store write is lost when the recovery point
+        -- objective is zero: a completed calculation node, a sign-off, an audit entry or
         -- a reported figure that was acknowledged before the failure exists
         -- after it.
 
@@ -252,7 +252,7 @@ surface PlatformRecovery {
 
 -- Resolved (D-048): zero data loss and restore within an hour as defaults; a
 -- rolling release with a freeze window around runs; interrupted runs resume
--- from the ledger with the same cut-off.
+-- from the calculation store with the same cut-off.
 open question "The bank's own recovery objectives and drill interval (the defaults are placeholders): confirm against its operational resilience policy."
 open question "Disaster recovery site: is a second data centre in scope for v1, and who operates the failover?"
 -- Resolved (D-054): administrators of the database and hosts use named

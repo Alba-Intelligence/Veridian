@@ -66,13 +66,13 @@ Run from the repository root. Each hit is a review item: is it an ordinal or an 
 
 ```sh
 # first element of an id or ordinal list
-grep -rnE 'Enum\.at\([^,]*(id|ticket|seq|attempt|ordinal|index|node|host|req)[^,]*,\s*[01]\)' control_plane
+grep -rnE 'Enum\.at\([^,]*(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)[^,]*,\s*[01]\)' control_plane
 # +1 or -1 on an ordinal-like name (a raw conversion is a defect)
-grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|node|host|req)\w*\s*[-+]\s*1\b' control_plane
+grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*[-+]\s*1\b' control_plane
 # first-id tests written as == 0 or == 1
-grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|node|host|req)\w*\s*(==|!=)\s*[01]\b' control_plane
+grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*(==|!=)\s*[01]\b' control_plane
 # tuple or list element access by position on ids
-grep -rnE '(List\.first|elem)\(.*\b(id|ticket|node|host)' control_plane
+grep -rnE '(List\.first|elem)\(.*\b(id|ticket|calc_node|host)' control_plane
 ```
 
 An accepted hit is tagged in the source with a comment that gives the reason

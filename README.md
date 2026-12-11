@@ -24,7 +24,7 @@ tries to answer by construction:
   is never silently replaced. Every figure is a node in one calculation graph,
   identified by a hash of what it depends on (model version, as-of date, the
   content hashes of its inputs, the results of its prerequisites), recorded in a
-  ledger. An identical request is answered from the ledger, not recomputed.
+  calculation store. An identical request is answered from the calculation store, not recomputed.
 - **Time is explicit.** Inputs are bitemporal: what was true on a date and what
   was known when. A figure can be restated or reproduced as of any past moment.
 - **Control is part of the system.** Identity and rights, a hash-chained audit
@@ -43,8 +43,8 @@ supplies evidence that can be inspected.
 
 | Layer | What | Why this choice | How far it is checked |
 |---|---|---|---|
-| Calculation graph and ledger | content-addressed, immutable nodes; memoization; early cutoff when a prerequisite's result is unchanged | reproducibility and explanation by construction | specification, model, replayed tests |
-| Control plane (Veridian Fabric), Elixir | ledger, scheduling, supervision of workers, release control, audit | built for supervised, failing processes; a worker crash cannot corrupt the ledger | tests, types, Dialyzer |
+| Calculation graph and calculation store | content-addressed, immutable nodes; memoization; early cutoff when a prerequisite's result is unchanged | reproducibility and explanation by construction | specification, model, replayed tests |
+| Control plane (Veridian Fabric), Elixir | calculation store, scheduling, supervision of workers, release control, audit | built for supervised, failing processes; a worker crash cannot corrupt the calculation store | tests, types, Dialyzer |
 | Compute plane (Veridian Core), Julia | pricing and risk models, calendars, canonical form and hashing | numerics and the JuliaActuary ecosystem; stateless workers | tests, frozen vectors from an independent implementation |
 | Specifications in Allium (`specs/`) | behaviour in domain terms: rules, invariants, surfaces | readable by people who do not read code | `allium check`, human review |
 | Protocol models in [Quint](https://quint-lang.org) (`models/`) | the few protocols where ordering, retries or crashes decide correctness | find what review misses | random simulation on small instances |
@@ -119,7 +119,7 @@ read model; the tags in the repository stay authoritative.
 1. `specs/access/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
 2. `specs/config/05-configuration-release.allium` and
    `specs/model-risk/21-model-risk-management.allium`: release control and model validation.
-3. `specs/calculation/02-calculation-graph.allium`: the memoization ledger.
+3. `specs/calculation/02-calculation-graph.allium`: the calculation store (memoization).
 4. `specs/compute/07-julia-workers.allium`: workers, bundles, host supply.
 5. `specs/regulatory/11-frtb-sa.allium` and `specs/regulatory/22-simplified-standardised-approach.allium`:
    regulatory calculations.
@@ -131,7 +131,7 @@ machine in the specs. They are generated from the specs, and the checks fail whe
 one is out of date.
 
 Large specs are split into parts that sit beside the main file and share its
-number: `02-calculation-graph.allium` is continued in `02b-node-execution`,
+number: `02-calculation-graph.allium` is continued in `02b-calculation-node-execution`,
 `02c-payload-retention`, `02d-attempts-and-inspection` and `02e-shared-inputs`,
 and likewise for 01, 04, 06, 07, 10, 13, 19, 20, 21, 25 and 26. Read the main
 file first.
@@ -155,9 +155,9 @@ alone gives spurious unresolved-reference warnings.
 | `julia/VeridianCanonical/` | The canonical form of results and input content, and their hashes (scheme `sha256_v1`): typed money, rates, discount factors and year fractions, exact half-even rounding; frozen vectors from an independent Python implementation | `devenv shell -- veridian-julia-test` |
 | `julia/VeridianResults/` | Result files in Arrow, read back to exactly the value whose hash names them | `devenv shell -- veridian-julia-test` |
 | `julia/VeridianWorker/` | The worker process that runs jobs for the control plane (so far with test models only) | `devenv shell -- veridian-julia-test` |
-| `control_plane/` | The Elixir control plane so far: the calculation-graph ledger in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
+| `control_plane/` | The Elixir control plane so far: the calculation-graph calculation store in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 
-The ledger's rules are a pure state machine that replays the traces of
+The calculation store's rules are a pure state machine that replays the traces of
 `models/calculation/calc_graph.qnt` step for step, against the real database as well;
 traces of the dispatch models are replayed through the real dispatcher;
 property tests check bundled operations against the same machine; and every
@@ -176,7 +176,7 @@ implementation must guarantee.
 ## Status and limits
 
 - The platform is being built against these specifications. Built so far: the
-  canonical-form package, the ledger, input versions, dispatch and the workers
+  canonical-form package, the calculation store, input versions, dispatch and the workers
   of a single host. Not built: distribution across hosts, the planner (so a
   restarted control plane cannot yet rebuild its unfinished jobs by itself),
   identities and the front ends. No pricing or regulatory calculation is
@@ -189,11 +189,11 @@ implementation must guarantee.
 - The environment is declared in Nix, but the lock file that pins every input
   is not published, so a fresh clone may resolve different versions.
 - Throughput was measured on a shared laptop
-  (`docs/design/local-measurements.md`): with bundles of 100, the whole ledger
+  (`docs/design/local-measurements.md`): with bundles of 100, the whole calculation store
   path runs at about 1,200 to 1,400 nodes per second with durable commits (5,200
   with bundles of 500), bound by commit rate; CPU cost was compared by statement
   counts and process CPU, not wall time. A laptop spike measured dispatch
-  overhead, ledger throughput and Slurm behaviour; its report is
+  overhead, calculation store throughput and Slurm behaviour; its report is
   `docs/design/spike-report.md`, and the prototype code is not published.
 - Open questions are recorded in each spec as `open question` blocks.
 - The regulatory extracts and reference values used while drafting are not

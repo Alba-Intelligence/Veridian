@@ -28,12 +28,12 @@
 --   - Julia canonicalises and hashes payloads and results (D-018); timestamps
 --     cross the boundary as Int64 microseconds UTC, dates as dates (D-015).
 --   - Nodes are the unit of memoization, audit and retry (D-037, D-039): a
---     job is one whole graph node, never a single repricing; repricings
---     inside a node are in-process loops. Dispatch, transfer and ledger costs
---     are amortised by bundling many nodes into one worker round trip and one
---     ledger transaction, not by making nodes larger (D-044): the laptop spike
---     showed larger nodes recompute almost entirely when a few percent of
---     trades change, while bundled per-position nodes do not.
+--     job is one whole graph calculation node, never a single repricing; repricings
+--     inside a calculation node are in-process loops. Dispatch, transfer and calculation store costs
+--     are amortised by bundling many calculation nodes into one worker round trip and one
+--     calculation store transaction, not by making calculation nodes larger (D-044): the laptop spike
+--     showed larger calculation nodes recompute almost entirely when a few percent of
+--     trades change, while bundled per-position calculation nodes do not.
 --   - Hosts come from the bank's HPC grid (D-037, Slurm assumed): Veridian
 --     asks Slurm for a long-running allocation, a host agent (BEAM node plus
 --     Julia worker pool on a precompiled system image) starts inside it and
@@ -102,22 +102,22 @@ contract TestDoubles {
 }
 
 contract JobGranularity {
-    run_node: (calc_id: String) -> String
+    run_calculation_node: (calc_id: String) -> String
 
     @invariant NodeIsMemoUnit
-        -- A node is sized for memoization and audit, not to amortise dispatch:
+        -- A calculation node is sized for memoization and audit, not to amortise dispatch:
         -- one position in one perimeter for valuations and sensitivities, one
         -- market object, one aggregation (D-039). A single repricing or a
-        -- single shock is never a node on its own (D-037); repricings inside
-        -- a node are in-process loops.
+        -- single shock is never a calculation node on its own (D-037); repricings inside
+        -- a calculation node are in-process loops.
 
     @invariant BundledDispatch
         -- model: bundled_dispatch.takeBundle
-        -- Up to config.bundle_size ready nodes go to one worker in one message
+        -- Up to config.bundle_size ready calculation nodes go to one worker in one message
         -- and run one after another (D-044), in the order sent, each announced
-        -- when it starts (D-094). Each node keeps its own calc_id, memo lookup,
+        -- when it starts (D-094). Each calculation node keeps its own calc_id, memo lookup,
         -- inputs, result payload, result hash, attempt count and completion; a
-        -- bundle is never a node and has no result of its own.
+        -- bundle is never a calculation node and has no result of its own.
 
     @invariant OrderedReports
         -- model: bundled_dispatch.receive bundled_dispatch.receiveStarted
@@ -134,21 +134,21 @@ contract JobGranularity {
         -- Checked by control_plane/test/veridian/architecture/call_graph_test.exs,
         -- not by a model.
 
-    @invariant BatchedLedgerWrite
+    @invariant BatchedCalcStoreWrite
         -- model: bundled_dispatch.commitBundle bundled_dispatch.committedOnce
         -- The completions a bundle reports together are recorded in one
-        -- ledger transaction; a node counts as complete only when that
+        -- calculation store transaction; a calculation node counts as complete only when that
         -- transaction commits (D-044). Until then a reported result is only
         -- held by the ticket; if the worker is lost first, the reported
         -- tickets are crashed like the held ones and the graph retries them,
-        -- so no reported node waits for a commit that cannot happen (D-056,
+        -- so no reported calculation node waits for a commit that cannot happen (D-056,
         -- found by the model). A worker stopped for a timeout is different:
         -- the tickets that did not time out return to the queue (D-094).
 
     @invariant SharedObjectsCachedByContent
         -- Objects derived from shared inputs (fitted and shocked curves) may
         -- be cached inside a worker, keyed by content hash only, so that the
-        -- nodes of a bundle share them; a cache hit returns exactly what
+        -- calculation nodes of a bundle share them; a cache hit returns exactly what
         -- recomputation would (NoCarriedState).
 
     @invariant InJobParallelismOnly
@@ -160,7 +160,7 @@ contract JobGranularity {
 -- Who computes which hash, and who decides what (D-081). Compute declares,
 -- control places: the Julia side defines the units of work and what each needs
 -- (the planner, D-020, D-077); the control plane decides where and when they
--- run, moves their data and keeps the ledger. A hash is computed where its
+-- run, moves their data and keeps the calculation store. A hash is computed where its
 -- meaning is defined.
 contract HashOwnership {
     content_hash_of: (content: Any, schema_ref: String) -> String
@@ -233,20 +233,20 @@ entity WorkerProcess {
     -- The bundle in hand: tickets assigned and not yet reported (D-044).
     held: JobTicket with worker = this and phase = assigned
 
-    -- Reported by the worker, waiting for the bundle's ledger transaction
+    -- Reported by the worker, waiting for the bundle's calculation store transaction
     -- (D-056).
     reported_pending: JobTicket with worker = this and phase = reported
 }
 
--- A dispatched node, or a purged payload to recompute, waiting for or held by
--- a worker. A recomputation runs the node again to rebuild its payload (02c).
+-- A dispatched calculation node, or a purged payload to recompute, waiting for or held by
+-- a worker. A recomputation runs the calculation node again to rebuild its payload (02c).
 entity JobTicket {
-    node: graph/CalculationNode
+    calculation_node: graph/CalculationNode
     purpose: computation | recomputation
     payload: ret/ResultPayload? when purpose = recomputation
-    -- Fencing key (D-104): the node's dispatch_key, or the payload's remat_key
+    -- Fencing key (D-104): the calculation node's dispatch_key, or the payload's remat_key
     -- for a recomputation, when the ticket was made. Unique for ever, across
-    -- control-plane restarts; every ledger write about the ticket carries it.
+    -- control-plane restarts; every calculation store write about the ticket carries it.
     key: Integer
     priority: Integer
     enqueued_at: Timestamp
@@ -279,7 +279,7 @@ entity JobTicket {
 config {
     queue_capacity: Integer = 10_000
     max_jobs_per_worker: Integer = 500
-    -- Nodes per worker round trip and ledger transaction (D-044). The spike
+    -- Nodes per worker round trip and calculation store transaction (D-044). The spike
     -- measured 25-400 with the same throughput; durable commits favour more.
     bundle_size: Integer = 50
     worker_memory_limit_mb: Integer = 16_384
@@ -396,7 +396,7 @@ surface BuildPublication {
 -- supervisor, or null when it has none.
 -- recomputation_priority(): the priority of a recomputation ticket (D-030: below
 -- interactive requests, above development).
--- queued_count(), priority_of(node), next_tickets_for(build, limit): queue
+-- queued_count(), priority_of(calculation_node), next_tickets_for(build, limit): queue
 -- black boxes; next_tickets_for returns up to `limit` queued tickets in
 -- priority order that the build can run, and, when the plan has shared layers,
 -- only those the worker's host is warm for (02e SharedInputAwareDispatch).
@@ -426,4 +426,4 @@ surface BuildPublication {
 -- TLS on fixed ports, falling back to an outbound-only host agent where the
 -- bank's firewall forbids inbound ports; the EOD peak is requested as a
 -- batch of hosts (Slurm job array), other demand one host at a time.
--- Resolved (D-056): a node succeeds only at the bundle commit, and a lost worker has its reported-but-uncommitted tickets crashed (found by the Quint model, models/README.md).
+-- Resolved (D-056): a calculation node succeeds only at the bundle commit, and a lost worker has its reported-but-uncommitted tickets crashed (found by the Quint model, models/README.md).

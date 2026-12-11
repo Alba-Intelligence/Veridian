@@ -12,7 +12,7 @@
 --   - Discount curves, the equity volatility surface and the dividend
 --     schedule themselves (08).
 --   - Sensitivities (vega, curvature) and FRTB aggregation (11): bumped graph
---     nodes (D-032).
+--     calculation nodes (D-032).
 --   - Puts, barriers, baskets, quantos, index options, local volatility
 --     (see PlainVanillaOnly).
 -- Dependencies: 01, 02, 03, 08.
@@ -20,7 +20,7 @@
 -- Planning (D-020), one pass, for one option position version:
 --   calendars named by the trade (03) -> discount curve of the option
 --   currency (08) -> dividend schedule of the underlying (08) -> equity
---   volatility surface of the underlying (08) -> valuation node (this spec),
+--   volatility surface of the underlying (08) -> valuation calculation node (this spec),
 --   with the spot price series of the underlying as input.
 
 use "../data/01-bitemporal-data.allium" as data
@@ -103,7 +103,7 @@ contract EquityOptionValuation {
     @invariant InformationalGreeks
         -- Delta, gamma and vega are reported for desks and are informational:
         -- regulatory sensitivities always come from the prescribed shocked
-        -- graph nodes (D-032) and never from these figures.
+        -- graph calculation nodes (D-032) and never from these figures.
 
     @invariant PlainVanillaOnly
         -- v1 (D-046): call options on one stock, in the stock's currency,

@@ -12,7 +12,7 @@
 --     (D-018); static data enters through spec 16.
 --   - Curves, the issuer credit curve, the swaption cube and the Hull-White
 --     calibration themselves (08).
---   - Sensitivities and FRTB aggregation (11): bumped graph nodes (D-032).
+--   - Sensitivities and FRTB aggregation (11): bumped graph calculation nodes (D-032).
 --   - Floating-rate, amortising, inflation-linked, convertible and putable
 --     bonds; make-whole calls (see PlainVanillaOnly).
 -- Dependencies: 01, 02, 03, 08.
@@ -22,9 +22,9 @@
 --   currency (08) -> issuer credit curve for issuer and seniority (08,
 --   prerequisite: discount curve) -> for a callable bond also the swaption
 --   cube and the Hull-White calibration in the bond's currency (08,
---   prerequisite: discount curve) -> valuation node (this spec). The market
+--   prerequisite: discount curve) -> valuation calculation node (this spec). The market
 --   price series of the security, when one exists, is an input of the
---   valuation node.
+--   valuation calculation node.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../calculation/02-calculation-graph.allium" as graph
@@ -118,7 +118,7 @@ contract BondValuation {
     @invariant InformationalRiskMeasures
         -- Effective duration, convexity and PV01 are reported for desks. They
         -- are informational: regulatory sensitivities always come from the
-        -- prescribed shocked graph nodes (D-032) and never from these figures.
+        -- prescribed shocked graph calculation nodes (D-032) and never from these figures.
 
     @invariant YieldConventionNamed
         -- The yield to maturity is computed under the convention named in

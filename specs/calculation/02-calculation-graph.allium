@@ -4,11 +4,11 @@
 -- Scope: The content-addressed calculation graph: Veridian's memoization
 --   system of record (extreme reuse of results).
 -- Includes: model versions, requests pinned to a knowledge time, planned steps,
---   immutable nodes keyed by calc_id, memo hits, stampede control, early
+--   immutable calculation nodes keyed by calc_id, memo hits, stampede control, early
 --   cutoff, retries, timeouts and ringfenced failure.
 -- Split (D-065): this file holds the core (model versions, requests, planned
 --   steps, the calculation node, step binding and request outcomes, D-109).
---   Node execution (dispatch, retries, timeouts) is 02b-node-execution,
+--   Node execution (dispatch, retries, timeouts) is 02b-calculation-node-execution,
 --   payload retention and recomputation
 --   02c-payload-retention, attempt records and inspection
 --   02d-attempts-and-inspection, shared inputs of the plan (host
@@ -25,7 +25,7 @@
 -- Identity rule (the heart of memoization):
 --   calc_id = hash(model version identity, as_of, content hashes of the
 --                  resolved input versions, result_hash of each prerequisite
---                  node)
+--                  calculation node)
 --   There is no "calculation context" in v1 (D-072, correcting D-003):
 --   anything that must change identity enters through input versions.
 --   The request's known_at chooses which versions are resolved but is NOT
@@ -33,12 +33,12 @@
 --   Hashing prerequisite result_hash (not prerequisite calc_id) gives early
 --   cutoff: an upstream change that leaves a result byte-identical leaves
 --   every downstream calc_id unchanged.
--- Complete nodes are never invalidated: a node is valid forever for exactly
+-- Complete calculation nodes are never invalidated: a calculation node is valid forever for exactly
 -- its inputs. "Invalidation" is a new request resolving to new calc_ids.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../config/05-configuration-release.allium" as cfg
-use "./02b-node-execution.allium" as exec
+use "./02b-calculation-node-execution.allium" as exec
 use "./02c-payload-retention.allium" as ret
 use "./02d-attempts-and-inspection.allium" as insp
 
@@ -82,7 +82,7 @@ contract DeterministicComputation {
         -- scheme that produced it (algorithm and canonical encoding version,
         -- D-041). A new scheme arrives only in a reviewed release; existing
         -- identifiers stay valid under their own scheme and are never
-        -- rewritten. A node is carried into a new scheme only by recomputing
+        -- rewritten. A calculation node is carried into a new scheme only by recomputing
         -- it and checking that the result is equal after canonical rounding;
         -- the link between the old and new identifiers is recorded.
 
@@ -138,7 +138,7 @@ entity CalculationRequest {
     any_abandoned: steps.any(s => s.status = abandoned)
 }
 
--- One node of the request's plan. It can only be identified (given a calc_id)
+-- One calculation node of the request's plan. It can only be identified (given a calc_id)
 -- once all prerequisites are done, because calc_id includes their result hashes.
 entity PlannedStep {
     request: CalculationRequest
@@ -146,12 +146,12 @@ entity PlannedStep {
     inputs: Set<data/InputVersion>
     prerequisites: Set<PlannedStep>
     -- planning: the Julia planner computing the DAG (D-020);
-    -- evaluation: any node of that DAG (pricing, shocks, sensitivities, ...).
+    -- evaluation: any calculation node of that DAG (pricing, shocks, sensitivities, ...).
     purpose: planning | evaluation
     status: waiting | running | done | abandoned | cancelled
 
     calc_id: String when status = running | done | abandoned
-    node: CalculationNode when status = running | done | abandoned
+    calculation_node: CalculationNode when status = running | done | abandoned
     memo_hit: Boolean when status = running | done | abandoned
 
     transitions status {
@@ -165,8 +165,8 @@ entity PlannedStep {
     }
 
     is_ready: prerequisites.all(p => p.status = done)
-    node_available: node.status = complete and node.reproducible and node.payload?.tier in {hot, cold}
-    node_failed: node.status = failed or not node.reproducible
+    node_available: calculation_node.status = complete and calculation_node.reproducible and calculation_node.payload?.tier in {hot, cold}
+    node_failed: calculation_node.status = failed or not calculation_node.reproducible
     request_failed: request.status = unfulfilled
 }
 
@@ -177,14 +177,14 @@ entity CalculationNode {
     model: ModelVersion
     as_of: Timestamp
     inputs: Set<data/InputVersion>
-    prerequisite_nodes: Set<CalculationNode>
+    prerequisite_calculation_nodes: Set<CalculationNode>
     data_class: data/DataClass
     created_at: Timestamp
     attempts: Integer
     -- When the worker started the current dispatch; persisted (D-104).
     dispatched_at: Timestamp?
-    -- Key of the node's current ticket (D-104, 02b): a ledger write about the
-    -- node takes effect only with this key. Null before the first dispatch.
+    -- Key of the calculation node's current ticket (D-104, 02b): a calculation store write about the
+    -- calculation node takes effect only with this key. Null before the first dispatch.
     dispatch_key: Integer?
     status: pending | computing | complete | failed
 
@@ -204,14 +204,14 @@ entity CalculationNode {
     -- False once a recomputation failed to reproduce result_hash.
     reproducible: Boolean
 
-    payload: ret/ResultPayload with node = this
-    steps: PlannedStep with node = this
+    payload: ret/ResultPayload with calculation_node = this
+    steps: PlannedStep with calculation_node = this
 
-    -- Rerun recipe (D-064): the node's identity (model code_hash, as_of, input
+    -- Rerun recipe (D-064): the calculation node's identity (model code_hash, as_of, input
     -- versions, prerequisite result hashes, all under a named hash scheme)
     -- plus the environment of the attempt that produced the result. With the
-    -- attempt log it is kept as long as the node.
-    attempt_log: insp/ComputationAttempt with node = this
+    -- attempt log it is kept as long as the calculation node.
+    attempt_log: insp/ComputationAttempt with calculation_node = this
     computed_by: insp/ComputationAttempt when status = complete
 }
 
@@ -295,7 +295,7 @@ rule StartPlanning {
     )
 }
 
--- One pass (D-020): the plan names every evaluation node with the series it
+-- One pass (D-020): the plan names every evaluation calculation node with the series it
 -- needs and its prerequisites. Elixir resolves the series bitemporally; it
 -- never interprets instrument content. Any unresolvable series fails the
 -- request before evaluation starts (D-008).
@@ -306,7 +306,7 @@ rule ExpandPlan {
     requires: step.request.status = open
     requires: not step.request.plan_expanded
     let request = step.request
-    let entries = plan_entries(step.node)
+    let entries = plan_entries(step.calculation_node)
     ensures:
         if unresolved_series(entries, request.as_of, request.known_at).count > 0:
             PlanningFailed(request: request, reason: "unresolvable input series")
@@ -341,21 +341,21 @@ rule AddPlannedStep {
 -- Step binding and request outcomes
 ------------------------------------------------------------
 
--- These rules sit in this file, not in 02b-node-execution, because the Allium
+-- These rules sit in this file, not in 02b-calculation-node-execution, because the Allium
 -- checker resolves typed derived triggers (PlannedStep.is_ready and the like)
 -- only within one module (D-109). Node execution stays in 02b.
 
--- Binding a ready step to its node. Exactly one branch applies:
---   complete node  -> memo hit, no computation
---   irreproducible node -> the step is abandoned at once (D-062): the node can
+-- Binding a ready step to its calculation node. Exactly one branch applies:
+--   complete calculation node  -> memo hit, no computation
+--   irreproducible calculation node -> the step is abandoned at once (D-062): the calculation node can
 --                          no longer serve results, a recomputation cannot help
 --   purged payload -> recomputed once (D-062): the first step starts it and
 --                     marks the payload; later steps attach to it
---   in-flight node -> stampede control: attach, no second computation
---   failed node    -> failure is terminal for that calc_id
---   no node        -> miss: exactly one new node is created
+--   in-flight calculation node -> stampede control: attach, no second computation
+--   failed calculation node    -> failure is terminal for that calc_id
+--   no calculation node        -> miss: exactly one new calculation node is created
 -- Steps of a request that has already failed are not bound (they are cancelled).
-rule StepBindsToNode {
+rule StepBindsToCalculationNode {
     -- model: calc_graph.bindNew calc_graph.bindExisting
     when: step: PlannedStep.is_ready
     requires: step.status = waiting
@@ -365,7 +365,7 @@ rule StepBindsToNode {
     ensures:
         if exists existing:
             step.calc_id = id
-            step.node = existing
+            step.calculation_node = existing
             step.memo_hit = true
             if existing.status = complete and not existing.reproducible:
                 step.status = abandoned
@@ -383,14 +383,14 @@ rule StepBindsToNode {
             else:
                 step.status = running
         else:
-            let node = CalculationNode.created(
+            let calculation_node = CalculationNode.created(
                 calc_id: id,
                 model: step.model,
                 as_of: step.request.as_of,
                 inputs: step.inputs,
-                prerequisite_nodes: prerequisite_nodes(step.prerequisites),
+                prerequisite_calculation_nodes: prerequisite_calculation_nodes(step.prerequisites),
                 -- In a whatif request, a step that touches no whatif input
-                -- (directly or through prerequisites) is a production node:
+                -- (directly or through prerequisites) is a production calculation node:
                 -- calc_id ignores the class, so it is shared with production.
                 data_class: node_class_of(step),
                 created_at: now,
@@ -402,11 +402,11 @@ rule StepBindsToNode {
             )
             step.status = running
             step.calc_id = id
-            step.node = node
+            step.calculation_node = calculation_node
             step.memo_hit = false
 }
 
-rule StepCompletesWithNode {
+rule StepCompletesWithCalculationNode {
     -- model: calc_graph.stepDone
     when: step: PlannedStep.node_available
     requires: step.status = running
@@ -414,8 +414,8 @@ rule StepCompletesWithNode {
     ensures: step.status = done
 }
 
--- Ringfence: a failure reaches only the steps bound to that node.
-rule StepFailsWithNode {
+-- Ringfence: a failure reaches only the steps bound to that calculation node.
+rule StepFailsWithCalculationNode {
     -- model: calc_graph.stepAbandon
     when: step: PlannedStep.node_failed
     requires: step.status = running
@@ -423,7 +423,7 @@ rule StepFailsWithNode {
 }
 
 -- Waiting steps that can no longer run are cancelled. Running siblings keep
--- going: their nodes are shared and may serve other requests.
+-- going: their calculation nodes are shared and may serve other requests.
 rule StepCancelledWithRequest {
     -- model: calc_graph.stepCancel
     when: step: PlannedStep.request_failed
@@ -497,7 +497,7 @@ surface ModelCatalogue {
 -- Black boxes owned by Julia (D-018), read by Elixir only as opaque data:
 --   planner_for(model)          planner model version for a function, from the
 --                               tagged configuration release
---   plan_entries(node)          the DAG in a completed planning node's payload
+--   plan_entries(calculation node)          the DAG in a completed planning calculation node's payload
 --   entry_model / entry_series / entry_prerequisites(e, request)
 --                               fields of one DAG entry; prerequisites map the
 --                               plan's local ids to this request's steps
@@ -517,10 +517,10 @@ surface ModelCatalogue {
 -- Resolved: canonical rounding (D-004, D-015), up-front failure (D-008),
 -- development retention 7 days hot then 30 days cold, 37 days in total (D-005).
 open question "Is the stored payload itself canonically rounded, or kept at full precision with only result_hash computed on the rounded form?"open question "Provenance record: exactly which fields must an auditor see for a reported figure (requester, known_at, model code_hash, every input version, worker build)?"
--- Resolved (D-064): the provenance fields for a node are its identity, the environment of the attempt that produced it (build, Julia, release, threads, reduction order) and a log of every attempt; requester and known_at stay with the request.
-open question "A failed node is terminal for its calc_id. Should an operator be able to reset an infrastructure-failed node, given calc_id identity? Related (D-064): a failed node has no payload, so it can be inspected through its attempt log but not rerun; should a diagnostic rerun of a failed node be allowed, with its output kept outside the ledger?"
--- Resolved (D-064, item 7): the environment is deliberately outside calc_id, so a rerun in another environment must give the same hash (Determinism). Another hash is a breach whatever the environment, and the node is marked irreproducible; environment_differs only tells the reviewer which side to suspect first.
-open question "Worker capacity and priority: how are dispatched nodes ordered when the bounded queue is full (e.g. regulatory EOD runs first)?"
--- Resolved (D-062), found by the calculation-graph model (models/calculation/calc_graph.qnt, D-061): a purged payload is recomputed once however many steps wait for it (the payload carries a recomputing flag), and a step binding to an irreproducible node is abandoned at binding.
--- Resolved (D-063): a lost recomputation is retried with its own attempt count (same cap), and when attempts run out the waiting steps are abandoned while the node stays reproducible; a later step starts a fresh cycle (RecomputationCrashes).
+-- Resolved (D-064): the provenance fields for a calculation node are its identity, the environment of the attempt that produced it (build, Julia, release, threads, reduction order) and a log of every attempt; requester and known_at stay with the request.
+open question "A failed calculation_node is terminal for its calc_id. Should an operator be able to reset an infrastructure-failed calculation_node, given calc_id identity? Related (D-064): a failed calculation_node has no payload, so it can be inspected through its attempt log but not rerun; should a diagnostic rerun of a failed calculation_node be allowed, with its output kept outside the calculation store?"
+-- Resolved (D-064, item 7): the environment is deliberately outside calc_id, so a rerun in another environment must give the same hash (Determinism). Another hash is a breach whatever the environment, and the calculation node is marked irreproducible; environment_differs only tells the reviewer which side to suspect first.
+open question "Worker capacity and priority: how are dispatched calculation_nodes ordered when the bounded queue is full (e.g. regulatory EOD runs first)?"
+-- Resolved (D-062), found by the calculation-graph model (models/calculation/calc_graph.qnt, D-061): a purged payload is recomputed once however many steps wait for it (the payload carries a recomputing flag), and a step binding to an irreproducible calculation node is abandoned at binding.
+-- Resolved (D-063): a lost recomputation is retried with its own attempt count (same cap), and when attempts run out the waiting steps are abandoned while the calculation node stays reproducible; a later step starts a fresh cycle (RecomputationCrashes).
 -- Resolved (D-071): spec 07 carries recomputation tickets (JobTicket.purpose): 07d EnqueueRecomputation, AssignJob, BundleCommitted and WorkerDies emit RecomputationAssigned, RematerialisationCompleted and RecomputationCrashed for them. The dispatch model treats a ticket alike whatever its purpose.

@@ -32,13 +32,13 @@
 --
 -- Computation as a graph (D-032), for one perimeter and as_of:
 --   base market objects (08) and valuation results (09, 17, 18)
---   -> per-position decomposition node: turns the position into the approach's
+--   -> per-position decomposition calculation node: turns the position into the approach's
 --      position types (see PositionDecomposition), in the perimeter's
 --      reporting currency
 --   -> per-risk-category aggregation: maturity ladder for debt, net positions
 --      for equity and foreign exchange, add-ons for options
 --   -> own funds requirement per category -> total -> risk exposure amount.
--- Execution (D-037): same as 11; the graph distributes the nodes.
+-- Execution (D-037): same as 11; the graph distributes the calculation nodes.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../calculation/02-calculation-graph.allium" as graph
@@ -146,8 +146,8 @@ contract SimplifiedStandardisedApproach {
         -- the competent authority's permission, so the permission is
         -- recorded in configuration and a run without it for an OTC option
         -- is rejected. The delta, gamma and vega come from the prescribed
-        -- bumped nodes of 11, one source for both approaches, never from the
-        -- informational figures of 18 (D-032, D-053, D-054: the bumped-node
+        -- bumped calculation nodes of 11, one source for both approaches, never from the
+        -- informational figures of 18 (D-032, D-053, D-054: the bumped calculation node
         -- delta is used for all options, with the permission recorded for
         -- OTC options). Other risks of options
         -- must be adequately reflected (329(2)) by one of the methods of the
@@ -303,14 +303,14 @@ surface SsaComputation {
 -- of Articles 342, 343, 351, the thresholds) are read from them.
 open question "Parameters to turn into configuration artefacts with article and paragraph, from the extract: Article 336 Table 1, Article 339 Table 2 and paragraph 9, Articles 342, 343, 351 and 325a(1). A reviewer should check each value against the extract before release."
 open question "Technical standards the CRR points to and the extract does not contain: the definition of 'market' for equity net positions (Article 341(3)) and the methods for the other risks of options (Article 329(3)). To be transcribed from those standards before the options and equity parameters are released."
--- Resolved (D-054): the bumped-node delta is used for all options, with the
+-- Resolved (D-054): the bumped calculation node delta is used for all options, with the
 -- competent authority's permission under Article 329(1) recorded for OTC
 -- options; a run for an OTC option without it is rejected.
 open question "Does the bank hold, or will it seek, the Article 329(1) permission for its own delta model? Until it is recorded, OTC options are rejected under the simplified approach."
 open question "How the position value of swap legs is taken under Article 327 (to be confirmed on reading Articles 327 and 334)."
 -- Resolved (D-053): approach per perimeter is a configuration field, with
 -- eligibility required for simplified; option Greeks come from the prescribed
--- bumped nodes of 11; own funds is a versioned input from finance; issuer
+-- bumped calculation nodes of 11; own funds is a versioned input from finance; issuer
 -- category and an equity issuer's primary market come from reference data.
 open question "Whether the technical standards define the market of an equity position by the issuer's primary market, as chosen in D-053, or by another rule (see the open question on Article 341(3))."
 open question "Where the Article 325(2) multipliers enter the template: the EBA validation rules for C_18.00, C_21.00 and C_22.00 make the total risk exposure amount equal to 12.5 times the column the annex labels 'own funds requirements before application of scaling factors' (rules v0569_m, v0619_m, v0625_m, row 0010). Either the multipliers are applied before that column and the label means something else, or they are applied elsewhere. To be settled against the EBA reporting instructions before the templates are filled."

@@ -167,7 +167,7 @@ Do **not** make Elixir the primary store for large numerical arrays. Keep ETS/Ca
 - **`Broadway` / `GenStage`** — market-data ingestion, event-driven invalidation, and backpressure.
 - **`Oban`** — durable job queue for scheduled risk runs, EOD calculations, calibration, and retries.
 - **`Horde`** — distributed supervision/registry if you run Julia worker coordinators as part of the Elixir cluster.
-- **`Postgrex` + `Ecto`** — calculation ledger, dependency graph, audit, and metadata.
+- **`Postgrex` + `Ecto`** — calculation store, dependency graph, audit, and metadata.
 - **`Broadway` + Kafka** — market-data events and invalidation events at scale.
 
 
@@ -221,7 +221,7 @@ The Julia worker should receive a small, explicit job:
 }
 ```
 
-It returns a compact completion event containing the result reference, diagnostics, timing, and dependency hashes. This makes Julia workers horizontally scalable and makes the memoization ledger authoritative in Elixir/PostgreSQL.
+It returns a compact completion event containing the result reference, diagnostics, timing, and dependency hashes. This makes Julia workers horizontally scalable and makes the calculation store (memoization) authoritative in Elixir/PostgreSQL.
 
 ## Where it can fail
 
@@ -314,7 +314,7 @@ Its distributed adapters are useful as:
 
 ## Content-addressed graph’s role
 
-The graph should be the **authoritative calculation ledger**:
+The graph should be the **authoritative calculation store**:
 
 ```text
 market_snapshot_2026-11-13
@@ -381,7 +381,7 @@ Do not rely on Nebulex alone for:
 Use this layering:
 
 ```text
-Content-addressed graph + PostgreSQL ledger
+Content-addressed graph + PostgreSQL calculation store
               |
         Nebulex caches
      /        |        \

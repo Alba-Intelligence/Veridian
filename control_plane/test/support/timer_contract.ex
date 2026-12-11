@@ -1,14 +1,14 @@
 defmodule Veridian.Test.TimerContract do
   @moduledoc """
-  The timer, retry, ticket and ledger contract of `Veridian.Dispatcher`, as pure
+  The timer, retry, ticket and calculation store contract of `Veridian.Dispatcher`, as pure
   checks on the projections the tests read: `Dispatcher.snapshot/1`, the clock
-  messages pending, and the ledger's nodes.
+  messages pending, and the calculation store's calculation nodes.
 
-  The rules are those of `models/compute/dispatch_ledger.qnt`:
+  The rules are those of `models/compute/dispatch_calc_store.qnt`:
 
     * `timerMatchesState`: a worker's timer is armed, or a timeout retry of it is
       pending, exactly while it is busy with tickets it has not finished.
-    * `computingHasTicket`: a node is computing in the ledger exactly when it has
+    * `computingHasTicket`: a calculation node is computing in the calculation store exactly when it has
       a ticket.
 
   The checks return the reasons they fail as strings; `[]` means the contract
@@ -101,29 +101,30 @@ defmodule Veridian.Test.TimerContract do
   end
 
   @doc """
-  `computingHasTicket`: a node is computing in the ledger exactly when it has a
-  ticket. A ticket whose node is not computing is named, and so is a computing
-  node without a ticket: no held-back or retry reason explains it, since a
-  held-back node is pending and a retry keeps its ticket. `nodes` is the ledger's
-  map from node to `%{status: ...}`.
+  `computingHasTicket`: a calculation node is computing in the calculation store exactly when it has a
+  ticket. A ticket whose calculation node is not computing is named, and so is a computing
+  calculation node without a ticket: no held-back or retry reason explains it, since a
+  held-back calculation node is pending and a retry keeps its ticket. `calc_nodes` is the calculation store's
+  map from calculation node to `%{status: ...}`.
   """
-  def ledger_reasons(core, nodes) do
-    tickets = Enum.map(core.tickets, fn {_id, t} -> t.node end)
+  def calc_store_reasons(core, calc_nodes) do
+    tickets = Enum.map(core.tickets, fn {_id, t} -> t.calc_node end)
 
     without_ticket =
-      for {calc, %{status: :computing}} <- nodes,
+      for {calc, %{status: :computing}} <- calc_nodes,
           calc not in tickets,
-          do: "node #{inspect(calc)} is computing in the ledger with no ticket"
+          do:
+            "calculation node #{inspect(calc)} is computing in the calculation store with no ticket"
 
     without_computing =
       Enum.flat_map(core.tickets, fn {id, t} ->
-        case Map.get(nodes, t.node) do
+        case Map.get(calc_nodes, t.calc_node) do
           %{status: :computing} ->
             []
 
           other ->
             [
-              "ticket #{inspect(id)} for node #{inspect(t.node)} is #{inspect(other)} in the ledger"
+              "ticket #{inspect(id)} for calculation node #{inspect(t.calc_node)} is #{inspect(other)} in the calculation store"
             ]
         end
       end)

@@ -2,7 +2,7 @@
 -- 07d-job-dispatch.allium
 
 -- Scope: The bounded queue, assignment of jobs to workers, bundles and their
---   ledger commit, worker recycling and worker death. Part of the Julia worker
+--   calculation store commit, worker recycling and worker death. Part of the Julia worker
 --   spec (07-julia-workers); see its header for the principles.
 -- Dependencies: 01, 02, 05, 06, 07, 07b.
 
@@ -13,24 +13,24 @@ use "../config/05-configuration-release.allium" as cfg
 use "../batch/06-batch-scheduling.allium" as batch
 use "./07-julia-workers.allium" as core
 use "./07b-compute-hosts.allium" as hosts
-use "../calculation/02b-node-execution.allium" as exec
+use "../calculation/02b-calculation-node-execution.allium" as exec
 
 ------------------------------------------------------------
 -- Rules
 ------------------------------------------------------------
 
--- Bounded queue: when full, a first dispatch is held back and its node stays
+-- Bounded queue: when full, a first dispatch is held back and its calculation node stays
 -- pending in the queue's place (backpressure), never dropped. Capacity is
--- checked only in DispatchNode (02b), so a dispatched node always gets its
+-- checked only in DispatchCalculationNode (02b), so a dispatched calculation node always gets its
 -- ticket.
 rule EnqueueJob {
-    -- model: dispatch_ledger.enqueue dispatch_ledger.refuseFresh dispatch_ledger.computingHasTicket
-    when: exec/ComputationDispatched(node)
+    -- model: dispatch_calc_store.enqueue dispatch_calc_store.refuseFresh dispatch_calc_store.computingHasTicket
+    when: exec/ComputationDispatched(calculation_node)
     ensures: core/JobTicket.created(
-        node: node,
+        calculation_node: calculation_node,
         purpose: computation,
-        key: node.dispatch_key,
-        priority: priority_of(node),
+        key: calculation_node.dispatch_key,
+        priority: priority_of(calculation_node),
         enqueued_at: now,
         phase: queued
     )
@@ -44,7 +44,7 @@ rule EnqueueJob {
 rule EnqueueRecomputation {
     when: ret/RecomputationDispatched(payload)
     ensures: core/JobTicket.created(
-        node: payload.node,
+        calculation_node: payload.calculation_node,
         purpose: recomputation,
         payload: payload,
         key: payload.remat_key,
@@ -55,16 +55,16 @@ rule EnqueueRecomputation {
 }
 
 -- queue_has_room(): queued_count() < core/config.queue_capacity, the room test
--- that DispatchNode (02b) applies to a first dispatch. A black box, like
+-- that DispatchCalculationNode (02b) applies to a first dispatch. A black box, like
 -- queued_count().
--- next_held_back_node(): the pending node with attempts = 0 that a full queue
+-- next_held_back_node(): the pending calculation node with attempts = 0 that a full queue
 -- held back, highest priority first, then oldest; null when none. A black box.
 
 -- Highest priority first, then oldest; only to a worker whose build can run
--- the nodes' models. An idle worker takes a bundle: up to config.bundle_size
+-- the calculation nodes' models. An idle worker takes a bundle: up to config.bundle_size
 -- tickets, fewer when the queue holds fewer (D-044).
 rule AssignJob {
-    -- model: bundled_dispatch.takeBundle dispatch_ledger.takeBundle
+    -- model: bundled_dispatch.takeBundle dispatch_calc_store.takeBundle
     when: AssignmentDue(worker)
     requires: worker.lifecycle = idle
     let tickets = next_tickets_for(worker.build, core/config.bundle_size)
@@ -78,14 +78,14 @@ rule AssignJob {
             -- A requeued ticket forgets its earlier start (D-094).
             ticket.started_at = null
             if ticket.purpose = computation:
-                exec/ComputationAssigned(node: ticket.node, worker: worker.worker_ref, key: ticket.key, environment: environment_of(worker))
+                exec/ComputationAssigned(calculation_node: ticket.calculation_node, worker: worker.worker_ref, key: ticket.key, environment: environment_of(worker))
             else:
                 ret/RecomputationAssigned(payload: ticket.payload, worker: worker.worker_ref, key: ticket.key, environment: environment_of(worker))
 }
 
--- Room freed in the queue wakes one node held back by backpressure (D-095).
+-- Room freed in the queue wakes one calculation node held back by backpressure (D-095).
 rule QueueRoomFreed {
-    -- model: dispatch_ledger.takeBundle
+    -- model: dispatch_calc_store.takeBundle
     when: ticket: core/JobTicket.phase becomes assigned
     ensures: QueueRoomAvailable()
 }
@@ -110,7 +110,7 @@ rule QueuedTicketOffered {
 -- The worker runs its bundle one ticket at a time and says when each starts;
 -- the ticket's compute timeout runs from here (D-094).
 rule JobStarted {
-    -- model: bundled_dispatch.receiveStarted dispatch_ledger.started dispatch_ledger.timerMatchesState
+    -- model: bundled_dispatch.receiveStarted dispatch_calc_store.started dispatch_calc_store.timerMatchesState
     when: WorkerReportsStarted(reporter, ticket)
     requires: ticket.phase = assigned
     let worker = ticket.worker
@@ -121,13 +121,13 @@ rule JobStarted {
         ticket.started_at = now
         worker.awaiting_start_since = null
         if ticket.purpose = computation:
-            exec/ComputationStarted(node: ticket.node, key: ticket.key)
+            exec/ComputationStarted(calculation_node: ticket.calculation_node, key: ticket.key)
         else:
             ret/RecomputationStarted(payload: ticket.payload)
 }
 
 rule JobSucceeds {
-    -- model: bundled_dispatch.receive dispatch_ledger.reportSuccess
+    -- model: bundled_dispatch.receive dispatch_calc_store.reportSuccess
     when: WorkerReportsSuccess(reporter, ticket, result_ref, result_hash)
     requires: ticket.phase = assigned
     let worker = ticket.worker
@@ -141,7 +141,7 @@ rule JobSucceeds {
         worker.jobs_done = worker.jobs_done + 1
         worker.awaiting_start_since = now
         if ticket.purpose = computation:
-            exec/ComputationReported(node: ticket.node)
+            exec/ComputationReported(calculation_node: ticket.calculation_node)
         else:
             ret/RecomputationReported(payload: ticket.payload)
 }
@@ -160,39 +160,39 @@ rule JobRejected {
         worker.jobs_done = worker.jobs_done + 1
         worker.awaiting_start_since = now
         if ticket.purpose = computation:
-            exec/ComputationReported(node: ticket.node)
+            exec/ComputationReported(calculation_node: ticket.calculation_node)
         else:
             ret/RecomputationReported(payload: ticket.payload)
 }
 
--- Once every ticket of the bundle is reported, one ledger transaction records
--- them all; a node counts as complete (or rejected) in the graph only when
+-- Once every ticket of the bundle is reported, one calculation store transaction records
+-- them all; a calculation node counts as complete (or rejected) in the graph only when
 -- that transaction commits (D-044, D-056). Each item carries its ticket's key
--- (D-104). An item whose key is no longer its node's (or payload's) is stale:
+-- (D-104). An item whose key is no longer its calculation node's (or payload's) is stale:
 -- the ticket was replaced by a crash write whose reply was lost, so its result
 -- is discarded (a recomputation's hash is compared first, 02c), the worker is
 -- stopped (nothing counted, nothing else held) and the dispatcher follows the
--- ledger. A commit retried after its reply was lost
+-- calculation store. A commit retried after its reply was lost
 -- finds its items done with the same keys: replayed, nothing changes.
 rule BundleCommitted {
-    -- model: bundled_dispatch.commitBundle dispatch_ledger.reportSuccess ledger_fence.report ledger_fence.staleTicketResolving
+    -- model: bundled_dispatch.commitBundle dispatch_calc_store.reportSuccess calc_store_fence.report calc_store_fence.staleTicketResolving
     when: ticket: core/JobTicket.phase becomes reported
     let worker = ticket.worker
     requires: worker.lifecycle = busy
     requires: worker.held.count = 0
     -- Read before the ensures block: its state changes empty reported_pending.
-    let stale = worker.reported_pending.any(t => (t.purpose = computation and t.key != t.node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key))
+    let stale = worker.reported_pending.any(t => (t.purpose = computation and t.key != t.calculation_node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key))
     ensures:
         for t in worker.reported_pending:
             t.phase = finished
-            if (t.purpose = computation and t.key != t.node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key):
+            if (t.purpose = computation and t.key != t.calculation_node.dispatch_key) or (t.purpose = recomputation and t.key != t.payload.remat_key):
                 if t.purpose = recomputation and t.outcome = succeeded:
                     ret/StaleRecomputationAnswered(payload: t.payload, key: t.key, result_hash: t.result_hash)
-                LedgerWriteNotApplied(node: t.node, purpose: t.purpose)
+                CalcStoreWriteNotApplied(calculation_node: t.calculation_node, purpose: t.purpose)
             else if t.purpose = computation and t.outcome = succeeded:
-                exec/ComputationSucceeded(worker: worker.identity, node: t.node, key: t.key, result_ref: t.result_ref, result_hash: t.result_hash)
+                exec/ComputationSucceeded(worker: worker.identity, calculation_node: t.calculation_node, key: t.key, result_ref: t.result_ref, result_hash: t.result_hash)
             else if t.purpose = computation:
-                exec/ComputationRejected(worker: worker.identity, node: t.node, key: t.key, reason: t.rejection_reason, log_excerpt: log_tail(worker))
+                exec/ComputationRejected(worker: worker.identity, calculation_node: t.calculation_node, key: t.key, reason: t.rejection_reason, log_excerpt: log_tail(worker))
             else if t.outcome = succeeded:
                 ret/RematerialisationCompleted(worker: worker, payload: t.payload, key: t.key, result_ref: t.result_ref, result_hash: t.result_hash)
             else:
@@ -205,29 +205,29 @@ rule BundleCommitted {
             worker.stop_reason = "stale ticket"
 }
 
--- The dispatcher follows the ledger after a write that changed nothing (D-104):
--- a node still computing, or a payload still recomputing, gets a queued ticket
--- with its current key unless one is already open. So no node is left
+-- The dispatcher follows the calculation store after a write that changed nothing (D-104):
+-- a calculation node still computing, or a payload still recomputing, gets a queued ticket
+-- with its current key unless one is already open. So no calculation node is left
 -- computing without a ticket, and a requeue whose reply was lost is not lost.
-rule TicketFollowsLedger {
-    -- model: ledger_fence.computingHasTicket ledger_fence.staleTicketResolving
-    when: LedgerWriteNotApplied(node, purpose)
+rule TicketFollowsCalcStore {
+    -- model: calc_store_fence.computingHasTicket calc_store_fence.staleTicketResolving
+    when: CalcStoreWriteNotApplied(calculation_node, purpose)
     ensures:
-        if purpose = computation and node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.key = node.dispatch_key and t.phase != finished):
+        if purpose = computation and calculation_node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.calculation_node = calculation_node and t.key = calculation_node.dispatch_key and t.phase != finished):
             core/JobTicket.created(
-                node: node,
+                calculation_node: calculation_node,
                 purpose: computation,
-                key: node.dispatch_key,
-                priority: priority_of(node),
+                key: calculation_node.dispatch_key,
+                priority: priority_of(calculation_node),
                 enqueued_at: now,
                 phase: queued
             )
-        if purpose = recomputation and node.payload.recomputing and not core/JobTickets.any(t => t.purpose = recomputation and t.node = node and t.key = node.payload.remat_key and t.phase != finished):
+        if purpose = recomputation and calculation_node.payload.recomputing and not core/JobTickets.any(t => t.purpose = recomputation and t.calculation_node = calculation_node and t.key = calculation_node.payload.remat_key and t.phase != finished):
             core/JobTicket.created(
-                node: node,
+                calculation_node: calculation_node,
                 purpose: recomputation,
-                payload: node.payload,
-                key: node.payload.remat_key,
+                payload: calculation_node.payload,
+                key: calculation_node.payload.remat_key,
                 priority: recomputation_priority(),
                 enqueued_at: now,
                 phase: queued
@@ -236,7 +236,7 @@ rule TicketFollowsLedger {
 
 -- The worker is free once nothing of its bundle is held or waiting.
 rule BundleFinished {
-    -- model: bundled_dispatch.commitBundle dispatch_ledger.reportSuccess
+    -- model: bundled_dispatch.commitBundle dispatch_calc_store.reportSuccess
     when: ticket: core/JobTicket.phase becomes finished
     let worker = ticket.worker
     requires: worker.lifecycle = busy
@@ -267,11 +267,11 @@ rule DrainedWorkerStops {
 -- Process exit or out-of-memory kill: the control plane learns of it at once.
 -- The attributed ticket is the ticket the worker is running or, when nothing has started,
 -- the ticket due next (running_or_next). Only the attributed ticket is crashed; the graph
--- decides per node whether to retry (02, ComputationCrashes). Nodes recorded by
+-- decides per calculation node whether to retry (02, ComputationCrashes). Nodes recorded by
 -- an earlier committed bundle stay complete (D-044, D-056). After a timeout the
 -- worker is already stopped and its exit report changes nothing (D-093).
 rule WorkerExitReported {
-    -- model: bundled_dispatch.procDies dispatch_ledger.workerExits
+    -- model: bundled_dispatch.procDies dispatch_calc_store.workerExits
     when: WorkerExited(supervisor, worker, reason)
     ensures: WorkerGone(worker: worker, reason: reason, attributed: running_or_next(worker))
 }
@@ -282,9 +282,9 @@ rule WorkerExitReported {
 -- no attributed ticket, so nothing is counted, unless a timeout's crash write is pending;
 -- that write's attributed ticket is counted (D-104). The attributed ticket's crash write carries its key
 -- and the next ticket's key, allocated before the write (D-104). A reported ticket
--- whose commit is in doubt follows the ledger instead of being requeued in place (D-106).
+-- whose commit is in doubt follows the calculation store instead of being requeued in place (D-106).
 rule WorkerDies {
-    -- model: bundled_dispatch.declareLost dispatch_ledger.hostLost dispatch_ledger.countsOnlyAttributed ledger_fence.workerExits ledger_fence.reportedWorkerExits
+    -- model: bundled_dispatch.declareLost dispatch_calc_store.hostLost dispatch_calc_store.countsOnlyAttributed calc_store_fence.workerExits calc_store_fence.reportedWorkerExits
     when: WorkerGone(worker, reason, attributed)
     -- A worker lost while it holds nothing stops too (D-092).
     requires: worker.lifecycle != stopped
@@ -296,7 +296,7 @@ rule WorkerDies {
             if ticket = attributed:
                 ticket.phase = finished
                 if ticket.purpose = computation:
-                    exec/ComputationCrashed(worker: worker.identity, node: ticket.node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
+                    exec/ComputationCrashed(worker: worker.identity, calculation_node: ticket.calculation_node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
                 else:
                     ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
             else:
@@ -310,7 +310,7 @@ rule WorkerDies {
 -- conservative: the host may still be alive. If it never speaks, the grace of
 -- PreviousRunGraceEnds frees the place (D-116). The fence that follows
 -- (LostHostFenced, HostObeysFence) stops its workers, and no WorkerGone is emitted:
--- ControlPlaneRecovered queues every computing node again (unless one of its
+-- ControlPlaneRecovered queues every computing calculation node again (unless one of its
 -- tickets is queued), and WorkerDies (through HostLost) would queue the same
 -- tickets a second time. The old tickets are finished, not crashed, for the same
 -- reason. A host declared gone frees its place (07b AllocatedHostJoins), and the
@@ -361,33 +361,33 @@ rule PreviousRunHostReady {
         HostFenceOrdered(supervisor: supervisor, host: host)
 }
 
--- After a control-plane restart the dispatcher's memory is gone and the ledger is
+-- After a control-plane restart the dispatcher's memory is gone and the calculation store is
 -- kept, with its keys and key sequence. Before any worker is taken on, every
--- computing node and recomputing payload is queued again with its current key,
+-- computing calculation node and recomputing payload is queued again with its current key,
 -- uncounted: no attempt counted, and only where no queued ticket of its purpose
 -- already exists. A write that committed before the restart with
 -- its reply lost is found here (D-104). The start is persisted (D-104), but
 -- recovery clears it and assumes no start (default, D-104), so a recovered
--- ticket is counted as before. priority_of(node) comes from the recipe (the
--- planner), as at the first enqueue; the ledger does not keep it. Equal
+-- ticket is counted as before. priority_of(calculation node) comes from the recipe (the
+-- planner), as at the first enqueue; the calculation store does not keep it. Equal
 -- priorities are taken in a fixed order.
 rule ControlPlaneRecovered {
-    -- model: dispatch_ledger.cpRestart ledger_fence.cpRestart host_supply.cpRestart host_supply.oneOpenTicket
+    -- model: dispatch_calc_store.cpRestart calc_store_fence.cpRestart host_supply.cpRestart host_supply.oneOpenTicket
     when: ControlPlaneStarted()
     ensures:
         -- The previous run's hosts are not marked gone here (D-115): each is
         -- declared gone when first heard from (PreviousRunHostsGone), which queues
         -- nothing. A queued ticket that survived the restart is
-        -- kept: no second ticket is made for the same node or payload.
-        for node in graph/CalculationNodes:
-            if node.status = computing:
-                node.dispatched_at = null
-            if node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.phase = queued):
+        -- kept: no second ticket is made for the same calculation node or payload.
+        for calculation_node in graph/CalculationNodes:
+            if calculation_node.status = computing:
+                calculation_node.dispatched_at = null
+            if calculation_node.status = computing and not core/JobTickets.any(t => t.purpose = computation and t.calculation_node = calculation_node and t.phase = queued):
                 core/JobTicket.created(
-                    node: node,
+                    calculation_node: calculation_node,
                     purpose: computation,
-                    key: node.dispatch_key,
-                    priority: priority_of(node),
+                    key: calculation_node.dispatch_key,
+                    priority: priority_of(calculation_node),
                     enqueued_at: now,
                     phase: queued
                 )
@@ -396,7 +396,7 @@ rule ControlPlaneRecovered {
                 payload.recompute_started_at = null
             if payload.recomputing and not core/JobTickets.any(t => t.purpose = recomputation and t.payload = payload and t.phase = queued):
                 core/JobTicket.created(
-                    node: payload.node,
+                    calculation_node: payload.calculation_node,
                     purpose: recomputation,
                     payload: payload,
                     key: payload.remat_key,
@@ -408,19 +408,19 @@ rule ControlPlaneRecovered {
 
 -- A timeout stops the worker running the ticket (D-093): its later reports are
 -- ignored and the supervisor kills the process (07b StoppedWorkerKilled). After a
--- control-plane restart no ticket survives: the nodes are queued again by
+-- control-plane restart no ticket survives: the calculation nodes are queued again by
 -- ControlPlaneRecovered, and none is crashed for it. A ticket that is queued
 -- again, or waits in a bundle, has no running clock (D-094).
 rule ComputationTimeoutKillsWorker {
-    -- model: bundled_dispatch.computeTimeout dispatch_ledger.timeout
-    when: exec/ComputationTimedOut(node)
-    requires: node.status = computing
+    -- model: bundled_dispatch.computeTimeout dispatch_calc_store.timeout
+    when: exec/ComputationTimedOut(calculation_node)
+    requires: calculation_node.status = computing
     ensures:
         for t in core/JobTickets:
-            if t.purpose = computation and t.node = node and t.phase = assigned and t.started_at != null:
+            if t.purpose = computation and t.calculation_node = calculation_node and t.phase = assigned and t.started_at != null:
                 WorkerTimedOut(worker: t.worker, attributed: t, reason: "timeout")
-        if not core/JobTickets.any(t => t.purpose = computation and t.node = node and t.phase != finished):
-            exec/ComputationCrashed(worker: null, node: node, key: node.dispatch_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
+        if not core/JobTickets.any(t => t.purpose = computation and t.calculation_node = calculation_node and t.phase != finished):
+            exec/ComputationCrashed(worker: null, calculation_node: calculation_node, key: calculation_node.dispatch_key, next_key: exec/new_dispatch_key(), reason: "timeout", log_excerpt: null)
 }
 
 rule RecomputationTimeoutKillsWorker {
@@ -439,7 +439,7 @@ rule RecomputationTimeoutKillsWorker {
 -- it should have started is counted, so that one that hangs the worker before it
 -- can say "started" cannot be retried for ever (D-094).
 rule WorkerStartTimesOut {
-    -- model: bundled_dispatch.startTimeout dispatch_ledger.timeout dispatch_ledger.timerMatchesState
+    -- model: bundled_dispatch.startTimeout dispatch_calc_store.timeout dispatch_calc_store.timerMatchesState
     when: worker: core/WorkerProcess.awaiting_start_since + core/config.start_timeout <= now
     requires: worker.lifecycle = busy
     requires: worker.held.count > 0
@@ -450,7 +450,7 @@ rule WorkerStartTimesOut {
 -- Only the attributed ticket is crashed and counted; the rest of the bundle, held or
 -- reported, returns to the queue with no attempt lost (D-094).
 rule WorkerStoppedForTimeout {
-    -- model: bundled_dispatch.computeTimeout bundled_dispatch.startTimeout bundled_dispatch.unattributedUncounted dispatch_ledger.timeout dispatch_ledger.noStaleCount dispatch_ledger.timeoutWriteFails dispatch_ledger.retryFires ledger_fence.timeout ledger_fence.retry
+    -- model: bundled_dispatch.computeTimeout bundled_dispatch.startTimeout bundled_dispatch.unattributedUncounted dispatch_calc_store.timeout dispatch_calc_store.noStaleCount dispatch_calc_store.timeoutWriteFails dispatch_calc_store.retryFires calc_store_fence.timeout calc_store_fence.retry
     when: WorkerTimedOut(worker, attributed, reason)
     requires: worker.lifecycle != stopped
     -- The crash write may commit while its reply is lost (D-104), so a write
@@ -459,7 +459,7 @@ rule WorkerStoppedForTimeout {
     -- write with the same keys: a committed one answers replayed and counts
     -- nothing (02b CrashWriteNotCurrent). The retry is dropped if the worker
     -- has made progress since; if the write had committed, the worker's next
-    -- write is stale and the dispatcher follows the ledger (BundleCommitted).
+    -- write is stale and the dispatcher follows the calculation store (BundleCommitted).
     ensures:
         worker.lifecycle = stopped
         worker.stopped_at = now
@@ -468,7 +468,7 @@ rule WorkerStoppedForTimeout {
             if ticket = attributed:
                 ticket.phase = finished
                 if ticket.purpose = computation:
-                    exec/ComputationCrashed(worker: worker.identity, node: ticket.node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
+                    exec/ComputationCrashed(worker: worker.identity, calculation_node: ticket.calculation_node, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
                 else:
                     ret/RecomputationCrashed(worker: worker.identity, payload: ticket.payload, key: ticket.key, next_key: exec/new_dispatch_key(), reason: reason, log_excerpt: log_tail(worker))
             else:
@@ -480,7 +480,7 @@ rule WorkerStoppedForTimeout {
 -- dispatcher: a failed send leaves the tickets queued, counts no attempt, and
 -- stops the worker.
 rule BundleNotDelivered {
-    -- model: dispatch_ledger.takeBundleSendFails dispatch_ledger.attemptsMatchCounts
+    -- model: dispatch_calc_store.takeBundleSendFails dispatch_calc_store.attemptsMatchCounts
     when: BundleSendFailed(worker)
     requires: worker.lifecycle = busy
     ensures:
@@ -527,10 +527,10 @@ surface JobChannel {
     context ticket: core/JobTicket where phase = assigned
 
     exposes:
-        ticket.node.calc_id
-        ticket.node.model.code_hash
-        ticket.node.as_of
-        ticket.node.inputs
+        ticket.calculation_node.calc_id
+        ticket.calculation_node.model.code_hash
+        ticket.calculation_node.as_of
+        ticket.calculation_node.inputs
 
     provides:
         WorkerReady(julia, worker)

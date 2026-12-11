@@ -1,27 +1,27 @@
 defmodule Veridian.DispatcherHostLossTest do
   # Host loss (spec 07b HostLost): every worker of a lost host is handled by
-  # workers_lost/3, and work is offered once, after all of them. Real ledger,
+  # workers_lost/3, and work is offered once, after all of them. Real calculation store,
   # fake transport, manual clock.
   use Veridian.DataCase, async: false
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.Store.Node
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.Store.CalcNode
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
 
   defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "host-loss-#{n}"))
 
-  defp pending_nodes(from, count) do
+  defp pending_calc_nodes(from, count) do
     req = Ecto.UUID.generate()
     steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    {:ok, :ok} = CalcStore.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = CalcStore.bind(s, calc(i), @as_of) end)
     for i <- from..(from + count - 1), do: calc(i)
   end
 
   defp attempts(calc_id),
-    do: Enum.find(Ash.read!(Node), &(&1.calc_digest == calc_id.digest)).attempts
+    do: Enum.find(Ash.read!(CalcNode), &(&1.calc_digest == calc_id.digest)).attempts
 
   defp start_dispatcher(opts) do
     {:ok, clock} = ManualClock.start_link()
@@ -55,7 +55,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   test "a host loss counts an attempt against the started ticket only and offers nothing to a lost idle sibling" do
     %{d: d, transport: t} = start_dispatcher([])
-    [a, b] = pending_nodes(1, 2)
+    [a, b] = pending_calc_nodes(1, 2)
     assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
     ready(d, :w1)
@@ -81,7 +81,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   test "a lost host with a started ticket on one worker and a bundle on another counts one ticket" do
     %{d: d, transport: t} = start_dispatcher([])
-    [a, b, c, e] = pending_nodes(1, 4)
+    [a, b, c, e] = pending_calc_nodes(1, 4)
     assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
 
     ready(d, :w1)
@@ -106,7 +106,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   test "work is offered once, after every lost worker: a surviving idle worker gets the requeued tickets" do
     %{d: d, transport: t} = start_dispatcher([])
-    [a, b, c, e] = pending_nodes(1, 4)
+    [a, b, c, e] = pending_calc_nodes(1, 4)
     assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
 
     ready(d, :w1)
@@ -127,7 +127,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   test "a worker that registers after its host was lost is refused, stopped and never given work" do
     %{d: d, transport: t} = start_dispatcher([])
-    [a] = pending_nodes(1, 1)
+    [a] = pending_calc_nodes(1, 1)
 
     Dispatcher.workers_lost(d, "H", [], "heartbeat lost")
     assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
@@ -142,7 +142,7 @@ defmodule Veridian.DispatcherHostLossTest do
 
   test "a loss that names only the host finds that host's registered workers" do
     %{d: d, transport: t} = start_dispatcher([])
-    [a] = pending_nodes(1, 1)
+    [a] = pending_calc_nodes(1, 1)
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
 
     assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
@@ -163,12 +163,12 @@ defmodule Veridian.DispatcherHostLossTest do
   end
 
   test "a lost worker is stopped at once even when its count fails; only the count is retried" do
-    Application.put_env(:veridian, :flaky_crash_ledger, true)
-    on_exit(fn -> Application.delete_env(:veridian, :flaky_crash_ledger) end)
+    Application.put_env(:veridian, :flaky_crash_calc_store, true)
+    on_exit(fn -> Application.delete_env(:veridian, :flaky_crash_calc_store) end)
 
-    ledger = Veridian.DispatcherHostLossTest.FlakyCrashLedger
-    %{d: d, transport: t, clock: clock} = start_dispatcher(ledger: ledger)
-    [a, b] = pending_nodes(1, 2)
+    calc_store = Veridian.DispatcherHostLossTest.FlakyCrashCalcStore
+    %{d: d, transport: t, clock: clock} = start_dispatcher(calc_store: calc_store)
+    [a, b] = pending_calc_nodes(1, 2)
     assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
     assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
     assert :ok = Dispatcher.worker_ready(d, "H/1")
@@ -191,7 +191,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert phase(Dispatcher.snapshot(d), tb) == :queued
 
     # The count alone is retried, with what the worker held at the loss.
-    Application.delete_env(:veridian, :flaky_crash_ledger)
+    Application.delete_env(:veridian, :flaky_crash_calc_store)
     :ok = ManualClock.advance(clock, 1_000)
     snap = Dispatcher.snapshot(d)
     assert snap.failures == %{}
@@ -201,21 +201,21 @@ defmodule Veridian.DispatcherHostLossTest do
   end
 end
 
-defmodule Veridian.DispatcherHostLossTest.FlakyCrashLedger do
-  # The real ledger, except that crash_bundle fails while :flaky_crash_ledger is set.
+defmodule Veridian.DispatcherHostLossTest.FlakyCrashCalcStore do
+  # The real calculation store, except that crash_bundle fails while :flaky_crash_calc_store is set.
   @moduledoc false
-  alias Veridian.Ledger
+  alias Veridian.CalcStore
 
-  def dispatch_each(calc_ids), do: Ledger.dispatch_each(calc_ids)
-  def commit_bundle(items, opts \\ []), do: Ledger.commit_bundle(items, opts)
-  def recovery_set, do: Ledger.recovery_set()
-  def new_keys(n), do: Ledger.new_keys(n)
-  def lookup(calc_id), do: Ledger.lookup(calc_id)
-  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
+  def dispatch_each(calc_ids), do: CalcStore.dispatch_each(calc_ids)
+  def commit_bundle(items, opts \\ []), do: CalcStore.commit_bundle(items, opts)
+  def recovery_set, do: CalcStore.recovery_set()
+  def new_keys(n), do: CalcStore.new_keys(n)
+  def lookup(calc_id), do: CalcStore.lookup(calc_id)
+  def open_attempts(assignments), do: CalcStore.open_attempts(assignments)
 
   def crash_bundle(items, opts \\ []) do
-    if Application.get_env(:veridian, :flaky_crash_ledger, false),
+    if Application.get_env(:veridian, :flaky_crash_calc_store, false),
       do: {:error, :database_timeout},
-      else: Ledger.crash_bundle(items, opts)
+      else: CalcStore.crash_bundle(items, opts)
   end
 end

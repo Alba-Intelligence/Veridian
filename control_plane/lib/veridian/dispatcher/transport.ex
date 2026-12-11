@@ -70,7 +70,7 @@ defmodule Veridian.Dispatcher.Transport do
 
   @doc """
   Asks worker `worker_ref` to stop, with `reason`. A failure is logged and
-  alerted by the dispatcher; it never undoes ledger changes already made.
+  alerted by the dispatcher; it never undoes calculation store changes already made.
   """
   @spec stop_worker(t(), worker_ref(), String.t()) :: :ok | {:error, term()}
   def stop_worker({mod, handle}, worker_ref, reason),

@@ -154,5 +154,5 @@ surface BreachAcceptance {
 
     @guarantee AcceptanceIsIndependent
         -- Whoever accepts a breach is neither the person who acknowledged it
-        -- nor anyone with a trading role on the node.
+        -- nor anyone with a trading role on the calculation node.
 }

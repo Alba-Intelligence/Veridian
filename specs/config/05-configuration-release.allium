@@ -19,7 +19,7 @@
 -- new release. Only the content hashes of the configuration artefacts a
 -- calculation actually uses (its model code, the parameter sets it reads)
 -- enter its calc_id, never the whole release hash: a change to an FRTB risk
--- weight yields new calc_ids only for nodes reading that weight, and
+-- weight yields new calc_ids only for calculation nodes reading that weight, and
 -- everything else keeps reusing results across releases.
 
 use "../data/01-bitemporal-data.allium" as data

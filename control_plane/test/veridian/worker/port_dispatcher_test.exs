@@ -5,8 +5,8 @@ defmodule Veridian.Worker.PortDispatcherTest do
   """
   use Veridian.DataCase, async: false
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.Store.Node
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.Store.CalcNode
   alias Veridian.Worker.{Port, PortTransport}
 
   @fake_worker Path.expand("../../support/fake_worker.exs", __DIR__)
@@ -17,16 +17,17 @@ defmodule Veridian.Worker.PortDispatcherTest do
 
   defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "pd-#{n}"))
 
-  # Creates pending nodes `from..from+count-1`, each bound to its own calc id.
-  defp pending_nodes(from, count) do
+  # Creates pending calculation nodes `from..from+count-1`, each bound to its own calc id.
+  defp pending_calc_nodes(from, count) do
     req = Ecto.UUID.generate()
     steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    {:ok, :ok} = CalcStore.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = CalcStore.bind(s, calc(i), @as_of) end)
     for i <- from..(from + count - 1), do: calc(i)
   end
 
-  defp db_node(calc_id), do: Enum.find(Ash.read!(Node), &(&1.calc_digest == calc_id.digest))
+  defp db_calc_node(calc_id),
+    do: Enum.find(Ash.read!(CalcNode), &(&1.calc_digest == calc_id.digest))
 
   defp spec do
     %{
@@ -92,8 +93,8 @@ defmodule Veridian.Worker.PortDispatcherTest do
     end
   end
 
-  test "a ready worker runs a bundle: started, succeeded, and the commit settles the node" do
-    [a] = pending_nodes(1, 1)
+  test "a ready worker runs a bundle: started, succeeded, and the commit settles the calculation node" do
+    [a] = pending_calc_nodes(1, 1)
     d = start_dispatcher(%{registry: @registry})
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, spec()}])
 
@@ -118,14 +119,14 @@ defmodule Veridian.Worker.PortDispatcherTest do
     ])
 
     assert_receive {:settled, {^a, :settled}}, 30_000
-    assert db_node(a).status != :computing
+    assert db_calc_node(a).status != :computing
 
     # A recycle: the worker is asked to stop and exits.
     assert :ok = PortTransport.stop_worker(%{registry: @registry}, ref, "recycled")
   end
 
   test "a bundle that cannot be sent in time is a send failure: the worker is stopped and the tickets stay queued" do
-    [a] = pending_nodes(1, 1)
+    [a] = pending_calc_nodes(1, 1)
     d = start_dispatcher(%{registry: @registry, send_timeout_ms: 0})
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, spec()}])
 
@@ -140,6 +141,6 @@ defmodule Veridian.Worker.PortDispatcherTest do
     snap = Dispatcher.snapshot(d)
     assert map_size(snap.core.tickets) == 1
     assert Enum.all?(snap.core.tickets, fn {_, t} -> t.phase == :queued end)
-    assert db_node(a).status == :computing and db_node(a).attempts == 1
+    assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
   end
 end

@@ -123,7 +123,7 @@ defmodule Veridian.DispatchEnqueueTimeoutsTest do
         assert {t.phase, t.worker, t.started, t.outcome, t.result_ref, t.result_hash,
                 t.rejection_reason} == {:queued, nil, false, nil, nil, nil, nil}
 
-        assert {t.seq, t.priority, t.node} == {before.seq, before.priority, before.node}
+        assert {t.seq, t.priority, t.calc_node} == {before.seq, before.priority, before.calc_node}
       end
 
       assert d2.workers["w1"].lifecycle == :stopped

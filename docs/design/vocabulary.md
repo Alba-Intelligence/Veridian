@@ -51,14 +51,14 @@ Devops readers must be taught these; the words are not bent for them.
 Concepts they own: hosts, queues, retries, caches, leases, allocations. Finance
 and governance readers must be taught these.
 
-### Compute and dispatch (`bundled_dispatch`, `dispatch_ledger`, `ledger_fence`)
+### Compute and dispatch (`bundled_dispatch`, `dispatch_calc_store`, `calc_store_fence`)
 
 | Term | Meaning |
 |---|---|
-| control plane (CP) | The Elixir coordinator: dispatches work, tracks hosts, keeps the ledger. |
+| control plane (CP) | The Elixir coordinator: dispatches work, tracks hosts, keeps the calculation store. |
 | worker, host | The process that runs work; the machine (a BEAM node on a grid allocation) it runs on. |
 | BEAM | The Erlang virtual machine the control plane and hosts run on. |
-| bundle (`BUNDLE`, `bundle_size`) | Up to BUNDLE units of work handed to one worker together and committed to the ledger in one transaction. Planned: "batch". |
+| bundle (`BUNDLE`, `bundle_size`) | Up to BUNDLE units of work handed to one worker together and committed to the calculation store in one transaction. Planned: "batch". |
 | **node** | A calculation (graph vertex). In `host_supply` the word "host" is used for machines. |
 | **ticket** | One queued unit of work for one calculation; the same whatever its purpose (D-071). Planned: "work item". |
 | recomputation ticket | A ticket that rebuilds a purged payload. |
@@ -75,13 +75,13 @@ and governance readers must be taught these.
 | QUEUE_CAP, room, queue_full | Capacity of the dispatch queue; a free slot; the answer to a first dispatch with no slot. |
 | start timer, compute timer | Limits for "nothing started" and "running too long"; either stops the worker. |
 | epoch | Version counter per worker against which a timeout retry is decided. |
-| cpRestart | The control plane restarts: its memory is gone, the ledger is kept, computing nodes are requeued uncounted. |
-| fencing key | A unique never-reused number per ticket; a ledger write with a stale key is refused. |
+| cpRestart | The control plane restarts: its memory is gone, the calculation store is kept, computing nodes are requeued uncounted. |
+| fencing key | A unique never-reused number per ticket; a calculation store write with a stale key is refused. |
 | idempotent write | Repeating a write has the same effect as doing it once. |
-| reply lost | The ledger committed a write but the dispatcher never received the answer. |
-| applied, replayed, stale | The ledger's judgement of a write: took effect; already took effect; superseded. |
-| **release** (write) | The ledger write for a first dispatch. Not the allocation release below. Planned: "dispatch write". |
-| commit | A durable ledger write of results. |
+| reply lost | The calculation store committed a write but the dispatcher never received the answer. |
+| applied, replayed, stale | The calculation store's judgement of a write: took effect; already took effect; superseded. |
+| **release** (write) | The calculation store write for a first dispatch. Not the allocation release below. Planned: "dispatch write". |
+| commit | A durable calculation store write of results. |
 
 ### Hosts and supply (`host_supply`)
 
@@ -119,7 +119,7 @@ and governance readers must be taught these.
 | **closure** | The node plus two levels of its recorded prerequisites. |
 | Waiting, Running, Done, Abandoned, Cancelled | Step states; abandoned means given up because the node failed, is irreproducible or recompute ran out. |
 | Pending, Computing, Complete, Failed | Node states. |
-| **ledger** | The transactional store of node state; each action is one transaction. Not an accounting ledger. |
+| **calculation store** | The transactional store of node state; each action is one transaction. Not an accounting book. |
 
 ## C. Governance, audit and model-risk reviewers
 

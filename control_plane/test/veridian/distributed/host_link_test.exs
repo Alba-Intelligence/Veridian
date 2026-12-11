@@ -10,7 +10,7 @@ defmodule Veridian.Distributed.HostLinkTest do
 
   @moduletag :distributed
 
-  alias Veridian.{Dispatcher, Id, Ledger}
+  alias Veridian.{Dispatcher, Id, CalcStore}
   alias Veridian.Host.{Agent, Monitor}
   alias Veridian.Test.Peer
   alias Veridian.Worker.PortTransport
@@ -23,11 +23,11 @@ defmodule Veridian.Distributed.HostLinkTest do
 
   defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "host-link-#{n}"))
 
-  defp pending_node(n) do
+  defp pending_calc_node(n) do
     req = Ecto.UUID.generate()
     step = Ecto.UUID.generate()
-    {:ok, :ok} = Ledger.submit(req, %{step => []})
-    {:ok, :created} = Ledger.bind(step, calc(n), @as_of)
+    {:ok, :ok} = CalcStore.submit(req, %{step => []})
+    {:ok, :created} = CalcStore.bind(step, calc(n), @as_of)
     calc(n)
   end
 
@@ -106,7 +106,7 @@ defmodule Veridian.Distributed.HostLinkTest do
   test "a host on a peer node joins, its worker runs a bundle, and the commit settles", ctx do
     test = self()
     table = :ets.new(:host_link_pids, [:set, :public, read_concurrency: true])
-    a = pending_node(1)
+    a = pending_calc_node(1)
 
     {:ok, d} =
       Dispatcher.start_link(

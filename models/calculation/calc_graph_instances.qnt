@@ -12,7 +12,7 @@
 // `remat_lost` (before D-063: purgedWaiterHasRemat).
 //
 // Three requests: 1 and 3 share an input (memo, stampede); 1 and 2 differ in
-// input but their A results are equal (early cutoff, one shared B node).
+// input but their A results are equal (early cutoff, one shared B calculation node).
 
 module calc_graph_fixed {
   import entities.* from "../entities"

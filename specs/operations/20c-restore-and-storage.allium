@@ -17,7 +17,7 @@ use "./20b-platform-releases.allium" as rel
 -- Entities and Variants
 ------------------------------------------------------------
 
-enum StoreKind { ledger | payloads | audit | figures | reports }
+enum StoreKind { calc_store | payloads | audit | figures | reports }
 
 -- A rehearsal of recovery in an environment that is not production.
 entity RestoreDrill {

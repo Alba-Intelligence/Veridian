@@ -8,7 +8,7 @@
 // - Ordinals and entity ids are 0-based: the first id is 0. Every dense id
 //   universe is built by idsOf(count) (or a typed wrapper such as hostsOf), never
 //   a literal Set(...) in an instance and never 1.to(n).
-// - "none" is a named negative constant (NO_HOST, NO_NODE, NO_KEY: -1). Zero
+// - "none" is a named negative constant (NO_HOST, NO_CALC_NODE, NO_KEY: -1). Zero
 //   NEVER means "none": 0 is always the first entity.
 // - A first or last id is tested only through firstId, lastOf(count) and
 //   isFirst(id), never `== 0` or `== 1` on an id.
@@ -21,7 +21,7 @@
 // its own count, `val HOSTS: Set[HostId] = hostsOf(5)`. Quint has no
 // int-to-string conversion, so the string universes are literal lists.
 //
-// Hosts and calc nodes are `int` in the models; the replay adapters map them to
+// Hosts and calculation nodes are `int` in the models; the replay adapters map them to
 // the real ids (host id "<node>/<nanos>-<uniq>", calc id calc/sha256_v1/<hex>).
 // There are no sum-type wrappers (no HostId vs AllocId): an alias is only a name.
 //
@@ -30,7 +30,7 @@
 // universe: HOSTS HostId
 // universe: ALLOCS AllocId
 // universe: TICKETS TicketId
-// universe: NODES NodeId
+// universe: CALC_NODES CalcNodeId
 // universe: WORKERS WorkerId
 // universe: REQS ReqId
 // universe: RELEASES ReleaseId
@@ -39,7 +39,7 @@
 
 module entities {
   type HostId = int
-  type NodeId = int
+  type CalcNodeId = int
   type TicketId = int
   type AllocId = int
   type FenceKey = int
@@ -49,7 +49,7 @@ module entities {
   type WorkerId = str
   type UserId = str
 
-  // Lifecycle of a worker process (shared by the dispatch and ledger models).
+  // Lifecycle of a worker process (shared by the dispatch and calculation store models).
   type Life = | Idle | Busy | Stopped
 
   // The first id, and the id of the last of `count` entities.
@@ -58,9 +58,9 @@ module entities {
   pure def isFirst(id: int): bool = id == firstId
 
   // Sentinels: "none" is a negative constant, never 0. A ticket that is queued
-  // has no host; a bundle with no worker; a step with no node; a fence with no key.
+  // has no host; a bundle with no worker; a step with no calculation node; a fence with no key.
   pure val NO_HOST: HostId = -1
-  pure val NO_NODE: NodeId = -1
+  pure val NO_CALC_NODE: CalcNodeId = -1
   pure val NO_KEY: FenceKey = -1
   pure val NO_ALLOC: AllocId = -1      // a host not yet placed in an allocation
   pure val NO_TICKET: TicketId = -1    // a host record that names no ticket
@@ -71,7 +71,7 @@ module entities {
 
   // Int universes, typed. Each is idsOf(count).
   pure def hostsOf(count: int): Set[HostId] = idsOf(count)
-  pure def nodesOf(count: int): Set[NodeId] = idsOf(count)
+  pure def calcNodesOf(count: int): Set[CalcNodeId] = idsOf(count)
   pure def ticketsOf(count: int): Set[TicketId] = idsOf(count)
   pure def allocsOf(count: int): Set[AllocId] = idsOf(count)
   pure def reqsOf(count: int): Set[ReqId] = idsOf(count)

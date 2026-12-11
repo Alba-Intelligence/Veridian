@@ -22,7 +22,7 @@
 -- repository. Veridian registers a sandbox model version whose identity is the
 -- code hash, as for any model version (02). It needs no review. Because the
 -- identity is the code, the same code carried later into a release keeps its
--- code hash, so the nodes already computed for it are reused.
+-- code hash, so the calculation nodes already computed for it are reused.
 --
 -- Data (user, 2026-11-25): a sandbox request reads production inputs the
 -- requester is already entitled to. Its results are of the data class sandbox
@@ -79,7 +79,7 @@ contract SandboxIsolation {
         -- development ones, and with no credentials of its own.
 
     @invariant NeverOfficial
-        -- A node, result or figure of data class sandbox is never: a reported
+        -- A calculation node, result or figure of data class sandbox is never: a reported
         -- figure (13), a publication (06), a sign-off input (13), an impact basis
         -- (24), a golden set (10b), a scenario set version (25), an alert
         -- figure (13b), a P&L or limit usage figure (26, 30). The planner
@@ -93,10 +93,10 @@ contract SandboxIsolation {
         -- Every screen, export and API answer showing a sandbox result marks it
         -- unofficial with its code hash, as_of, known_at and the requester.
 
-    @invariant ProductionNodesAreNotRecomputed
-        -- Prerequisites that already exist as production nodes (same calc_id)
+    @invariant ProductionCalculationNodesAreNotRecomputed
+        -- Prerequisites that already exist as production calculation nodes (same calc_id)
         -- are reused as they are. A sandbox request never starts a production
-        -- recomputation or changes the memo of a production node.
+        -- recomputation or changes the memo of a production calculation node.
 }
 
 ------------------------------------------------------------
@@ -132,7 +132,7 @@ entity SandboxModelVersion {
 }
 
 -- A result shared read-only with a colleague. Never a copy: the colleague reads
--- the same ephemeral node, and loses the access when the share ends.
+-- the same ephemeral calculation node, and loses the access when the share ends.
 entity SandboxShare {
     request: graph/CalculationRequest
     shared_by: data/User
@@ -272,7 +272,7 @@ rule WithdrawSandboxVersion {
 
 -- A release that registers a model version with the same code hash adopts the
 -- sandbox version: recorded, so the quant sees which release their code reached
--- and the nodes already computed carry over by calc_id.
+-- and the calculation nodes already computed carry over by calc_id.
 rule AdoptedByRelease {
     when: m: graph/ModelVersion.created
     let v = SandboxModelVersion{code_hash: m.code_hash, state: ready}

@@ -19,17 +19,17 @@ of what it depends on: model version, as-of date, the content hashes of its
 inputs, and the result hashes of its prerequisites. A node is immutable;
 a correction creates a new version. This gives three properties at once:
 a result is never silently replaced, an identical request is answered from the
-ledger instead of recomputed (memoization), and a change that leaves a
+calculation store instead of recomputed (memoization), and a change that leaves a
 prerequisite's result unchanged stops propagating (early cutoff). Hashes name
 their scheme (D-041), so the scheme can change in a reviewed release without
 rewriting history. Canonical rounding (D-004) exists so that two results equal
 for every practical purpose have the same hash.
 
 **2. Elixir control plane, Julia compute workers (D-001).** The part that
-must stay up, keep the ledger and coordinate retries is written in Elixir on
+must stay up, keep the calculation store and coordinate retries is written in Elixir on
 the BEAM, which is built for supervised, failing processes. The part that does
 the numerics is Julia, stateless, started and killed by the control plane. A
-worker crash cannot corrupt the ledger because the worker never writes to it.
+worker crash cannot corrupt the calculation store because the worker never writes to it.
 Pricing code builds on JuliaActuary and stays separable from Veridian
 specifics so it can be contributed upstream.
 
@@ -41,7 +41,7 @@ says what is intended; it does not run.
 
 **4. Executable models in Quint for protocols that can fail (`models/`;
 D-055, D-056, D-061, D-077).** Where ordering, retries or crashes decide
-correctness (bundled dispatch, node completion against the ledger, shared
+correctness (bundled dispatch, node completion against the calculation store, shared
 layers), a small state-machine model is simulated and its safety properties
 checked. This found a real defect in the first version of the dispatch spec: a
 worker declared lost between a result report and the bundle commit left nodes
@@ -53,7 +53,7 @@ instance*. Absence of a violation is evidence, not proof; an exhaustive checker
 
 **5. Code tied to the models by trace replay (D-059).** Quint writes traces;
 ExUnit replays each step through an adapter against the real Elixir code (and
-the real PostgreSQL ledger) and compares the model's state with a projection of
+the real PostgreSQL calculation store) and compares the model's state with a projection of
 the real state. A difference is a finding, not a test to adjust. Strength: the
 code *can follow the sampled traces*. It does not show it follows every
 behaviour of the model, and real concurrency and timeouts are outside a replay

@@ -105,7 +105,7 @@ in
     # there; each model in entities_migrated imports it and declares each
     # registered universe it has as NAME: Set[Type]. Every model file is listed;
     # the instance, scenario and timing files import entities through their model.
-    entities_migrated="host_supply dispatch_ledger ledger_fence bundled_dispatch calc_graph ephemeral_tier shared_inputs pnl_explain release_gate release_impact scenario_register"
+    entities_migrated="host_supply dispatch_calc_store calc_store_fence bundled_dispatch calc_graph ephemeral_tier shared_inputs pnl_explain release_gate release_impact scenario_register"
     ent=models/entities.qnt
     if grep -Eq '^[[:space:]]*const ' "$ent"; then
       echo "entities: a const in $ent (QNT404 when re-exported)"; exit 1
@@ -145,15 +145,15 @@ in
     # `, 0 ->` or a line starting `0 ->`; field0:
     # a record field `t: 0`; eqfirst: `id == 0|1` (and != >= <= < >) on an id-like
     # name; mirror: `0 == id`, `1 <= id` and the other comparators. Id-like names:
-    # n h w node host alloc ticket t req r release version id key rel tid rid, and
-    # any camelCase name ending in Id or Key (nodeId, nextKey). Comments are stripped
+    # n h w calcNode host alloc ticket t req r release version id key rel tid rid, and
+    # any camelCase name ending in Id or Key (calcNodeId, nextKey). Comments are stripped
     # before matching. grep status 2 (error) fails the gate; status 1 (no match) is fine.
     # Not seen: literal non-first ids (`== Set(1)`), other bare names (k, d, time),
     # aliases (`val x = 0` then `x == id`), and ids built by arithmetic.
     ordinal_lint() {
       ol_bad=0
       ol_wd="$(mktemp -d)" || return 2
-      ol_names='n|h|w|node|host|alloc|ticket|t|req|r|release|version|id|key|rel|tid|rid'
+      ol_names='n|h|w|calcNode|host|alloc|ticket|t|req|r|release|version|id|key|rel|tid|rid'
       ol_id="(($ol_names)|[a-z][A-Za-z0-9]*(Id|Key))"
       ol_b='(^|[^A-Za-z0-9_])'
       ol_e='([^A-Za-z0-9_]|$)'
@@ -175,7 +175,7 @@ in
         grep -nE 'ordinal-ok:' "$ol_f" > "$ol_wd/tag" || ol_rc=$?
         if [ "$ol_rc" -gt 1 ]; then echo "ordinal lint: grep failed (status $ol_rc) on $ol_f"; return 2; fi
         ol_check dotto '\.to\(' || return 2
-        ol_check universe '\b(HOSTS|ALLOCS|TICKETS|NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
+        ol_check universe '\b(HOSTS|ALLOCS|TICKETS|CALC_NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
         ol_check get0 '\.get\([[:space:]]*0[[:space:]]*\)' || return 2
         ol_check tuple0 '\(\([[:space:]]*0[[:space:]]*,' || return 2
         ol_check map0 '(Map\(|,|^)[[:space:]]*0[[:space:]]*->' || return 2
@@ -205,9 +205,10 @@ in
     printf '%s\n' 'module map0 {' '  val m = Map(0 -> 1)' '}' > "$ol_tmp/map0.qnt"
     printf '%s\n' 'module field0 {' '  val x = { t: 0, h: NO_HOST }' '}' > "$ol_tmp/field0.qnt"
     printf '%s\n' 'module eqfirst {' '  val isFirst = host == 1' '}' > "$ol_tmp/eqfirst.qnt"
-    printf '%s\n' 'module eqfirst_camel {' '  val f = nodeId == 1' '}' > "$ol_tmp/eqfirst_camel.qnt"
+    printf '%s\n' 'module eqfirst_camel {' '  val f = calcNodeId == 1' '}' > "$ol_tmp/eqfirst_camel.qnt"
+    printf '%s\n' 'module eqfirst_calc_node {' '  val f = calcNode == 1' '}' > "$ol_tmp/eqfirst_calc_node.qnt"
     printf '%s\n' 'module mirror {' '  val f = 1 <= hostId' '}' > "$ol_tmp/mirror.qnt"
-    printf '%s\n' 'module clean {' '  val U = idsOf(3)' '  // a comment: nodeId == 1 and 1.to(3) are not code' '  val c = n == 0  // ordinal-ok: n is a count here, not an id' '}' > "$ol_tmp/clean.qnt"
+    printf '%s\n' 'module clean {' '  val U = idsOf(3)' '  // a comment: calcNodeId == 1 and 1.to(3) are not code' '  val c = n == 0  // ordinal-ok: n is a count here, not an id' '}' > "$ol_tmp/clean.qnt"
     ol_self() { # ol_self <file> <reject|pass>
       ol_status=0; ordinal_lint "$1" > /dev/null || ol_status=$?
       if [ "$2" = reject ] && [ "$ol_status" -ne 1 ]; then echo "ordinal lint self-test: $1 not rejected (status $ol_status)"; rm -rf "$ol_tmp"; exit 1; fi
@@ -222,17 +223,18 @@ in
     ol_self "$ol_tmp/field0.qnt" reject
     ol_self "$ol_tmp/eqfirst.qnt" reject
     ol_self "$ol_tmp/eqfirst_camel.qnt" reject
+    ol_self "$ol_tmp/eqfirst_calc_node.qnt" reject
     ol_self "$ol_tmp/mirror.qnt" reject
     ol_self "$ol_tmp/clean.qnt" pass
     rm -rf "$ol_tmp"
-    echo "ordinal lint: clean; 11 self-test controls behaved (10 rejected, 1 accepted)"
+    echo "ordinal lint: clean; 12 self-test controls behaved (11 rejected, 1 accepted)"
 
     for m in models/entities.qnt models/*/*.qnt; do
       quint typecheck "$m"
     done
 
     # Bundled dispatch (spec 07). Without the reap the stranded report appears
-    # again, so the property has teeth; some run settles every node.
+    # again, so the property has teeth; some run settles every calculation node.
     must_hold bundled_dispatch dispatch safety
     must_hold bundled_dispatch dispatch noOrphanedReport
 
@@ -292,10 +294,10 @@ in
     must_fail calc_graph_instances calc_graph_fixed notAttached
     must_fail calc_graph_instances calc_graph_fixed notRematerialised
     must_fail calc_graph_instances calc_graph_fixed notRetried
-    must_fail calc_graph_instances calc_graph_fixed notFailedNode
+    must_fail calc_graph_instances calc_graph_fixed notFailedCalcNode
     must_pass_tests calc_graph_scenarios calc_graph_fixed
     must_fail_test calc_graph_scenarios calc_graph_mutant_dup_remat purgedTwiceTest
-    must_fail_test calc_graph_scenarios calc_graph_mutant_remat_broken brokenNodeTest
+    must_fail_test calc_graph_scenarios calc_graph_mutant_remat_broken brokenCalcNodeTest
 
     # D-063: a lost recomputation is retried, then ends its waiting steps.
     must_fail_test calc_graph_scenarios calc_graph_mutant_remat_lost lostRematWaiterTest
@@ -305,7 +307,7 @@ in
     must_hold ephemeral_tier tier safety
     must_fail ephemeral_tier tier_mutant_no_cascade durablePrereqsDurable
     must_fail ephemeral_tier tier_mutant_no_promote durableUsesDurable
-    must_fail ephemeral_tier tier_mutant_no_running_guard runningNodePresent
+    must_fail ephemeral_tier tier_mutant_no_running_guard runningCalcNodePresent
     must_fail ephemeral_tier tier_mutant_no_dep_guard noDangling
     must_fail ephemeral_tier tier_mutant_no_evict capHolds
     must_fail ephemeral_tier tier notPromoted
@@ -348,44 +350,44 @@ in
     must_fail shared_inputs inputs_mutant_no_cache payloadFetchedOncePerHost
     must_fail shared_inputs inputs notAllDone
 
-    # Dispatch with the ledger and the dispatcher split (spec 07d, 02b; D-095
+    # Dispatch with the calculation store and the dispatcher split (spec 07d, 02b; D-095
     # backpressure). Witnesses and the held-back control use deepStep, which
     # makes faults rarer (see the model). Each mutant removes one control.
-    (runs=5000; must_hold dispatch_ledger dispatch_ledger safety)
-    (runs=5000; must_hold dispatch_ledger dispatch_ledger safety --step=deepStep)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger notAllSettled --step=deepStep)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger notRefusedSettled --step=deepStep)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_room computingHasTicket)
+    (runs=5000; must_hold dispatch_calc_store dispatch_calc_store safety)
+    (runs=5000; must_hold dispatch_calc_store dispatch_calc_store safety --step=deepStep)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store notAllSettled --step=deepStep)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store notRefusedSettled --step=deepStep)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_room computingHasTicket)
     # Unseeded, 5000 runs sometimes miss this one.
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_guard noStaleCount --seed=222)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_send_counts attemptsMatchCounts)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_count_all countsOnlyAttributed)
-    (runs=5000; must_fail dispatch_ledger dispatch_ledger_mutant_no_recover computingHasTicket)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_guard noStaleCount --seed=222)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_send_counts attemptsMatchCounts)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_count_all countsOnlyAttributed)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_recover computingHasTicket)
 
-    # Without dispatchHeldBack a refused node never settles: the witness holds.
-    (runs=5000; must_hold dispatch_ledger dispatch_ledger_mutant_no_held_back notRefusedSettled --step=deepStep)
-    must_pass_tests dispatch_ledger dispatch_ledger --match=heldBackTest
-    must_pass_tests dispatch_ledger dispatch_ledger --match=exitThenRequeueTest
-    must_pass_tests dispatch_ledger dispatch_ledger --match=hostLostNothingStartedTest
-    must_pass_tests dispatch_ledger dispatch_ledger --match=crashThenRestartTest
+    # Without dispatchHeldBack a refused calculation node never settles: the witness holds.
+    (runs=5000; must_hold dispatch_calc_store dispatch_calc_store_mutant_no_held_back notRefusedSettled --step=deepStep)
+    must_pass_tests dispatch_calc_store dispatch_calc_store --match=heldBackTest
+    must_pass_tests dispatch_calc_store dispatch_calc_store --match=exitThenRequeueTest
+    must_pass_tests dispatch_calc_store dispatch_calc_store --match=hostLostNothingStartedTest
+    must_pass_tests dispatch_calc_store dispatch_calc_store --match=crashThenRestartTest
 
-    # Idempotent ledger writes (spec 07d, 02b; D-104): a write may commit while
+    # Idempotent calculation store writes (spec 07d, 02b; D-104): a write may commit while
     # its reply is lost; its retry, fenced by the ticket key, counts no attempt.
     # The mutant without the fence counts a ticket twice. Witnesses: a replayed
-    # answer, a discarded late success, every node settles.
-    must_hold ledger_fence ledger_fence safety
-    must_fail ledger_fence ledger_fence_mutant_no_fence countedOncePerKey
-    must_fail ledger_fence ledger_fence notAllSettled
-    must_fail ledger_fence ledger_fence notReplayed
-    must_fail ledger_fence ledger_fence notStaleDiscarded
-    must_pass_tests ledger_fence ledger_fence
-    must_fail_test ledger_fence ledger_fence_mutant_no_fence lostCrashReplyTest
-    must_fail_test ledger_fence ledger_fence_mutant_no_fence lateSuccessTest
+    # answer, a discarded late success, every calculation node settles.
+    must_hold calc_store_fence calc_store_fence safety
+    must_fail calc_store_fence calc_store_fence_mutant_no_fence countedOncePerKey
+    must_fail calc_store_fence calc_store_fence notAllSettled
+    must_fail calc_store_fence calc_store_fence notReplayed
+    must_fail calc_store_fence calc_store_fence notStaleDiscarded
+    must_pass_tests calc_store_fence calc_store_fence
+    must_fail_test calc_store_fence calc_store_fence_mutant_no_fence lostCrashReplyTest
+    must_fail_test calc_store_fence calc_store_fence_mutant_no_fence lateSuccessTest
 
     # Compute hosts (specs 07b, 07c, 07d; D-111 (4), D-112, D-113): a fenced, lost
     # or previous-run host never serves again; the self-fence comes before the CP
     # declares silence; a lost host frees its place, a retired one does not; a job
-    # is released only when it ends; a computing node has one open ticket after a
+    # is released only when it ends; a computing calculation node has one open ticket after a
     # restart (D-115: a previous-run host is declared gone lazily, at first contact).
     # Witnesses: an id rejoins, an array serves, an allocation is released, a host of
     # the new run serves, a host is fenced by an order, and (a finding, D-115) a

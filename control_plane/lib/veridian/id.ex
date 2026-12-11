@@ -10,7 +10,7 @@ defmodule Veridian.Id do
 
   The text form is `"<kind>/<scheme>/<64 lowercase hex digits>"`, for example
   `"calc/sha256_v1/9f2c..."`. Parsing is strict: anything else is an error, so
-  a malformed identifier cannot reach the ledger.
+  a malformed identifier cannot reach the calculation store.
   """
 
   @kinds [:calc, :content, :result, :model_code]

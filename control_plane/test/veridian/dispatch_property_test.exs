@@ -37,9 +37,9 @@ defmodule Veridian.DispatchPropertyTest do
   defp apply_op(d, {:start, w}), do: keep(d, Dispatch.worker_started(d, w, :build))
   defp apply_op(d, {:ready, w}), do: keep(d, Dispatch.worker_ready(d, w))
 
-  defp apply_op(d, {:enqueue, id, node, purpose, prio}) do
+  defp apply_op(d, {:enqueue, id, calc_node, purpose, prio}) do
     payload = if purpose == :recomputation, do: "p#{id}"
-    keep(d, Dispatch.enqueue(d, id, node, purpose, prio, payload))
+    keep(d, Dispatch.enqueue(d, id, calc_node, purpose, prio, payload))
   end
 
   defp apply_op(d, {:take, w}) do

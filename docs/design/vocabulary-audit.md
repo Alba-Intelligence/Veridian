@@ -15,10 +15,10 @@ traces and the Elixir adapter, so each group below is a decision.
 | culprit, blamed, bystander | blame language in an audit setting | the ticket a stop is attributed to; tickets not attributed | Done: "attributed ticket", "unattributed ticket" (`attributedStops` for the ghost counter) |
 | ticket | a trade ticket | one queued unit of work for one calculation | "work item" |
 | node | a cluster machine (host_supply) or a lattice node | a calculation (graph vertex) | "calculation node" on first use; "host" for machines |
-| release (3 meanings) | let go | first-dispatch ledger write; allocation give-back; configuration release | `dispatch_write`; "give back the allocation"; keep for configuration release |
+| release (3 meanings) | let go | first-dispatch calculation store write; allocation give-back; configuration release | `dispatch_write`; "give back the allocation"; keep for configuration release |
 | allocation, EOD array | capital allocation | a compute reservation on the grid; an end-of-day batch array | "compute allocation (grid job)"; "end-of-day batch array" |
 | settle, settleOnce (ephemeral_tier) | cash settlement | enforce the cap by evicting | `enforceCap` |
-| ledger (calc_graph) | an accounting ledger | the transactional store of node state | gloss in `Vocabulary:`; consider "calculation store" |
+| calculation store (calc_graph) | an accounting book | the transactional store of node state | gloss in `Vocabulary:`; consider "calculation store" |
 | tier (calc_graph, ephemeral_tier) | capital tier (Tier 1) | storage class: hot/cold, ephemeral/durable | "storage class" |
 | Fulfilled / Unfulfilled (calc_graph) | trade fulfilment; cancel also gives Unfulfilled | request completed or failed | Completed / Failed |
 | early cutoff | a risk or trading cutoff | reuse downstream results when an upstream result is unchanged | "unchanged-result reuse" |
@@ -68,5 +68,5 @@ as a CPU core to devops; "ring" as a kernel ring (devops) or a bank ring-fence
 ## 5. Not vocabulary but found on the way
 
 - Done (glossary in vocabulary.md): `count`, `attributed ticket`, `unattributed ticket`. The attribution rule is itself undefined for a reviewer who is not a dispatcher author; needs a worked example in the `Vocabulary:` block.
-- "bug g" in `dispatch_ledger.qnt` header points to a list not in the files.
+- "bug g" in `dispatch_calc_store.qnt` header points to a list not in the files.
 - "purged payload" and "fan-in fallback" are used without definition.

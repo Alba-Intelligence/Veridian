@@ -48,7 +48,7 @@ Totals: 38 diagram file(s), 55 graph(s), 174 edge(s), 88 terminal state(s), 49 i
 | [21-model-risk-management.md](21-model-risk-management.md) | ModelInventoryEntry.status | 2 | 1 | 1 | no | in_inventory |
 | [21b-model-validation.md](21b-model-validation.md) | ModelValidation.state | 4 | 3 | 3 | no | current |
 | [21c-benchmarks-and-breaches.md](21c-benchmarks-and-breaches.md) | ModelBreach.state | 2 | 1 | 1 | no | open |
-| [23-ephemeral-tier.md](23-ephemeral-tier.md) | EphemeralNode.state | 2 | 1 | 1 | no | ephemeral |
+| [23-ephemeral-tier.md](23-ephemeral-tier.md) | EphemeralCalculationNode.state | 2 | 1 | 1 | no | ephemeral |
 | [24-release-impact.md](24-release-impact.md) | ImpactRun.status | 5 | 7 | 2 | no | running |
 | [24-release-impact.md](24-release-impact.md) | ImpactFinding.disposition | 3 | 1 | 2 | no | omitted |
 | [25-governed-scenarios.md](25-governed-scenarios.md) | ScenarioSet.status | 2 | 1 | 1 | no | active |

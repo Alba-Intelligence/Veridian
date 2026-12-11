@@ -18,8 +18,8 @@ defmodule Veridian.DispatchTest.Helpers do
     d
   end
 
-  def enqueue!(d, id, node, priority \\ 0, purpose \\ :computation, payload \\ nil) do
-    {:ok, d} = Dispatch.enqueue(d, id, node, purpose, priority, payload)
+  def enqueue!(d, id, calc_node, priority \\ 0, purpose \\ :computation, payload \\ nil) do
+    {:ok, d} = Dispatch.enqueue(d, id, calc_node, purpose, priority, payload)
     d
   end
 

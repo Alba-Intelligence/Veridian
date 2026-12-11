@@ -7,16 +7,16 @@ defmodule Veridian.Test.DispatchAdapter do
   The worker processes and the wire are fake: `procAlive`, `wHeld` and
   `inflight` are kept here and changed only by `workerFinishes` and `procDies`
   (and `wHeld` by `takeBundle`). The graph is fake too: attempts, commits and
-  the terminal state of each node. The real `%Veridian.Dispatch{}` gives the
+  the terminal state of each calculation node. The real `%Veridian.Dispatch{}` gives the
   ticket phases and the worker lifecycles.
 
-  Each node has at most one ticket at a time. Node n is enqueued with priority
+  Each calculation node has at most one ticket at a time. Calculation node n is enqueued with priority
   -n, so the code's highest-priority-first order is the model's lowest-id-first.
   """
 
   alias Veridian.Dispatch
 
-  @nodes 0..4
+  @calc_nodes 0..4
   @workers ["w1", "w2"]
   @bundle 2
   @max_attempts 2
@@ -33,7 +33,7 @@ defmodule Veridian.Test.DispatchAdapter do
       end)
 
     d =
-      Enum.reduce(@nodes, d, fn n, acc ->
+      Enum.reduce(@calc_nodes, d, fn n, acc ->
         {:ok, acc} = Dispatch.enqueue(acc, n, n, :computation, -n)
         acc
       end)
@@ -46,8 +46,8 @@ defmodule Veridian.Test.DispatchAdapter do
       inflight: MapSet.new(),
       run: Map.new(@workers, &{&1, -1}),
       start_msgs: MapSet.new(),
-      attributedStops: Map.new(@nodes, &{&1, 0}),
-      graph: Map.new(@nodes, &{&1, %{status: nil, attempts: 0, commits: 0, worker: ""}}),
+      attributedStops: Map.new(@calc_nodes, &{&1, 0}),
+      graph: Map.new(@calc_nodes, &{&1, %{status: nil, attempts: 0, commits: 0, worker: ""}}),
       ever: MapSet.new()
     }
   end
@@ -56,7 +56,7 @@ defmodule Veridian.Test.DispatchAdapter do
   @spec apply_action!(map(), String.t(), map()) :: map()
   def apply_action!(s, "init", _picks), do: s
 
-  # The worker starts the next node of its bundle and says so (D-094).
+  # The worker starts the next calculation node of its bundle and says so (D-094).
   def apply_action!(s, "workerStarts", %{w: w, n: n}) do
     held = s.held[w]
 
@@ -73,9 +73,9 @@ defmodule Veridian.Test.DispatchAdapter do
     if not MapSet.member?(s.start_msgs, {w, n}),
       do: raise("receiveStarted(#{w}, #{n}) with no start message in flight")
 
-    # Ordered delivery: the worker's result for an earlier node is not yet received.
+    # Ordered delivery: the worker's result for an earlier calculation node is not yet received.
     if Enum.any?(s.inflight, fn {w2, p} -> w2 == w and p < n end),
-      do: raise("receiveStarted(#{w}, #{n}) before the result of an earlier node")
+      do: raise("receiveStarted(#{w}, #{n}) before the result of an earlier calculation node")
 
     d =
       case Dispatch.report_started(s.d, w, id_of(s.d, n)) do
@@ -99,10 +99,10 @@ defmodule Veridian.Test.DispatchAdapter do
   # Nothing started within start_timeout: the ticket due next is the attributed ticket.
   def apply_action!(s, "startTimeout", %{w: w, n: n}) do
     assigned = assigned_tickets(s.d, w)
-    nodes = Enum.map(assigned, & &1.node)
+    calc_nodes = Enum.map(assigned, & &1.calc_node)
 
-    if not (live?(s, w) and s.d.workers[w].lifecycle == :busy and n in nodes and
-              n == Enum.min(nodes) and not Enum.any?(assigned, & &1.started)),
+    if not (live?(s, w) and s.d.workers[w].lifecycle == :busy and n in calc_nodes and
+              n == Enum.min(calc_nodes) and not Enum.any?(assigned, & &1.started)),
        do: raise("startTimeout(#{w}, #{n}) is not enabled")
 
     stop_for(s, w, Dispatch.start_timeout(s.d, w))
@@ -111,14 +111,14 @@ defmodule Veridian.Test.DispatchAdapter do
   def apply_action!(s, "takeBundle", %{w: w}) do
     case Dispatch.take_bundle(s.d, w) do
       {:ok, d, ids} ->
-        nodes = Enum.map(ids, &d.tickets[&1].node)
+        calc_nodes = Enum.map(ids, &d.tickets[&1].calc_node)
 
         %{
           s
           | d: d,
-            held: Map.put(s.held, w, MapSet.new(nodes)),
+            held: Map.put(s.held, w, MapSet.new(calc_nodes)),
             graph:
-              Enum.reduce(nodes, s.graph, fn n, g ->
+              Enum.reduce(calc_nodes, s.graph, fn n, g ->
                 Map.update!(g, n, &%{&1 | worker: w})
               end)
         }
@@ -146,9 +146,9 @@ defmodule Veridian.Test.DispatchAdapter do
     if not MapSet.member?(s.inflight, {w, n}),
       do: raise("receive(#{w}, #{n}) with nothing in flight")
 
-    # Ordered delivery: no "started" for this node or an earlier one is still due.
+    # Ordered delivery: no "started" for this calculation node or an earlier one is still due.
     if Enum.any?(s.start_msgs, fn {w2, p} -> w2 == w and p <= n end),
-      do: raise("receive(#{w}, #{n}) before the start message of an earlier node")
+      do: raise("receive(#{w}, #{n}) before the start message of an earlier calculation node")
 
     id =
       case ticket_of(s.d, n) do
@@ -170,10 +170,10 @@ defmodule Veridian.Test.DispatchAdapter do
       {:ok, d, tickets} ->
         graph =
           Enum.reduce(tickets, s.graph, fn t, g ->
-            Map.update!(g, t.node, &%{&1 | status: :complete, commits: &1.commits + 1})
+            Map.update!(g, t.calc_node, &%{&1 | status: :complete, commits: &1.commits + 1})
           end)
 
-        ever = Enum.reduce(tickets, s.ever, &MapSet.put(&2, &1.node))
+        ever = Enum.reduce(tickets, s.ever, &MapSet.put(&2, &1.calc_node))
         %{s | d: d, graph: graph, ever: ever}
 
       {:error, reason} ->
@@ -202,7 +202,7 @@ defmodule Veridian.Test.DispatchAdapter do
     gone(s, w, "lost", :lost)
   end
 
-  # A counted ticket: one counted attempt and one attributed stop for its node (ghost `attributedStops`).
+  # A counted ticket: one counted attempt and one attributed stop for its calculation node (ghost `attributedStops`).
   defp lose(s, n) do
     s = %{s | attributedStops: Map.update!(s.attributedStops, n, &(&1 + 1))}
     g = %{s.graph[n] | attempts: s.graph[n].attempts + 1, worker: ""}
@@ -218,12 +218,12 @@ defmodule Veridian.Test.DispatchAdapter do
 
   # A process exit or a host loss: the core counts an attempt against the attributed ticket only and requeues
   # the worker's other assigned and reported tickets in place, uncounted (D-094).
-  # Those nodes lose their worker in the graph, as the model's nodeWorker does.
+  # Those calculation nodes lose their worker in the graph, as the model's calcNodeWorker does.
   defp gone(s, w, reason, mode) do
     held =
       for {_id, t} <- s.d.tickets,
           t.worker == w and t.phase in [:assigned, :reported],
-          do: t.node
+          do: t.calc_node
 
     case Dispatch.worker_gone(s.d, w, reason, mode) do
       {:ok, d, counted} ->
@@ -232,7 +232,7 @@ defmodule Veridian.Test.DispatchAdapter do
             Map.update!(g, n, &%{&1 | worker: ""})
           end)
 
-        Enum.reduce(counted, %{s | d: d, graph: graph}, fn t, acc -> lose(acc, t.node) end)
+        Enum.reduce(counted, %{s | d: d, graph: graph}, fn t, acc -> lose(acc, t.calc_node) end)
 
       {:error, error} ->
         raise "#{reason} of #{w} refused: #{inspect(error)}"
@@ -250,10 +250,10 @@ defmodule Veridian.Test.DispatchAdapter do
 
     graph =
       Enum.reduce(requeued, s.graph, fn id, g ->
-        Map.update!(g, s.d.tickets[id].node, &%{&1 | worker: ""})
+        Map.update!(g, s.d.tickets[id].calc_node, &%{&1 | worker: ""})
       end)
 
-    lose(%{s | d: d, graph: graph}, attributed.node)
+    lose(%{s | d: d, graph: graph}, attributed.calc_node)
   end
 
   defp live?(s, w), do: s.d.workers[w].lifecycle != :stopped
@@ -293,35 +293,38 @@ defmodule Veridian.Test.DispatchAdapter do
     # state, so the inference cannot tell them apart: the timeouts come first, so a
     # timeout is named as one (the state is the same whichever name is given).
     timeouts =
-      for a <- ~w(computeTimeout startTimeout), w <- @workers, n <- @nodes, do: {a, %{w: w, n: n}}
+      for a <- ~w(computeTimeout startTimeout),
+          w <- @workers,
+          n <- @calc_nodes,
+          do: {a, %{w: w, n: n}}
 
     per_worker =
       for a <- ~w(takeBundle commitBundle procDies declareLost), w <- @workers, do: {a, %{w: w}}
 
-    per_node =
+    per_calc_node =
       for a <- ~w(workerFinishes receive workerStarts receiveStarted),
           w <- @workers,
-          n <- @nodes,
+          n <- @calc_nodes,
           do: {a, %{w: w, n: n}}
 
-    timeouts ++ per_worker ++ per_node
+    timeouts ++ per_worker ++ per_calc_node
   end
 
   @doc "The model's variables, projected from the real state, in the shape of a decoded ITF state."
   @spec project(map()) :: map()
   def project(s) do
     %{
-      "nodeSt" => Map.new(@nodes, &{&1, node_st(s, &1)}),
-      "nodeWorker" => Map.new(@nodes, &{&1, s.graph[&1].worker}),
-      "attempts" => Map.new(@nodes, &{&1, s.graph[&1].attempts}),
+      "calcNodeSt" => Map.new(@calc_nodes, &{&1, calc_node_st(s, &1)}),
+      "calcNodeWorker" => Map.new(@calc_nodes, &{&1, s.graph[&1].worker}),
+      "attempts" => Map.new(@calc_nodes, &{&1, s.graph[&1].attempts}),
       "life" => Map.new(@workers, &{&1, s.d.workers[&1].lifecycle}),
       "cpLive" => Map.new(@workers, &{&1, s.d.workers[&1].lifecycle != :stopped}),
-      "commits" => Map.new(@nodes, &{&1, s.graph[&1].commits}),
+      "commits" => Map.new(@calc_nodes, &{&1, s.graph[&1].commits}),
       "everComplete" => s.ever,
       "procAlive" => s.alive,
       "wHeld" => s.held,
       "inflight" => s.inflight,
-      "cpStarted" => Map.new(@nodes, &{&1, started?(s, &1)}),
+      "cpStarted" => Map.new(@calc_nodes, &{&1, started?(s, &1)}),
       "attributedStops" => s.attributedStops,
       "wRun" => s.run,
       "startMsgs" => s.start_msgs
@@ -332,8 +335,8 @@ defmodule Veridian.Test.DispatchAdapter do
   @spec model_view(map()) :: map()
   def model_view(state) do
     Map.take(state, [
-      "nodeSt",
-      "nodeWorker",
+      "calcNodeSt",
+      "calcNodeWorker",
       "attempts",
       "life",
       "cpLive",
@@ -349,9 +352,9 @@ defmodule Veridian.Test.DispatchAdapter do
     ])
   end
 
-  # A node is either in the code's queue, held, or reported (its ticket's phase),
+  # A calculation node is either in the code's queue, held, or reported (its ticket's phase),
   # or it has no ticket and its graph status says complete or failed.
-  defp node_st(s, n) do
+  defp calc_node_st(s, n) do
     case ticket_of(s.d, n) do
       nil -> s.graph[n].status || :no_ticket
       t -> t.phase
@@ -359,6 +362,6 @@ defmodule Veridian.Test.DispatchAdapter do
   end
 
   defp ticket_of(d, n) do
-    Enum.find_value(d.tickets, fn {_id, t} -> if t.node == n, do: t end)
+    Enum.find_value(d.tickets, fn {_id, t} -> if t.calc_node == n, do: t end)
   end
 end

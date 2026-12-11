@@ -8,7 +8,7 @@
 --   allocation of shared (memoized) results, idle capacity, avoided cost,
 --   costing periods and their close, statements, budgets and alerts.
 -- Excludes:
---   - Posting to the general ledger (chargeback): v1 is showback; a ledger
+--   - Posting to the general ledger (chargeback): v1 is showback; a general ledger
 --     export can be added later.
 --   - Staff, licence and data costs: only compute and storage.
 -- Dependencies: 01, 02, 05, 07, 12, 13 (budget alerts).
@@ -26,10 +26,10 @@
 --     name theirs; desk views and what-if go to the trader's desk;
 --     rematerialisation goes to whoever needed the purged result;
 --     development requests go to a project code.
---   - Shared nodes (activity-based): a node's cost is split equally among the
+--   - Shared calculation nodes (activity-based): a calculation node's cost is split equally among the
 --     distinct requests that bound to it during the costing period in which
 --     it was computed. Later memo hits cost nothing and are reported as
---     avoided cost (the node's standard cost), showing what memoization saves.
+--     avoided cost (the calculation node's standard cost), showing what memoization saves.
 --   - Retries after infrastructure failures (crash, host lost, timeout) are
 --     platform cost; deterministic rejections (bad input) are the requester's.
 --   - Measurement is by the supervisor at operating-system level, never
@@ -57,10 +57,10 @@ entity CostRateCard {
     rates_hash: String
 }
 
--- What one attempt at a node consumed, measured by the host supervisor.
+-- What one attempt at a calculation node consumed, measured by the host supervisor.
 entity ResourceUsage {
     ticket: workers/JobTicket
-    node: graph/CalculationNode
+    calculation_node: graph/CalculationNode
     host: hosts/ComputeHost
     measured_by: data/User
     cpu_seconds: Decimal
@@ -159,7 +159,7 @@ rule RecordUsage {
     requires: not exists ResourceUsage{ticket: ticket, outcome: outcome}
     ensures: ResourceUsage.created(
         ticket: ticket,
-        node: ticket.node,
+        calculation_node: ticket.calculation_node,
         host: ticket.worker.host,
         measured_by: supervisor,
         cpu_seconds: cpu_seconds,
@@ -273,7 +273,7 @@ rule CheckBudget {
     when: usage: ResourceUsage.created
     ensures:
         for b in CostBudgets where period.period_state = accruing:
-            if b.cost_centre = cost_centre_of_node(usage.node):
+            if b.cost_centre = cost_centre_of_calculation_node(usage.calculation_node):
                 if not b.warned and spend_to_date(b) >= b.amount * config.budget_warning_ratio:
                     b.warned = true
                     BudgetWarning(budget: b)
@@ -372,8 +372,8 @@ surface CostCentreStatement {
 --   or cloud charge for the allocation, or the static host's configured cost.
 -- period_cost_lines(period): the method in the header, applied to the
 --   period's ResourceUsage, CapacityRecords, storage tier history (02),
---   bindings of steps to nodes, and the rate card effective for each usage.
--- cost_centre_of_node, spend_to_date, period_balances, period_label,
+--   bindings of steps to calculation nodes, and the rate card effective for each usage.
+-- cost_centre_of_calculation_node, spend_to_date, period_balances, period_label,
 --   next_period_end, period_totals, capacity_variance, cost_breakdown,
 --   avoided_cost, unit_costs, cost_trend: queries over the above.
 -- BudgetWarning and BudgetExceeded are raised as alerts (13).

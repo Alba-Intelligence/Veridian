@@ -13,9 +13,9 @@ label, and a decision is only triggered when the bound is on the wrong side.
 | # | Target not yet measured | What can be measured here | What it can and cannot show |
 |---|---|---|---|
 | M1 | Memo lookup under 2 ms p99 at 100 M nodes | 100 M rows in one table (about 25 GB, index larger than RAM), cold and warm; and the same rows split into daily partitions by `as_of`, looking up inside one partition (about 2.3 M rows, index in cache) | One table: worst case, disk-bound, expected to miss. Partitioned: tests whether the D-043 fallback (partition by as_of and model) meets the target when the working set fits the cache. It cannot show production storage behaviour |
-| M2 | EOD at stress in 2 h on grid hosts | The bundled-dispatch prototype over 2.3 M nodes on 8 cores, per-position nodes, 5% recomputed | Throughput of the control plane and ledger on 8 cores with the spike's model cost; the real model cost and the grid's host count are not measured. Result is a rate to extrapolate from, with the extrapolation shown |
-| M3 | 50 traders and 10 reviewers at once; desk view 1,000 swaps under 5 s | Synthetic ledger read load of that shape against the M1 database, plus the existing 1,000-swap valuation node (0.5 ms) | Database and node side only. There is no desk view code, so the 5 s figure is a lower bound without rendering |
-| M4 | Storage growth: 1.2 M ledger rows and 5 GB of payloads per day | Bytes per row in `nodes`, `payload_records`, `events` and the payload files from the M2 run, and the table and index sizes after M1 | Gives real per-row sizes to multiply; the daily row and payload counts remain D-043 assumptions |
+| M2 | EOD at stress in 2 h on grid hosts | The bundled-dispatch prototype over 2.3 M nodes on 8 cores, per-position nodes, 5% recomputed | Throughput of the control plane and calculation store on 8 cores with the spike's model cost; the real model cost and the grid's host count are not measured. Result is a rate to extrapolate from, with the extrapolation shown |
+| M3 | 50 traders and 10 reviewers at once; desk view 1,000 swaps under 5 s | Synthetic calculation store read load of that shape against the M1 database, plus the existing 1,000-swap valuation node (0.5 ms) | Database and node side only. There is no desk view code, so the 5 s figure is a lower bound without rendering |
+| M4 | Storage growth: 1.2 M calculation store rows and 5 GB of payloads per day | Bytes per row in `nodes`, `payload_records`, `events` and the payload files from the M2 run, and the table and index sizes after M1 | Gives real per-row sizes to multiply; the daily row and payload counts remain D-043 assumptions |
 
 Order: M4 sizes come out of M1 and M2, so M1, then M2, then M3 and M4 from their
 databases. Each starts only after the previous one is finished and its result is
@@ -69,7 +69,7 @@ Decision input for D-043 section 4 (partition and hot index): keep "partition by
 and model" as the proposal, and settle first how a lookup finds its partition. Production
 storage can be expected to do better than this disk; it is not measured here.
 
-## M2 and M4 results (2026-11-20): end-of-day plan throughput and ledger size
+## M2 and M4 results (2026-11-20): end-of-day plan throughput and calculation store size
 
 Laptop, 8 Julia workers, bundled dispatch (100 nodes per bundle), one node per
 position and kind (valuation, entity sensitivity, group sensitivity), Postgres 18.7
@@ -101,7 +101,7 @@ What this shows:
   scatters across the disk). Production reads positions from tables or object storage.
   The 100 k runs put inputs and results in RAM to remove this.
 - **Open, not explained:** the fresh rate (2.2 to 2.6 k nodes/s) is below the spike's
-  4.4 to 4.9 k nodes/s on 150 k nodes, and the memoized rerun slows as the ledger grows
+  4.4 to 4.9 k nodes/s on 150 k nodes, and the memoized rerun slows as the calculation store grows
   (8.3 k nodes/s at 60 k nodes, 4.0 k at 300 k). Both may be the busy machine (about
   20 GB of swap in use by the desktop); neither is verified.
 - **Extrapolation, labelled as such:** at 2.2 to 2.6 k nodes/s the 2.3 M-node stress plan
@@ -116,7 +116,7 @@ What this shows:
 
 ### M4: storage per node
 
-From the ledger tables after the runs (nodes, payload records and events, with their indexes):
+From the calculation store tables after the runs (nodes, payload records and events, with their indexes):
 
 | Run | Nodes | nodes table | payload_records | events | Per node |
 |---|---|---|---|---|---|
@@ -127,9 +127,9 @@ Result payload files in these runs are about 3.9 KB each (4 KB block): the spike
 payload is one small Arrow file per node, so this is a floor, not a real payload size.
 
 Scaling by those numbers: the design plan (about 235 k nodes per day) is about 150 MB
-of ledger and 0.9 GB of payload files; the stress plan (2.3 M nodes) about 1.4 GB of
-ledger and 9 GB of payload files. D-043 assumed 1.2 M ledger rows and 5 GB of payloads
-a day; the ledger here is three rows per node (about 700 k rows for 235 k nodes) and
+of calculation store and 0.9 GB of payload files; the stress plan (2.3 M nodes) about 1.4 GB of
+calculation store and 9 GB of payload files. D-043 assumed 1.2 M calculation store rows and 5 GB of payloads
+a day; the calculation store here is three rows per node (about 700 k rows for 235 k nodes) and
 well under that in bytes. Real payloads (sensitivity vectors, curves) will be larger
 than the spike's, so the payload figure needs the real models before it means anything.
 
@@ -141,9 +141,9 @@ than the spike's, so the payload figure needs the real models before it means an
 - The durable-commit rate at stress size, the memo-lookup partition rule (M1) and real
   payload sizes remain open and need production-class hardware or the real models.
 
-## Ledger through Ash (2026-11-20, D-073)
+## Calculation store through Ash (2026-11-20, D-073)
 
-The first production-code ledger (an Elixir application, PostgreSQL through the Ash
+The first production-code calculation store (an Elixir application, PostgreSQL through the Ash
 framework) was measured on the same laptop with a throwaway cluster:
 `fsync` off, asynchronous commit, normal priority, 4,000 positions (12,000 rows in
 all). It measures the Elixir and Postgres CPU path. It is **not** durable commits
@@ -161,10 +161,10 @@ and **not** 100 M rows.
 | Submit one request of 4,000 steps, bulk insert (was 3,000/s row by row) | 22,000 steps/s | |
 | Whole path for memo hits (bind only) | | 2,000 nodes/s (one request, 8 workers, per-node bind) |
 
-**The whole path is below the ledger target of 1,000 nodes/s** (700 with one
+**The whole path is below the calculation store target of 1,000 nodes/s** (700 with one
 transaction per node, 800 with bundle calls: the cost is about 25 statements per
 node through the framework, not the transactions; at 800 nodes/s a 2.3 M-node plan
-needs about 48 minutes of ledger time here). Each operation
+needs about 48 minutes of calculation store time here). Each operation
 looks fast alone, but a node costs several transactions: bind, dispatch and
 finishing its step are one transaction per node here, whereas only the commit is
 per bundle. The design (D-044) amortises dispatch and completion per bundle; the
@@ -174,7 +174,7 @@ framework and the row locks.
 
 ### Update: bundle engine (2026-11-20, D-078)
 
-The ledger's bundle calls now read, lock and write each table once per bundle
+The calculation store's bundle calls now read, lock and write each table once per bundle
 (constant statements per bundle) instead of per node. Same laptop, same setup
 (throwaway cluster, `fsync` off, asynchronous commit, 8 workers, bundles of 100):
 
@@ -202,9 +202,9 @@ writers. Callers must use the bundle calls: per-node calls keep their old cost.
 
 ### Ash bulk upsert against raw SQL (2026-11-20, D-079)
 
-The figures above used a raw-SQL write-back. The ledger now writes through Ash's
+The figures above used a raw-SQL write-back. The calculation store now writes through Ash's
 bulk upsert instead. The machine was busy with other heavy work, so the two were
-compared on figures that do not depend on wall time (`veridian-ledger-cost`:
+compared on figures that do not depend on wall time (`veridian-calc-store-cost`:
 exact counts, and CPU time of the BEAM and of the database processes; 4,000
 nodes, bundles of 100, 4 workers, one run each):
 
@@ -219,9 +219,9 @@ Where commits are the limit (durable commits) the two are the same. Where CPU is
 the limit, Ash costs about 330 µs more per node, still more than 1,000 nodes/s on
 one core. The counts are exact; the CPU times are indicative.
 
-## Spec check with the dispatch_ledger checks (2026-12-03, D-097)
+## Spec check with the dispatch_calc_store checks (2026-12-03, D-097)
 
-`devenv shell -- veridian-spec-check` now includes the `dispatch_ledger` commands.
+`devenv shell -- veridian-spec-check` now includes the `dispatch_calc_store` commands.
 The implementer's timings put the new checks at about 70 s. The total time of
 `veridian-spec-check` was reported above 10 minutes; it was not re-measured here,
 and no figure is given for it. The 70 s figure is the implementer's report, not a

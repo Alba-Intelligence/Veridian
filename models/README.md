@@ -36,21 +36,21 @@ known gaps) is in `docs/design/ordinal-conventions.md`; this section covers the 
 
 Every dense id universe in a model is 0-based and built by `idsOf(count)` (or a
 typed builder such as `reqsOf(3)`), never a literal `Set(...)` and never `1.to(n)`.
-Instance files pass builder calls, e.g. `NODES = nodesOf(4)`.
+Instance files pass builder calls, e.g. `CALC_NODES = calcNodesOf(4)`.
 A `universeDense` invariant (universe equals `idsOf(size)`, in `safety`) exists only
 where the universe is a literal or an instance parameter: ephemeral_tier,
 shared_inputs, bundled_dispatch, calc_graph, release_gate, release_impact,
-scenario_register. host_supply, dispatch_ledger and ledger_fence build their
+scenario_register. host_supply, dispatch_calc_store and calc_store_fence build their
 universes with a builder in a `pure val`, so the invariant would be a tautology
 there and is not added.
 
-"None" is a named negative constant: `NO_HOST`, `NO_ALLOC`, `NO_TICKET`, `NO_NODE`,
+"None" is a named negative constant: `NO_HOST`, `NO_ALLOC`, `NO_TICKET`, `NO_CALC_NODE`,
 `NO_KEY` (all -1, entities.qnt) and `NO_RESULT` (calc_graph, -1). Zero is never
 "none". A first id is tested through `firstId`, `isFirst(id)` or `lastOf(count)`.
 Counts, attempts, epochs, times and fault-selector rolls are not ids; a line that
 the lint would flag but that is one of these carries `// ordinal-ok: <reason>`.
 Tags in use: the two fault rolls (`bundled_dispatch.qnt:352`,
-`dispatch_ledger.qnt:412`), and the literal id maps (`Map(0 -> ...)`: calc_graph
+`dispatch_calc_store.qnt:412`), and the literal id maps (`Map(0 -> ...)`: calc_graph
 INPUT, ephemeral_tier PRE, shared_inputs SHARED_INPUT_DEPS and NEEDS, host_supply
 ARRAY), 25 lines in all.
 
@@ -59,7 +59,7 @@ comments before matching and reads the tag from the original line. It rejects an
 untagged: `.to(` outside `entities.qnt`; literal int `Set` for a registered
 universe, typed or not; `.get(0)`; tuple key `((0, ...))`; Map key `Map(0 ->`,
 `, 0 ->` or a line starting `0 ->`; record field `name: 0|1`; comparison
-`id ==|!=|>=|<=|<|> 0|1` and the mirrored `0|1 op id`. Id-like names: `n h w node
+`id ==|!=|>=|<=|<|> 0|1` and the mirrored `0|1 op id`. Id-like names: `n h w calcNode
 host alloc ticket t req r release version id key rel tid rid`, plus any camelCase
 name ending in `Id` or `Key`. A grep error (status 2) fails the gate; no match
 (status 1) is normal. Its self-test has one negative control per rule class, each
@@ -78,7 +78,7 @@ content (input versions, result hashes), not ids, and keep their values.
 
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
 tickets, workers, results in flight, heartbeat loss declaration (including a
-false timeout), process death and one ledger transaction per bundle. A stop
+false timeout), process death and one calculation store transaction per bundle. A stop
 counts an attempt only against its attributed ticket (D-094): on a host loss the running ticket, and nobody
 when nothing started; on a process exit the running ticket, or when nothing
 started the ticket due next. Every other held ticket is requeued uncounted. A
@@ -94,57 +94,57 @@ bundles that need the same shared inputs. Instance `inputs` is the behaviour; ea
 `inputs_mutant_*` removes one control and the gate requires it to break the
 property that guards it (`no_layers`, `every_host_computes`, `cold_hosts`,
 `mixed_bundles`, `no_cache`). Size: 4 shared inputs in two stages, 6 positions, 2 hosts,
-bundle of 2. Not modelled: which nodes are shared inputs, the fan-in fallback, payload
+bundle of 2. Not modelled: which calculation nodes are shared inputs, the fan-in fallback, payload
 size, cache eviction, host loss (open questions in spec 02e).
 
-`dispatch_ledger.qnt` splits the dispatch of spec 07d from the calculation ledger
-of spec 02b: the ledger (node state, dispatch count, nodes held back for
+`dispatch_calc_store.qnt` splits the dispatch of spec 07d from the calculation store
+of spec 02b: the calculation store (calculation node state, dispatch count, calculation nodes held back for
 capacity) and the dispatcher (bounded queue, workers, bundles, timeouts).
-Instance `dispatch_ledger` is the behaviour; `dispatch_ledger_mutant_no_room`,
+Instance `dispatch_calc_store` is the behaviour; `dispatch_calc_store_mutant_no_room`,
 `_no_guard`, `_send_counts`, `_no_held_back` and `_count_all` are negative
 controls. A process exit (`workerExits`) counts an attempt only against its attributed ticket (the running
 ticket, or the ticket due next when nothing started); a host loss (`hostLost`)
 counts an attempt against the running ticket only, and nobody when nothing started. Every other
 held ticket is requeued uncounted (`countsOnlyAttributed`, mutant `count_all`).
 Size: 3
-nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per node. Not
+calculation nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per calculation node. Not
 modelled: time, priorities, builds, memo hits, recycling, purged payloads. The
 witnesses use `--step=deepStep` (rarer faults): with `step`, random runs lose
 both workers before the graph settles. Each action is one event of the code: taking a bundle
-also releases the held-back nodes that now fit (HeldBackNodeDispatched); the
+also releases the held-back calculation nodes that now fit (HeldBackCalculationNodeDispatched); the
 last report of a bundle also commits it; a count requeues the ticket in the
 same step; a timeout retry is cleared by progress (code: forget_timeouts).
 Not modelled: a failed release write (the code retries it; a unit test covers
 it). A control-plane restart (`cpRestart`, one per run) is one atomic event:
-every ticket, held-back node, worker timer and retry is dropped, every worker is
-a new idle process, and the ledger is kept. With `RECOVER` every computing node
+every ticket, held-back calculation node, worker timer and retry is dropped, every worker is
+a new idle process, and the calculation store is kept. With `RECOVER` every computing calculation node
 is queued again, uncounted: attempts unchanged, no start assumed, capacity
-bypassed (as for a retry). Mutant `no_recover` leaves the computing nodes with no
-ticket (`computingHasTicket`). Bug g, a crash committed in the ledger whose
+bypassed (as for a retry). Mutant `no_recover` leaves the computing calculation nodes with no
+ticket (`computingHasTicket`). Bug g, a crash committed in the calculation store whose
 requeue was lost, is now reachable as crash-then-cpRestart (`crashThenRestartTest`);
-the double count after a lost commit reply is modelled in `ledger_fence.qnt`. A
-restart also re-offers held-back nodes, so it is a second release route:
+the double count after a lost commit reply is modelled in `calc_store_fence.qnt`. A
+restart also re-offers held-back calculation nodes, so it is a second release route:
 `notRefusedSettled` is violated by the no_held_back mutant through a restart.
-Fresh nodes wait while older nodes are held back. `notRefusedSettled` (a node was held back
+Fresh calculation nodes wait while older calculation nodes are held back. `notRefusedSettled` (a calculation node was held back
 and all settle) is the witness that shows the held-back gap; `notAllSettled`
-alone is also violated by runs that never hold a node back.
+alone is also violated by runs that never hold a calculation node back.
 
-`ledger_fence.qnt` models idempotent ledger writes (D-104, specs 02b, 07d): a
+`calc_store_fence.qnt` models idempotent calculation store writes (D-104, specs 02b, 07d): a
 write may commit while its reply is lost, and the dispatcher retries it. Each
-ticket has a fencing key, unique for ever; the node keeps its current one. A
+ticket has a fencing key, unique for ever; the calculation node keeps its current one. A
 write with the current key applies; a retry of a committed write answers
 replayed and changes nothing; any other is stale, and the dispatcher follows the
-ledger. Writes: release (first dispatch), the crash write of a process exit or a
+calculation store. Writes: release (first dispatch), the crash write of a process exit or a
 timeout (it carries the next ticket's key), the commit; each answered, committed
 with the reply lost, or not committed with the reply lost. Also: retry, the drop
 of a timeout retry by progress, one restart, and a worker that exits after its
 report while the commit is in doubt (`reportedWorkerExits`, D-106: the ticket
-follows the ledger, no write). A process exit reuses a pending crash write of
-its ticket. Instance `ledger_fence` is the
-behaviour; `ledger_fence_mutant_no_fence` ignores the keys and must violate
+follows the calculation store, no write). A process exit reuses a pending crash write of
+its ticket. Instance `calc_store_fence` is the
+behaviour; `calc_store_fence_mutant_no_fence` ignores the keys and must violate
 `countedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
-Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 nodes, 2
-workers, bundles of one, 2 dispatches per node. Not modelled: bundles of more
+Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 calculation nodes, 2
+workers, bundles of one, 2 dispatches per calculation node. Not modelled: bundles of more
 than one, recomputation, rejections, the start write, capacity. No replay
 adapter yet (increment 3b).
 
@@ -180,16 +180,16 @@ grid ends the job. Size: 5 host ids,
 2 allocations (one host; an array of two), 2 tickets, one restart. Not modelled:
 more than one worker per host, bundles, priorities, memory, walltime, EOD
 alerts, delays (in-flight messages have no bound), counts and attempts (see
-`ledger_fence.qnt`). Simplifications: the CP's ticket key is the ledger key; a
+`calc_store_fence.qnt`). Simplifications: the CP's ticket key is the calculation store key; a
 frozen host is fenced by its no-reply timer (its supervisor is not frozen); a
 fence order and a connection loss are obeyed by a running host only. Tickets are
-a set of `{t, h, k}` (h = -1 while queued), so a node's open tickets are counted;
+a set of `{t, h, k}` (h = -1 while queued), so a calculation node's open tickets are counted;
 a set cannot hold two tickets with the same key, so `duplicate_restart_ticket`
 mints a fresh key. `noAcceptFromDead` restates the accept guard; the
 `accept_gone_heartbeat` control does not violate it, so it has no control.
 
-Replay: `control_plane/test/veridian/dispatch_ledger_replay_test.exs` drives the
-traces through the real Dispatcher with `Veridian.Test.DispatchLedgerAdapter`
+Replay: `control_plane/test/veridian/dispatch_calc_store_replay_test.exs` drives the
+traces through the real Dispatcher with `Veridian.Test.DispatchCalcStoreAdapter`
 (20 random and 5 mutant fixtures). The finding that changed the model (the
 first version was coarser than the code) and its decision are in D-097; the rule
 behind it is in `docs/design/spec-and-model-policy.md`, section 9.
@@ -199,28 +199,28 @@ Run with `devenv shell -- veridian-quint-check` (random simulation, offline;
 samples runs; it does not prove anything. Exhaustive checking (`quint verify`)
 needs Apalache; see "Exhaustive checking with Apalache" below.
 
-Size: 5 nodes, 2 workers, bundle size 2, 2 crashes per node, at most 2 faults
+Size: 5 calculation nodes, 2 workers, bundle size 2, 2 crashes per calculation node, at most 2 faults
 per run. Not modelled: priorities, builds, memo hits, time, backpressure, host
 presence, recycling.
 
 ## Result (2026-11-17, 20000+ runs per check)
 
-| Instance | `safety` | `noOrphanedReport` | all nodes settle |
+| Instance | `safety` | `noOrphanedReport` | all calculation nodes settle |
 |---|---|---|---|
 | `dispatch` (the system, D-056) | holds | holds | reachable |
 | `dispatch_mutant_no_reap` (negative control, not behaviour) | holds | **violated** | not checked |
 
-`safety` is: a worker never holds more than the bundle size, a completed node
-stays complete, a node is committed at most once, and an assigned ticket always
+`safety` is: a worker never holds more than the bundle size, a completed calculation node
+stays complete, a calculation node is committed at most once, and an assigned ticket always
 belongs to a worker not declared lost.
 
 **Finding, resolved (D-056).** The first version of spec 07 said a worker's
-death crashes only the tickets it still holds, while `BatchedLedgerWrite`
+death crashes only the tickets it still holds, while `BatchedCalcStoreWrite`
 records a bundle's completions in one transaction after the last report. If the
 host was declared lost between the first report and the commit (a real death,
-or a false heartbeat timeout), the reported nodes were neither held nor
+or a false heartbeat timeout), the reported calculation nodes were neither held nor
 committed and stayed reported for ever. Shortest case found: bundle {0, 1};
-node 1 reported; host declared lost before node 0 is reported.
+calculation node 1 reported; host declared lost before calculation node 0 is reported.
 
 Spec 07 now keeps a reported result on its ticket until the bundle commits, and
 a lost worker's reported-but-uncommitted tickets are crashed like the held ones
@@ -263,7 +263,7 @@ lock, and check again, before relying on it. `devenv.lock` is gitignored
   It was stopped at that point. A complete run of this model needs 16 or more
   steps, so exhaustive checking of this size at useful depth is not practical.
 - **What would make it practical.** A smaller instance for `verify` only (for
-  example 3 nodes and one worker), bounded depth, and keeping the 5-node
+  example 3 calculation nodes and one worker), bounded depth, and keeping the 5-node
   instance for simulation. Not tried. Until then the models are checked by
   simulation, as stated in the policy.
 
@@ -303,18 +303,18 @@ no overrides (NoOverrides) nobody could release it. The user chose to gate only
 the model versions a release adds or changes. `gate_mutant_all_models` keeps the
 old behaviour as a negative control.
 
-## `calc_graph.qnt`: the calculation graph against its ledger (spec 02)
+## `calc_graph.qnt`: the calculation graph against its calculation store (spec 02)
 
 Models three requests with two evaluation steps each. Step A depends on the
-request's input; step B on A's result. A node's calc_id is its identity: A from
+request's input; step B on A's result. A calculation node's calc_id is its identity: A from
 its input, B from A's result hash (early cutoff). Two inputs give the same A
-result, so their B steps meet in one node. Covered: binding a ready step (new
-node, memo hit, attach to an in-flight node, purged payload, failed node),
+result, so their B steps meet in one calculation node. Covered: binding a ready step (new
+calculation node, memo hit, attach to an in-flight calculation node, purged payload, failed calculation node),
 dispatch, success, crash and retry, rejection, payload ageing and
 rematerialisation, ringfenced step failure, cancellation. Not covered: planning
 and expansion, bitemporal resolution, data classes, queue capacity, wall-clock
 time (a timeout is a crash, ageing is nondeterministic), the worker protocol
-(see `bundled_dispatch.qnt`). Every action is one atomic ledger step: the unique
+(see `bundled_dispatch.qnt`). Every action is one atomic calculation store step: the unique
 calc_id and the conditional state change happen in one transaction, a
 requirement on the Elixir implementation.
 
@@ -325,15 +325,15 @@ D-062 (the two findings below).
 
 | Check | Expected | Result |
 |---|---|---|
-| `safety` on `calc_graph_fixed` (attempts bounded, one node per calc_id, one computation in flight, one recomputation in flight, no recomputation of an irreproducible node, done steps sound, ringfence, request states agree) | holds | holds (20000 runs) |
+| `safety` on `calc_graph_fixed` (attempts bounded, one calculation node per calc_id, one computation in flight, one recomputation in flight, no recomputation of an irreproducible calculation node, done steps sound, ringfence, request states agree) | holds | holds (20000 runs) |
 | `calc_graph_mutant_no_stampede` against `oneInFlight` | violated | violated |
-| witnesses (unfulfilled request, memo hit, attach to a computing node, rematerialisation, retry then success, failed node) | violated | violated |
+| witnesses (unfulfilled request, memo hit, attach to a computing calculation node, rematerialisation, retry then success, failed calculation node) | violated | violated |
 | the five scenarios on `calc_graph_fixed` | pass | pass |
 | `purgedTwiceTest` on `calc_graph_mutant_dup_remat` | fails | fails |
-| `brokenNodeTest` on `calc_graph_mutant_remat_broken` | fails | fails |
+| `brokenCalcNodeTest` on `calc_graph_mutant_remat_broken` | fails | fails |
 
 Random simulation does not reach the deeper sequences (about 20 specific steps:
-a fulfilled request, shared B node, a purged shared node), so those are replayed
+a fulfilled request, shared B calculation node, a purged shared calculation node), so those are replayed
 by scenarios (`quint test`), not found by chance.
 
 **Findings, adopted by the user (D-062)**; the spec and the model are changed,
@@ -343,10 +343,10 @@ the old behaviour stays as the two mutants above:
    to a purged payload raises a recomputation, and the dispatch rule only checks
    that the payload is purged: n waiting steps dispatch n recomputations
    (`purgedTwiceTest`: 2 against 1). The spec text says one.
-2. *An irreproducible node still triggers recomputations.* A step binding to a
-   node already marked irreproducible is set running and a recomputation is
-   dispatched, though the node can no longer serve results
-   (`brokenNodeTest`). The step is now abandoned at binding.
+2. *An irreproducible calculation node still triggers recomputations.* A step binding to a
+   calculation node already marked irreproducible is set running and a recomputation is
+   dispatched, though the calculation node can no longer serve results
+   (`brokenCalcNodeTest`). The step is now abandoned at binding.
 
 **Gap left by adopting finding 1, not yet modelled:** with a single in-flight
 recomputation flag, a recomputation that is lost (worker crash, timeout) would

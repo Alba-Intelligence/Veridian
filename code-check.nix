@@ -1,6 +1,6 @@
 # The code gate: the Elixir control plane (Ash, PostgreSQL) and the Julia
 # canonical-form package, with their tests, Dialyzer, the Quint trace fixtures
-# and the ledger measurements. Imported by devenv.nix in this repository and by
+# and the calculation store measurements. Imported by devenv.nix in this repository and by
 # the release tree, so both run the same checks (D-083).
 { pkgs, ... }:
 let
@@ -167,28 +167,28 @@ in
     done
     ls models/compute/bundled_dispatch.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/bundled_dispatch.models.sha256"
-    # Dispatch with the ledger split (spec 07d, 02b; D-095): random runs of the
+    # Dispatch with the calculation store split (spec 07d, 02b; D-095): random runs of the
     # behaviour with deepStep, so that runs settle, and one violating run per
     # mutant that removes a control, witnessed by the property that guards it
     # (as in veridian-quint-check). mutant no_held_back has no violated property
     # (its witness holds), so its fixture is the first run of the seed below that
-    # refuses a node: the replay must diverge there.
-    lout="$out/dispatch_ledger"
-    lmout="$out/dispatch_ledger_mutants"
+    # refuses a calculation node: the replay must diverge there.
+    lout="$out/dispatch_calc_store"
+    lmout="$out/dispatch_calc_store_mutants"
     mkdir -p "$lout" "$lmout"
     find "$lout" "$lmout" -name '*.itf.json' -delete
-    quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger --step=deepStep \
+    quint run models/compute/dispatch_calc_store.qnt --main=dispatch_calc_store --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261203 \
       --out-itf="$lout/trace_{seq}.itf.json" --mbt > /dev/null
     lmut() {
       name="$1" prop="$2" seed="$3"
-      if log="$(quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger_mutant_$name \
+      if log="$(quint run models/compute/dispatch_calc_store.qnt --main=dispatch_calc_store_mutant_$name \
         --invariant="$prop" --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$lmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
         echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1
       fi
       case "$log" in
-        *"[violation]"*) echo "expected violation: $prop in dispatch_ledger_mutant_$name" ;;
+        *"[violation]"*) echo "expected violation: $prop in dispatch_calc_store_mutant_$name" ;;
         *) echo "$log" >&2; echo "FAILED: no verdict on $prop in $name" >&2; exit 1 ;;
       esac
     }
@@ -198,36 +198,36 @@ in
     lmut count_all countsOnlyAttributed 14
     lmut no_recover computingHasTicket 15
     ntmp="$(mktemp -d)"
-    quint run models/compute/dispatch_ledger.qnt --main=dispatch_ledger_mutant_no_held_back --step=deepStep \
+    quint run models/compute/dispatch_calc_store.qnt --main=dispatch_calc_store_mutant_no_held_back --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
       --out-itf="$ntmp/trace_{seq}.itf.json" --mbt > /dev/null
-    # The first run that refuses a node: without the release it never settles, so
+    # The first run that refuses a calculation node: without the release it never settles, so
     # the replay must diverge there (the trace is not fixed by its index).
     nh=""
     for f in "$ntmp"/trace_*.itf.json; do
       if grep -q '"refuseFresh"' "$f"; then nh="$f"; break; fi
     done
-    if [ -z "$nh" ]; then echo "FAILED: no no_held_back trace refuses a node" >&2; exit 1; fi
+    if [ -z "$nh" ]; then echo "FAILED: no no_held_back trace refuses a calculation node" >&2; exit 1; fi
     cp "$nh" "$lmout/no_held_back.itf.json"
     rm -r "$ntmp"
-    # Ledger fence (D-104, D-106): random runs of the behaviour, and one violating run
+    # Calculation store fence (D-104, D-106): random runs of the behaviour, and one violating run
     # per seed of the mutant that ignores the keys. Written where the replay test reads
-    # them (control_plane/test/veridian/ledger_fence_replay_test.exs).
-    fout="control_plane/test/fixtures/traces/ledger_fence"
-    fmout="control_plane/test/fixtures/traces/ledger_fence_mutants"
+    # them (control_plane/test/veridian/calc_store_fence_replay_test.exs).
+    fout="control_plane/test/fixtures/traces/calc_store_fence"
+    fmout="control_plane/test/fixtures/traces/calc_store_fence_mutants"
     mkdir -p "$fout" "$fmout"
     find "$fout" "$fmout" -name '*.itf.json' -delete
-    quint run models/compute/ledger_fence.qnt --main=ledger_fence \
+    quint run models/compute/calc_store_fence.qnt --main=calc_store_fence \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261208 \
       --out-itf="$fout/trace_{seq}.itf.json" --mbt > /dev/null
     for seed in 1 2; do
-      if log="$(quint run models/compute/ledger_fence.qnt --main=ledger_fence_mutant_no_fence \
+      if log="$(quint run models/compute/calc_store_fence.qnt --main=calc_store_fence_mutant_no_fence \
         --invariant=countedOncePerKey --max-samples=5000 --max-steps=60 --seed="$seed" \
         --out-itf="$fmout/no_fence_seed$seed.itf.json" --mbt 2>&1)"; then
         echo "UNEXPECTED: no violation of countedOncePerKey in the no_fence mutant" >&2; exit 1
       fi
       case "$log" in
-        *"[violation]"*) echo "expected violation: countedOncePerKey in ledger_fence_mutant_no_fence (seed $seed)" ;;
+        *"[violation]"*) echo "expected violation: countedOncePerKey in calc_store_fence_mutant_no_fence (seed $seed)" ;;
         *) echo "$log" >&2; echo "FAILED: no verdict on countedOncePerKey (seed $seed)" >&2; exit 1 ;;
       esac
       if [ ! -e "$fmout/no_fence_seed$seed.itf.json" ]; then
@@ -295,30 +295,30 @@ in
       > "$out/host_supply.models.sha256"
   '';
 
-  # Ledger measurements (D-073, D-078, D-079): not part of any gate. Wall time
-  # on a shared machine is not to be trusted; veridian-ledger-cost reports counts
+  # Calculation store measurements (D-073, D-078, D-079): not part of any gate. Wall time
+  # on a shared machine is not to be trusted; veridian-calc-store-cost reports counts
   # and CPU time instead.
-  scripts.veridian-ledger-bench.exec = ''
+  scripts.veridian-calc-store-bench.exec = ''
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
     ${withPostgres}
     ${freshDb}
-    mix run bench/ledger_bench.exs
+    mix run bench/calc_store_bench.exs
   '';
 
-  scripts.veridian-ledger-cost.exec = ''
+  scripts.veridian-calc-store-cost.exec = ''
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
     ${withPostgres}
     ${freshDb}
-    mix run bench/ledger_cost.exs
+    mix run bench/calc_store_cost.exs
   '';
 
   # Durable commits (fsync and synchronous commit on): the figure the 1,000
-  # nodes/s target is judged on (D-044). Bundle calls only.
-  scripts.veridian-ledger-bench-durable.exec = ''
+  # calculation nodes/s target is judged on (D-044). Bundle calls only.
+  scripts.veridian-calc-store-bench-durable.exec = ''
     set -eu
     cd "$DEVENV_ROOT/control_plane"
     export MIX_ENV=test
@@ -329,6 +329,6 @@ in
     done
     psql -qX -d postgres -c 'SELECT pg_reload_conf()' > /dev/null
     ${freshDb}
-    mix run bench/ledger_bench_durable.exs
+    mix run bench/calc_store_bench_durable.exs
   '';
 }

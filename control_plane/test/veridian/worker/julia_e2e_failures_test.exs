@@ -32,7 +32,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
   test "a malformed frame from the worker is a protocol error: the running ticket is counted, the OS process dies, the stderr is kept",
        %{dir: dir} do
-    [g] = pending_nodes(100, 1)
+    [g] = pending_calc_nodes(100, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1)
     ref = new_ref(:garble)
     pid = ready_worker(proxy, ref)
@@ -48,11 +48,11 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
 
     # Counted and requeued as for a crash: computing again, attempts 2, one queued.
-    assert poll(fn -> db_node(g).status == :computing and queued_tickets(d) == 1 end),
-           "after the protocol error: node #{inspect(Map.take(db_node(g), [:status, :attempts]))}, " <>
+    assert poll(fn -> db_calc_node(g).status == :computing and queued_tickets(d) == 1 end),
+           "after the protocol error: calculation node #{inspect(Map.take(db_calc_node(g), [:status, :attempts]))}, " <>
              "tickets #{inspect(core(d).tickets)}"
 
-    assert db_node(g).attempts == 2
+    assert db_calc_node(g).attempts == 2
 
     # A kept stderr file (only a clean recycle removes it) holds the job's line.
     log = StderrLog.path(Path.join(dir, "logs"), ref)
@@ -81,7 +81,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
   # Start timeout ---------------------------------------------------------------
 
   test "a worker with no ready within its start timeout is killed: nothing is counted" do
-    [t] = pending_nodes(110, 1)
+    [t] = pending_calc_nodes(110, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1, proxy_order: :cast_first)
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{t, 0, spec("test:echo")}])
 
@@ -103,13 +103,13 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     refute_received {:wire, {:worker_ready, ^ref, _handshake}}
     refute_received {:wire, {:report_started, ^ref, _}}
     assert queued_tickets(d) == 1
-    assert db_node(t).status == :computing
-    assert db_node(t).attempts == 1
+    assert db_calc_node(t).status == :computing
+    assert db_calc_node(t).attempts == 1
     assert Process.alive?(d)
   end
 
   test "the host Pool counts a worker killed by its start timeout as a failed start, and replaces it after the backoff" do
-    [t] = pending_nodes(120, 1)
+    [t] = pending_calc_nodes(120, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1, proxy_order: :cast_first)
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{t, 0, spec("test:echo")}])
 
@@ -149,14 +149,14 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     # Nothing was counted to the ticket, which is still queued and never started.
     refute_received {:wire, {:report_started, _, _}}
     assert queued_tickets(d) == 1
-    assert db_node(t).attempts == 1
+    assert db_calc_node(t).attempts == 1
     assert Process.alive?(d)
   end
 
   # Heartbeat loss --------------------------------------------------------------
 
   test "a host whose heartbeat is lost: the running ticket is counted, the others requeued uncounted, the Julia process dies, late reports are ignored, and the host rejoins under a new id" do
-    [h, e] = pending_nodes(130, 2)
+    [h, e] = pending_calc_nodes(130, 2)
     n = System.unique_integer([:positive])
     dispatcher = :"e2e_dispatcher_#{n}"
     registry = :"e2e_registry_#{n}"
@@ -240,24 +240,24 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     # snapshot is a call, so it runs after the loss is handled. The running ticket is
     # counted; the echo, held but not started, is requeued uncounted.
     _ = Dispatcher.snapshot(dispatcher)
-    assert db_node(h).attempts == 2
-    assert db_node(e).attempts == 1
+    assert db_calc_node(h).attempts == 2
+    assert db_calc_node(e).attempts == 1
     assert queued_tickets(dispatcher) == 2
-    assert db_node(h).status == :computing
+    assert db_calc_node(h).status == :computing
 
     # A late report from the lost worker, for the ticket it held, is ignored.
     late = Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "late-report"))
     Dispatcher.report_success(dispatcher, ref1, ticket, "file:///late", late)
     _ = Dispatcher.snapshot(dispatcher)
-    assert db_node(h).status == :computing
-    assert db_node(h).attempts == 2
+    assert db_calc_node(h).status == :computing
+    assert db_calc_node(h).attempts == 2
     assert queued_tickets(dispatcher) == 2
 
     # The fence stops the worker's OS process; its exit is reported too, and the
     # Dispatcher ignores it (the worker is already gone).
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
     assert lifecycle(dispatcher, ref1) == :stopped
-    assert db_node(h).attempts == 2
+    assert db_calc_node(h).attempts == 2
     assert queued_tickets(dispatcher) == 2
 
     # The host rejoins as a new incarnation: a new id, serving; the old one is gone.

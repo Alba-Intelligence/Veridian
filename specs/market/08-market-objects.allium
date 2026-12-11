@@ -53,7 +53,7 @@ contract MarketObjectCalibration {
     @invariant ShockedObjectsAreObjects
         -- shock(object, spec) is a pure function of the base object and the
         -- shock specification (e.g. FRTB risk-factor bump). A shocked object
-        -- is an ordinary node, memoized like any other, so many revaluations
+        -- is an ordinary calculation node, memoized like any other, so many revaluations
         -- share their unshocked prerequisites.
 
     @invariant CreditCurveSources

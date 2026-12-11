@@ -7,7 +7,7 @@
 // release, and one CP restart after which a host of the previous run is declared
 // gone only when it is first heard from (D-115: lazy, no list of earlier ids).
 // Simplifications (models/README.md): one worker per host; the CP's ticket key
-// is the ledger key (lost replies are in ledger_fence); no counts or attempts;
+// is the calculation store key (lost replies are in calc_store_fence); no counts or attempts;
 // in-flight messages have no delay bound; a frozen host fences only when it resumes
 // (thaw, D-114); a fence order and a connection loss are obeyed by a running
 // host only. Tickets are a set of {t, h, k}: h = NO_HOST while queued.
@@ -18,7 +18,7 @@
 // ticket when a stop counts it (the capital sense is another term). The attributed
 // ticket is the one a stop is attributed to; every other held ticket is an
 // unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
-// stops per node.
+// stops per calculation node.
 
 module host_supply_model {
   import entities.* from "../entities"
@@ -46,7 +46,7 @@ type LSt = | LComputing | LComplete
 type HProc = | HOff | HRunning | HFenced | HFrozen
 type Exec = { t: int, k: int, h: int }
 type Msg = { h: int, sent: int }
-// A ticket of a computing node: h is its host, or NO_HOST while it is queued.
+// A ticket of a computing calculation node: h is its host, or NO_HOST while it is queued.
 type Ticket = { t: int, h: int, k: int }
 // resumedLost: hosts that were lost and then resumed from a pause (D-114).
 type Ghost = { accFromDead: bool, decl: bool, fenced: bool, resumedLost: Set[int] }
@@ -70,7 +70,7 @@ var tix: Set[Ticket]
 var status: int -> LSt
 var key: int -> int
 var nextKey: int
-// accepts: results accepted per node. endedByGrid: allocations the grid ended.
+// accepts: results accepted per calculation node. endedByGrid: allocations the grid ended.
 var accepts: int -> int
 var endedByGrid: Set[int]
 var now: int
@@ -519,7 +519,7 @@ action tick = {
 
 // The CP restarts (D-115): no host is marked gone here. A host of the previous run
 // is declared gone when it is first heard from (receiveHb, readyStale). Its
-// connection drops, and each computing node gets one queued ticket unless one is
+// connection drops, and each computing calculation node gets one queued ticket unless one is
 // already queued (assigned tickets of the old run are finished).
 // Mutants: duplicate_restart_ticket omits the queued check and mints a fresh
 // key; restart_keeps_assign keeps the old assignments.
@@ -591,7 +591,7 @@ action step = {
 // spec: 07b-compute-hosts#LivenessFromHeartbeat
 val noAcceptFromDead = not(ghost.accFromDead)
 val oneAcceptPerTicket = TICKETS.forall(t => accepts.get(t) <= 1)
-// A computing node has one open ticket; a finished node has none.
+// A computing calculation node has one open ticket; a finished calculation node has none.
 // spec: 07d-job-dispatch#ControlPlaneRecovered
 val oneOpenTicket = TICKETS.forall(t => ticketCount(t) == (if (status.get(t) == LComputing) 1 else 0))
 // A lost host (or one declared gone for the previous run) never serves again.

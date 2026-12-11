@@ -6,7 +6,7 @@
 Status: results of the 8-day spike, 2026-11-13 to 2026-11-14. Details, tables and
 commands are in `spike/README.md`; the code is in `spike/` (throw-away, D-043).
 Option B of section 4 was accepted on 2026-11-15 as D-044 (spec 07 amended),
-together with batched ledger writes. The host heartbeat and the EOD array
+together with batched calculation store writes. The host heartbeat and the EOD array
 requested before the cut-off (section 5) were accepted the same day as D-045
 (specs 06 and 07 amended). Still open: the 100-million-node memo lookup.
 
@@ -27,7 +27,7 @@ requested before the cut-off (section 5) were accepted the same day as D-045
 
 | Target (D-043 section 1) | Result | Verdict |
 |---|---|---|
-| Ledger: 1,000 node completions per second | async commit: 5.7-6.8k/s (8, 32, 128 writers), 8.6k/s batched; durable commit on this disk: 19-165/s one per transaction, 2.2k/s at 25 per transaction | **Met** async; durable **met only by batching** |
+| Calculation store: 1,000 node completions per second | async commit: 5.7-6.8k/s (8, 32, 128 writers), 8.6k/s batched; durable commit on this disk: 19-165/s one per transaction, 2.2k/s at 25 per transaction | **Met** async; durable **met only by batching** |
 | Memo lookup under 2 ms p99 at 100 M nodes | 10 M nodes, warm: p50 0.36 ms, p99 0.94 ms (1 reader), p99 3.9 ms (16 readers); cold: p50 91 ms, p99 603 ms. 100 M not measured (index would not fit the cache) | **Not measured**; 16 readers and cold cache miss |
 | Dispatch overhead under 5 ms median, 20 ms p99 | trivial jobs, 8 KB payload: p50 1.8-3.0 ms, p99 3-6.6 ms; from 0.8 MB: 27 ms and up (disk bound). Real IRS jobs (day 7): p50 4.8-5.5 ms, p99 13-17 ms at 100 swaps per node, 135-155 ms at one swap per node (150,000 nodes, disk stalls) | **Met** at design payload; median borderline and p99 **missed** under sustained load |
 | Worker ready under 30 s; first job under 1 s extra | system image: ready 1.6-1.9 s (2.3-9.4 s with 8 starting at once), first job 0.57-0.65 s; without image 8.4-9.3 s and 8.8-11 s | **Met** with a system image only for the first-job part |
@@ -35,7 +35,7 @@ requested before the cut-off (section 5) were accepted the same day as D-045
 | EOD at stress in 2 h on grid hosts | not run; 2.3 M nodes at the measured 600-800 nodes/s is about 60 min on 8 laptop cores, before real model cost | **Not measured** (extrapolation only) |
 | Desk view of 1,000 swaps under 5 s; what-if under 2 s | not in the spike's scope; a 1,000-swap valuation node computes in 0.5 ms | **Not measured** |
 | 50 traders, 10 reviewers concurrently | not measured | **Not measured** |
-| Storage growth (1.2 M ledger rows, 5 GB payloads per day) | not measured | **Not measured** |
+| Storage growth (1.2 M calculation store rows, 5 GB payloads per day) | not measured | **Not measured** |
 | Identical result hashes (section 4, D-003, D-030) | 24 results per kind across 1, 2, 4, 8 threads, restart and system image: one hash each | **Met**, but the model is single-threaded: no parallel reduction was exercised |
 
 ## 3. Decisions the results trigger (D-043 section 4)
@@ -43,7 +43,7 @@ requested before the cut-off (section 5) were accepted the same day as D-045
 | Finding | Triggered decision | Proposed |
 |---|---|---|
 | Overhead above 20% of an IRS sensitivity node's compute: **yes**, at every block size (381% at one swap per node, 73% at 1,000). Overhead floors at about 4.5-7 ms | Block nodes, revisit D-039's one node per position | See 4: block nodes alone are not enough |
-| Ledger below 1,000/s | Batch ledger writes per worker | **Yes**: write completions in batches (25 or more per transaction). Needed on slow storage and wanted anyway for bundled dispatch. XTDB (D-014) needs no revisit: Postgres cleared the target |
+| Calculation store below 1,000/s | Batch calculation store writes per worker | **Yes**: write completions in batches (25 or more per transaction). Needed on slow storage and wanted anyway for bundled dispatch. XTDB (D-014) needs no revisit: Postgres cleared the target |
 | Memo lookup above 2 ms at 100 M | Partition by as_of and model, hot calc_id index | **Hold**: 100 M unmeasured. Evidence leans to the hot index (p99 3.9 ms with 16 readers at 10 M). Measure on production-class storage before deciding |
 | Worker start above 30 s | none | Ship the system image (546 MB) with every worker build; first-job target needs it |
 | Result hashes differ | none | none; repeat with a threaded reduction once a model uses threads |
@@ -63,12 +63,12 @@ position 5%. Two options, neither tested:
 
 - **A. Block nodes that reuse per-position results**: the payload keeps one
   result per position keyed by its input hash; a changed block recomputes only
-  the changed positions. Keeps few nodes and few ledger rows; makes the node's
+  the changed positions. Keeps few nodes and few calculation store rows; makes the node's
   payload a small content-addressed store of its own.
 - **B. Per-position nodes dispatched in bundles**: the graph and memo stay at
-  position level; a worker takes many nodes in one round trip and the ledger
+  position level; a worker takes many nodes in one round trip and the calculation store
   records them in one transaction (batching already gave 10x). Keeps the
-  D-039 graph and early cut-off exactly; costs 235,000 ledger rows per EOD, as
+  D-039 graph and early cut-off exactly; costs 235,000 calculation store rows per EOD, as
   planned.
 
 Recommendation: prototype B first. It leaves specs 02, 07 and 11 untouched
@@ -80,7 +80,7 @@ A changes what a node is, which touches the memoization semantics (D-003).
 shared shocked curves and bundles of 25-400 nodes per worker round trip, the plan
 runs at 4.4-4.9k nodes/s against 642 on day 7 (31 s against 234 s), amortised
 overhead 1.3 ms, and a 5% change recomputes 5% of the nodes. With durable commits
-and bundles of 100 it still runs at 1,280 nodes/s, above the 1,000/s ledger
+and bundles of 100 it still runs at 1,280 nodes/s, above the 1,000/s calculation store
 target. The stress plan extrapolates to about 8 minutes async or 30 minutes
 durable on this laptop. B is therefore a workable answer: keep one memoizable
 node per position (D-039 stands) and dispatch in bundles. Not shown: behaviour

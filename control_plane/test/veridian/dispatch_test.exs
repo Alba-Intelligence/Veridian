@@ -49,7 +49,7 @@ defmodule Veridian.DispatchTest do
 
     test "can_run? keeps out the tickets the worker cannot run" do
       d = started() |> enqueue!(1, 1) |> enqueue!(2, 2)
-      assert {:ok, d2, [2]} = Dispatch.take_bundle(d, "w1", fn t -> t.node != 1 end)
+      assert {:ok, d2, [2]} = Dispatch.take_bundle(d, "w1", fn t -> t.calc_node != 1 end)
       assert d2.tickets[1].phase == :queued
     end
 

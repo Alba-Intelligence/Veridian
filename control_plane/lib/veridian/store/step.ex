@@ -1,14 +1,14 @@
 defmodule Veridian.Store.Step do
   @moduledoc """
   A planned step (spec 02 `PlannedStep`). `prerequisite_ids` are the steps it
-  needs; `node_digest` is the node it is bound to once bound.
+  needs; `calc_node_digest` is the calculation node it is bound to once bound.
   """
   use Ash.Resource,
     domain: Veridian.Store,
     data_layer: AshPostgres.DataLayer
 
   postgres do
-    table "ledger_steps"
+    table "calc_steps"
     repo Veridian.Repo
 
     references do
@@ -20,15 +20,15 @@ defmodule Veridian.Store.Step do
         check: "status IN ('waiting', 'running', 'done', 'abandoned', 'cancelled')",
         message: "unknown step status"
 
-      check_constraint :node_digest, "node_is_whole",
-        check: "(node_digest IS NULL) = (node_scheme IS NULL)",
-        message: "a node reference needs both digest and scheme"
+      check_constraint :calc_node_digest, "calc_node_is_whole",
+        check: "(calc_node_digest IS NULL) = (calc_node_scheme IS NULL)",
+        message: "a calculation node reference needs both digest and scheme"
     end
 
     custom_indexes do
       index [:request_id]
-      # Purge looks for steps running on a node (D-063).
-      index [:node_digest], where: "node_digest IS NOT NULL"
+      # Purge looks for steps running on a calculation node (D-063).
+      index [:calc_node_digest], where: "calc_node_digest IS NOT NULL"
     end
   end
 
@@ -47,8 +47,8 @@ defmodule Veridian.Store.Step do
       default: :waiting,
       public?: true
 
-    attribute :node_digest, :binary, public?: true
-    attribute :node_scheme, :string, public?: true
+    attribute :calc_node_digest, :binary, public?: true
+    attribute :calc_node_scheme, :string, public?: true
   end
 
   relationships do

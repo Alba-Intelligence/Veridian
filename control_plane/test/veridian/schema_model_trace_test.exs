@@ -1,6 +1,6 @@
 defmodule Veridian.SchemaModelTraceTest do
   @moduledoc """
-  The ledger's schema, the Ash resources and the Quint model say the same thing
+  The calculation store's schema, the Ash resources and the Quint model say the same thing
   (D-080). Ash owns the schema: every database check constraint is declared in
   a resource and the migration is generated from the resources. This test ties
   each constraint to what it enforces:
@@ -18,7 +18,7 @@ defmodule Veridian.SchemaModelTraceTest do
   """
   use Veridian.DataCase, async: false
 
-  alias Veridian.Store.{InputSeries, InputVersion, Node, Request, Step}
+  alias Veridian.Store.{CalcNode, InputSeries, InputVersion, Request, Step}
 
   @model Path.expand("../../../models/calculation/calc_graph.qnt", __DIR__)
   @specs Path.expand("../../../specs", __DIR__)
@@ -28,13 +28,13 @@ defmodule Veridian.SchemaModelTraceTest do
   @mapping %{
     {Request, "status_known"} => {:model_type, "ReqSt", :status},
     {Step, "status_known"} => {:model_type, "StepSt", :status},
-    {Step, "node_is_whole"} => {:code, Veridian.Id},
-    {Node, "digest_is_32_bytes"} => {:code, Veridian.Id},
-    {Node, "status_known"} => {:model_type, "NodeSt", :status},
-    {Node, "tier_known"} => {:model_type, "Tier", :tier},
-    {Node, "result_iff_complete"} => {:model_val, "resultIffComplete"},
-    {Node, "complete_is_whole"} => {:model_val, "resultIffComplete"},
-    {Node, "counters_not_negative"} => {:model_val, "countersNotNegative"},
+    {Step, "calc_node_is_whole"} => {:code, Veridian.Id},
+    {CalcNode, "digest_is_32_bytes"} => {:code, Veridian.Id},
+    {CalcNode, "status_known"} => {:model_type, "CalcNodeSt", :status},
+    {CalcNode, "tier_known"} => {:model_type, "Tier", :tier},
+    {CalcNode, "result_iff_complete"} => {:model_val, "resultIffComplete"},
+    {CalcNode, "complete_is_whole"} => {:model_val, "resultIffComplete"},
+    {CalcNode, "counters_not_negative"} => {:model_val, "countersNotNegative"},
     # Spec 01 has no Quint model (no concurrent protocol): its constraints are
     # tied to the Allium spec itself (D-082).
     {InputSeries, "data_class_known"} => {:spec_enum, @spec01, "DataClass", :data_class},
@@ -50,10 +50,10 @@ defmodule Veridian.SchemaModelTraceTest do
       {:spec_text, @spec01, "superseded_at: Timestamp when status = superseded"}
   }
 
-  # Keys that are model properties too: one node per calc_id is the primary key.
-  @keys %{{Node, :calc_digest} => {:model_val, "oneNodePerCalcId"}}
+  # Keys that are model properties too: one calculation node per calc_id is the primary key.
+  @keys %{{CalcNode, :calc_digest} => {:model_val, "oneCalcNodePerCalcId"}}
 
-  @resources [Request, Step, Node, InputSeries, InputVersion]
+  @resources [Request, Step, CalcNode, InputSeries, InputVersion]
 
   defp declared do
     for r <- @resources,
@@ -71,7 +71,7 @@ defmodule Veridian.SchemaModelTraceTest do
   end
 
   # The variants of `type Name = | A | B | ...`, lower-cased, without the
-  # model's "none" variant (NoNode, NoStep, ...).
+  # model's "none" variant (NoCalcNode, NoStep, ...).
   defp model_variants(type) do
     [_, body] = Regex.run(~r/type #{type} = ([^\n]+)/, model_source())
 
@@ -169,8 +169,8 @@ defmodule Veridian.SchemaModelTraceTest do
     end
   end
 
-  test "the node's primary key is its calc_id digest" do
-    assert Ash.Resource.Info.primary_key(Node) == [:calc_digest]
+  test "the calculation node's primary key is its calc_id digest" do
+    assert Ash.Resource.Info.primary_key(CalcNode) == [:calc_digest]
   end
 
   test "the database has exactly the declared constraints" do
@@ -181,7 +181,7 @@ defmodule Veridian.SchemaModelTraceTest do
         SELECT t.relname, c.conname FROM pg_constraint c
         JOIN pg_class t ON t.oid = c.conrelid
         WHERE c.contype = 'c' AND t.relname IN
-          ('ledger_requests', 'ledger_steps', 'ledger_nodes', 'input_series', 'input_versions')
+          ('calc_requests', 'calc_steps', 'calc_nodes', 'input_series', 'input_versions')
         """,
         []
       )

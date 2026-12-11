@@ -2,12 +2,12 @@ defmodule Veridian.Dispatcher.Enqueue do
   @moduledoc """
   Part of `Veridian.Dispatcher`: worker registration, enqueued items, recovery after a restart, held-back items and the queue.
 
-  First dispatches are keyed (D-104). The key of a node is drawn before its
-  dispatch write and kept in `dispatch_keys` until the ledger has answered for
-  it; every write of that node (a repeated enqueue, a release, a retry) re-sends
+  First dispatches are keyed (D-104). The key of a calculation node is drawn before its
+  dispatch write and kept in `dispatch_keys` until the calculation store has answered for
+  it; every write of that calculation node (a repeated enqueue, a release, a retry) re-sends
   the same key, so a write that committed with its reply lost is answered as a
   replay. A failed enqueue write is retried by the dispatcher itself
-  (`{:dispatch, {:enqueue, token}}`), and each node sent in it is answered
+  (`{:dispatch, {:enqueue, token}}`), and each calculation node sent in it is answered
   `{:retrying, reason}` (D-105).
   """
 
@@ -15,8 +15,8 @@ defmodule Veridian.Dispatcher.Enqueue do
   alias Veridian.Dispatcher.{Failures, Fence, HostLoss}
   require Logger
 
-  # Refusals that no retry can fix (D-105): the ledger rolled the write back.
-  @refused [:duplicate_node, :unknown_node, :malformed_item]
+  # Refusals that no retry can fix (D-105): the calculation store rolled the write back.
+  @refused [:duplicate_calc_node, :unknown_calc_node, :malformed_item]
 
   # Enqueue ---------------------------------------------------------------------
 
@@ -33,15 +33,16 @@ defmodule Veridian.Dispatcher.Enqueue do
     end
   end
 
-  # Dispatches the items that have room in the ledger (one call), then queues the
+  # Dispatches the items that have room in the calculation store (one call), then queues the
   # ones it dispatched. Items without room are held back and never reach the
-  # ledger. A fresh item takes no room while an older item is held back.
+  # calculation store. A fresh item takes no room while an older item is held back.
   # When no key can be drawn, nothing is sent or kept: `{:error, {:not_accepted,
-  # reason}, s0}`. A write that was sent and failed answers each node (D-105).
+  # reason}, s0}`. A write that was sent and failed answers each calculation node (D-105).
   @doc false
   def enqueue_items(s0, items) do
     items = Enum.map(items, &normalize_item/1)
-    # Recovered nodes with a spec now are queued first: the ledger has them already.
+
+    # Recovered calculation nodes with a spec now are queued first: the calculation store has them already.
     {pre, s} = Enum.map_reduce(items, s0, &attach_recovered/2)
     rest = for {item, nil} <- Enum.zip(items, pre), do: item
 
@@ -67,14 +68,14 @@ defmodule Veridian.Dispatcher.Enqueue do
       {:error, reason} when reason in @refused ->
         {:error, {:not_accepted, reason}, s0}
 
-      # The write may or may not have committed: the sent nodes are the
+      # The write may or may not have committed: the sent calculation nodes are the
       # dispatcher's to retry; nothing is queued for them until it answers.
       {:error, reason} ->
         entries = for {calc, priority, spec} <- now, do: entry(calc, priority, spec)
         retry_key = {:dispatch, {:enqueue, s.next_token + 1}}
         retrying = List.duplicate({:retrying, reason}, length(now))
         {out, s} = queue_plan(plan, retrying, %{}, s)
-        {:ok, merge_answers(pre, out), Failures.ledger_failed(s, retry_key, entries)}
+        {:ok, merge_answers(pre, out), Failures.calc_store_failed(s, retry_key, entries)}
     end
   end
 
@@ -91,20 +92,20 @@ defmodule Veridian.Dispatcher.Enqueue do
         s = s |> Failures.forget(key) |> settle_keys(ids)
         live |> Enum.zip(answers) |> Enum.reduce(s, &release_one(&1, &2, keys))
 
-      # A refusal no retry can fix: the nodes are sent one at a time (D-105).
+      # A refusal no retry can fix: the calculation nodes are sent one at a time (D-105).
       {:error, reason} when reason in @refused ->
         case send_singly(s, live) do
           {:done, s} -> Failures.forget(s, key)
-          {:failed, s, rest} -> Failures.ledger_failed(s, key, rest)
+          {:failed, s, rest} -> Failures.calc_store_failed(s, key, rest)
         end
 
       {:error, _} ->
-        Failures.ledger_failed(s, key, live)
+        Failures.calc_store_failed(s, key, live)
     end
   end
 
   # Sends each entry alone, in order, with its own key (D-105). Its answer is
-  # applied as a batch's would be. An entry the ledger refuses for good is dropped,
+  # applied as a batch's would be. An entry the calculation store refuses for good is dropped,
   # its key forgotten, and alerted. A failed write stops here: the entries from
   # it on are returned for a retry.
   defp send_singly(s, []), do: {:done, s}
@@ -122,7 +123,7 @@ defmodule Veridian.Dispatcher.Enqueue do
         s
         |> remove_held([calc])
         |> settle_keys([calc])
-        |> Failures.alert_event({:ledger_refused, calc, reason})
+        |> Failures.alert_event({:calc_store_refused, calc, reason})
         |> send_singly(rest)
 
       {:error, _} ->
@@ -133,7 +134,7 @@ defmodule Veridian.Dispatcher.Enqueue do
   defp remove_held(s, calcs),
     do: %{s | held_back: Enum.reject(s.held_back, &(&1.calc_id in calcs))}
 
-  # Draws a key for each node that has none waiting for an answer.
+  # Draws a key for each calculation node that has none waiting for an answer.
   defp take_keys(s, ids) do
     missing = Enum.reject(ids, &Map.has_key?(s.dispatch_keys, &1))
 
@@ -143,14 +144,14 @@ defmodule Veridian.Dispatcher.Enqueue do
             %{s | dispatch_keys: Map.merge(s.dispatch_keys, Map.new(Enum.zip(missing, keys)))}}
   end
 
-  # The ledger has answered for these nodes: their keys are no longer pending.
+  # The calculation store has answered for these calculation nodes: their keys are no longer pending.
   defp settle_keys(s, ids), do: %{s | dispatch_keys: Map.drop(s.dispatch_keys, ids)}
 
   defp entry(calc, priority, spec), do: %{calc_id: calc, priority: priority, spec: spec}
 
-  # An item for a recovered node that has no recipe yet takes its spec here, and is
-  # queued as a retry: the ledger already has the node computing, so no ledger call.
-  # `nil` marks an item that goes on to the ledger.
+  # An item for a recovered calculation node that has no recipe yet takes its spec here, and is
+  # queued as a retry: the calculation store already has the calculation node computing, so no calculation store call.
+  # `nil` marks an item that goes on to the calculation store.
   @doc false
   def attach_recovered({calc, priority, spec}, s) when spec != nil do
     case Map.fetch(s.needs_recipe, calc) do
@@ -183,12 +184,12 @@ defmodule Veridian.Dispatcher.Enqueue do
   def merge_answers([nil | pre], [answer | out]), do: [answer | merge_answers(pre, out)]
   def merge_answers([answer | pre], out), do: [answer | merge_answers(pre, out)]
 
-  # Recovery: a node the ledger has in flight is queued again with its recipe, at no
-  # count, with the key the ledger keeps for it (nil for a node from before D-104).
+  # Recovery: a calculation node the calculation store has in flight is queued again with its recipe, at no
+  # count, with the key the calculation store keeps for it (nil for a calculation node from before D-104).
   # Without a usable recipe it waits in `needs_recipe`. A failed read raises, as a
   # failed `recovery_set/0` does.
   @doc false
-  def recover_node(s, calc, purpose) do
+  def recover_calc_node(s, calc, purpose) do
     key = recovered_key(s, calc, purpose)
 
     case s.recipe.(calc, purpose) do
@@ -206,9 +207,9 @@ defmodule Veridian.Dispatcher.Enqueue do
   end
 
   defp recovered_key(s, calc, purpose) do
-    case Failures.ledger_call(s, :lookup, [calc]) do
-      %{status: _} = node when purpose == :computation -> Map.get(node, :dispatch_key)
-      %{status: _} = node -> Map.get(node, :remat_key)
+    case Failures.calc_store_call(s, :lookup, [calc]) do
+      %{status: _} = calc_node when purpose == :computation -> Map.get(calc_node, :dispatch_key)
+      %{status: _} = calc_node -> Map.get(calc_node, :remat_key)
       other -> raise "dispatcher recovery: lookup of #{inspect(calc)} answered #{inspect(other)}"
     end
   end
@@ -240,7 +241,7 @@ defmodule Veridian.Dispatcher.Enqueue do
   def normalize_item({calc, priority}), do: {calc, priority, nil}
   def normalize_item({calc, priority, spec}), do: {calc, priority, spec}
 
-  # Walks the items in order, before the ledger is called. A refused spec is
+  # Walks the items in order, before the calculation store is called. A refused spec is
   # answered `{:invalid_spec, reason}` and takes no place; an accepted item takes a
   # place while there is room, else it is held back.
   @doc false
@@ -257,7 +258,7 @@ defmodule Veridian.Dispatcher.Enqueue do
     plan
   end
 
-  # Queues the taken items the ledger dispatched, each with its key, and answers
+  # Queues the taken items the calculation store dispatched, each with its key, and answers
   # every item in order.
   @doc false
   def queue_plan(plan, answers, keys, s) do
@@ -281,10 +282,10 @@ defmodule Veridian.Dispatcher.Enqueue do
     {out, s}
   end
 
-  # A first dispatch the ledger answered :ok (applied or replayed). A ticket with
+  # A first dispatch the calculation store answered :ok (applied or replayed). A ticket with
   # that key that is already open stands: no duplicate.
   defp queue_first(s, calc, priority, spec, key) do
-    t = %{node: calc, purpose: :computation, priority: priority, payload: spec}
+    t = %{calc_node: calc, purpose: :computation, priority: priority, payload: spec}
 
     if Fence.open?(s.core, t, &(&1.key == key)),
       do: s,
@@ -298,7 +299,7 @@ defmodule Veridian.Dispatcher.Enqueue do
   def dispatch_each(s, ids) do
     items = Enum.map(ids, &{&1, Map.fetch!(s.dispatch_keys, &1)})
 
-    case Failures.ledger_call(s, :dispatch_each, [items]) do
+    case Failures.calc_store_call(s, :dispatch_each, [items]) do
       {:ok, answers} when is_list(answers) and length(answers) == length(ids) -> {:ok, answers}
       {:error, _} = error -> error
       other -> {:error, {:unexpected, other}}
@@ -311,18 +312,18 @@ defmodule Veridian.Dispatcher.Enqueue do
     do: %{s | held_back: s.held_back ++ [entry(calc, priority, spec)]}
 
   # Room that an assignment frees dispatches held-back items: the highest priority
-  # first, then the oldest (HeldBackNodeDispatched). The ledger is called before a
+  # first, then the oldest (HeldBackCalcNodeDispatched). The calculation store is called before a
   # ticket is queued, as for a fresh item. A refused write keeps them held and is
   # retried; a retry that finds no room or nothing held is dropped. An item whose
   # release may have committed (its key is still pending) is sent again first,
-  # whatever the room, so that its node does not compute without a ticket.
+  # whatever the room, so that its calculation node does not compute without a ticket.
   @doc false
   def release_held(s) do
     key = {:release, :held_back}
     {pending, fresh} = Enum.split_with(s.held_back, &Map.has_key?(s.dispatch_keys, &1.calc_id))
     room = max(free_room(s.core) - length(pending), 0)
 
-    # One entry per node: a node held twice is sent once (its other entries go with it).
+    # One entry per calculation node: a calculation node held twice is sent once (its other entries go with it).
     pending = pending |> Enum.sort_by(&(-&1.priority)) |> Enum.uniq_by(& &1.calc_id)
 
     {more, _rest} =
@@ -341,7 +342,7 @@ defmodule Veridian.Dispatcher.Enqueue do
       true ->
         case take_keys(s, ids) do
           {:ok, s} -> release_taken(s, key, taken, ids)
-          {:error, _} -> Failures.ledger_failed(s, key, nil)
+          {:error, _} -> Failures.calc_store_failed(s, key, nil)
         end
     end
   end
@@ -359,11 +360,11 @@ defmodule Veridian.Dispatcher.Enqueue do
       {:error, reason} when reason in @refused ->
         case send_singly(Failures.forget(s, key), taken) do
           {:done, s} -> release_held(s)
-          {:failed, s, _rest} -> Failures.ledger_failed(s, key, nil)
+          {:failed, s, _rest} -> Failures.calc_store_failed(s, key, nil)
         end
 
       {:error, _} ->
-        Failures.ledger_failed(s, key, nil)
+        Failures.calc_store_failed(s, key, nil)
     end
   end
 
@@ -372,10 +373,10 @@ defmodule Veridian.Dispatcher.Enqueue do
     do: queue_first(s, entry.calc_id, entry.priority, entry.spec, Map.get(keys, entry.calc_id))
 
   def release_one({entry, {:skipped, reason}}, s, _keys),
-    do: Failures.alert_event(s, {:ledger_refused, entry.calc_id, reason})
+    do: Failures.alert_event(s, {:calc_store_refused, entry.calc_id, reason})
 
   def release_one({entry, answer}, s, _keys),
-    do: Failures.alert_event(s, {:ledger_refused, entry.calc_id, answer})
+    do: Failures.alert_event(s, {:calc_store_refused, entry.calc_id, answer})
 
   # The one place where tickets get their ids. Requeued tickets come through here
   # too, with `retry: true`.
@@ -388,13 +389,13 @@ defmodule Veridian.Dispatcher.Enqueue do
     %{s | core: core, next_id: id + 1}
   end
 
-  # A ticket like `t` (node, priority, purpose, payload) with `key`, as a retry. A
+  # A ticket like `t` (calculation node, priority, purpose, payload) with `key`, as a retry. A
   # keyed ticket is not queued twice: an open ticket with that key stands.
   @doc false
   def queue_like(s, t, key) do
     if key != nil and Fence.open?(s.core, t, &(&1.key == key)),
       do: s,
-      else: queue_ticket(s, t.node, t.priority, t.purpose, t.payload, retry: true, key: key)
+      else: queue_ticket(s, t.calc_node, t.priority, t.purpose, t.payload, retry: true, key: key)
   end
 
   # The ticket that replaces `t` after a requeue answer: the next key, or none for

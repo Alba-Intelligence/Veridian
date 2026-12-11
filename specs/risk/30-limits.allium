@@ -105,7 +105,7 @@ contract LimitUsageMeasure {
     @invariant UsagesOfALimitAreHandledOneAtATime
         -- The rules that open, extend and cure a breach run for one limit in
         -- the order usage records are committed, one at a time (a single
-        -- ledger transaction per usage record). Two publications close
+        -- calculation store transaction per usage record). Two publications close
         -- together therefore cannot both open a breach: the second sees the
         -- first.
 

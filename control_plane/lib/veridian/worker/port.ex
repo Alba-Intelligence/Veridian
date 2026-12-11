@@ -315,7 +315,7 @@ defmodule Veridian.Worker.Port do
     {:noreply, s}
   end
 
-  # The ledger takes the result hash as an `Id`, so the text is parsed here. The
+  # The calculation store takes the result hash as an `Id`, so the text is parsed here. The
   # codec has validated the text, so a parse failure is a protocol error.
   defp on_message(%{type: :succeeded} = m, s) do
     case Id.parse(m.result_hash) do

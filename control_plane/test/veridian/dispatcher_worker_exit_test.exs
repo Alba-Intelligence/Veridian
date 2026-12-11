@@ -3,14 +3,14 @@ defmodule Veridian.DispatcherWorkerExitTest do
 
   import Veridian.DispatcherTest.Helpers
 
-  alias Veridian.{Dispatcher, Ledger}
-  alias Veridian.DispatcherTest.FlakyLedger
+  alias Veridian.{Dispatcher, CalcStore}
+  alias Veridian.DispatcherTest.FlakyCalcStore
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   describe "worker exit" do
     test "worker_exited counts an attempt only against the next ticket due when nothing runs; the reported one is requeued uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -27,12 +27,12 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).status == :computing and db_node(a).attempts == 1
-      assert db_node(b).status == :computing and db_node(b).attempts == 2
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
+      assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 2
       # The unattributed ticket keeps its ticket and is queued; the counted ticket is replaced.
-      assert %{phase: :queued, node: ^a} = Map.fetch!(snap.core.tickets, ta)
+      assert %{phase: :queued, calc_node: ^a} = Map.fetch!(snap.core.tickets, ta)
       refute Map.has_key?(snap.core.tickets, tb)
-      queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.node
+      queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.calc_node
       assert Enum.sort(queued) == Enum.sort([a, b])
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
       assert snap.core.workers.w1.lifecycle == :stopped
@@ -41,7 +41,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
 
     test "a process exit counts an attempt against the running ticket only and requeues the others uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -54,16 +54,16 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
-      assert db_node(b).status == :computing and db_node(b).attempts == 1
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
+      assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
       refute Map.has_key?(snap.core.tickets, ta)
-      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
     test "a process exit with nothing started counts an attempt against the ticket due next and no other" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -74,16 +74,16 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).attempts == 2
-      assert db_node(b).attempts == 1
+      assert db_calc_node(a).attempts == 2
+      assert db_calc_node(b).attempts == 1
       refute Map.has_key?(snap.core.tickets, ta)
-      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
-    test "a node at its last attempt fails with no ticket when its worker exits" do
+    test "a calculation node at its last attempt fails with no ticket when its worker exits" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 1)
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -101,15 +101,15 @@ defmodule Veridian.DispatcherWorkerExitTest do
       Dispatcher.worker_exited(d, :w2, "killed")
       _ = Dispatcher.snapshot(d)
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).status == :failed and db_node(a).attempts == 2
+      assert db_calc_node(a).status == :failed and db_calc_node(a).attempts == 2
       assert snap.core.tickets == %{}
       assert FakeTransport.stopped(t) == [{:w1, "killed"}, {:w2, "killed"}]
     end
 
-    test "a host loss with nothing started counts no attempt and makes no ledger call" do
-      {:ok, _} = FlakyLedger.start_link()
-      %{d: d, transport: t} = start_dispatcher(ledger: FlakyLedger, bundle_size: 2)
-      [a, b] = pending_nodes(1, 2)
+    test "a host loss with nothing started counts no attempt and makes no calculation store call" do
+      {:ok, _} = FlakyCalcStore.start_link()
+      %{d: d, transport: t} = start_dispatcher(calc_store: FlakyCalcStore, bundle_size: 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -120,16 +120,16 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).attempts == 1 and db_node(b).attempts == 1
+      assert db_calc_node(a).attempts == 1 and db_calc_node(b).attempts == 1
       assert Enum.sort(queued_ids(snap)) == Enum.sort([ta, tb])
-      assert FlakyLedger.calls(:crash_bundle) == []
+      assert FlakyCalcStore.calls(:crash_bundle) == []
       assert FakeTransport.stopped(t) == [{:w1, "lost"}]
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
     test "a host loss with a running ticket counts that ticket only" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -142,16 +142,16 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).attempts == 2
-      assert db_node(b).attempts == 1
-      assert %{phase: :queued, node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      assert db_calc_node(a).attempts == 2
+      assert db_calc_node(b).attempts == 1
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
       refute Map.has_key?(snap.core.tickets, ta)
       assert FakeTransport.stopped(t) == [{:w1, "lost"}]
     end
 
     test "an unknown or already gone worker is ignored" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 1)
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -173,11 +173,14 @@ defmodule Veridian.DispatcherWorkerExitTest do
     end
   end
 
-  describe "a failing ledger on commit" do
+  describe "a failing calculation store on commit" do
     test "state keeps the report, backoff doubles, alerts, commits after recovery" do
-      {:ok, _} = FlakyLedger.start_link()
-      %{d: d, clock: c} = start_dispatcher(ledger: FlakyLedger, bundle_size: 1, alert_after: 2)
-      [a] = pending_nodes(1, 1)
+      {:ok, _} = FlakyCalcStore.start_link()
+
+      %{d: d, clock: c} =
+        start_dispatcher(calc_store: FlakyCalcStore, bundle_size: 1, alert_after: 2)
+
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -186,14 +189,14 @@ defmodule Veridian.DispatcherWorkerExitTest do
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
 
-      FlakyLedger.fail_next(:commit_bundle, 2)
+      FlakyCalcStore.fail_next(:commit_bundle, 2)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
 
       snap1 = Dispatcher.snapshot(d)
       assert snap1.core.tickets[ta].phase == :reported
       assert snap1.core.workers.w1.lifecycle == :busy
-      assert db_node(a).status == :computing
+      assert db_calc_node(a).status == :computing
       assert snap1.failures == %{{:commit, :w1} => 1}
       assert [{1_000, _, {:retry, {:commit, :w1}, _}}] = ManualClock.pending(c)
       refute_received {:alert, _}
@@ -203,31 +206,31 @@ defmodule Veridian.DispatcherWorkerExitTest do
 
       ManualClock.advance(c, 1)
       assert Dispatcher.snapshot(d).failures == %{{:commit, :w1} => 2}
-      assert_received {:alert, {:ledger_failing, {:commit, :w1}, 2}}
+      assert_received {:alert, {:calc_store_failing, {:commit, :w1}, 2}}
       assert [{3_000, _, {:retry, {:commit, :w1}, _}}] = ManualClock.pending(c)
 
       ManualClock.advance(c, 2_000)
       snap3 = Dispatcher.snapshot(d)
       assert snap3.failures == %{}
-      assert db_node(a).status == :complete
+      assert db_calc_node(a).status == :complete
       assert snap3.core.tickets == %{}
       assert snap3.core.workers.w1.lifecycle == :idle
-      assert length(FlakyLedger.calls(:commit_bundle)) == 3
+      assert length(FlakyCalcStore.calls(:commit_bundle)) == 3
     end
 
     test "a whole-bundle refusal is retried at the maximum backoff and alerted at the third failure" do
-      {:ok, _} = FlakyLedger.start_link()
+      {:ok, _} = FlakyCalcStore.start_link()
 
       %{d: d, clock: c} =
         start_dispatcher(
-          ledger: FlakyLedger,
+          calc_store: FlakyCalcStore,
           bundle_size: 1,
           retry_backoff_ms: 1_000,
           retry_backoff_max_ms: 2_000,
           alert_after: 3
         )
 
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -236,7 +239,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
 
-      FlakyLedger.refuse_next(:commit_bundle, 3, :unknown_node)
+      FlakyCalcStore.refuse_next(:commit_bundle, 3, :unknown_calc_node)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
       assert [{1_000, _, {:retry, {:commit, :w1}, _}}] = ManualClock.pending(c)
@@ -250,28 +253,28 @@ defmodule Veridian.DispatcherWorkerExitTest do
       # Third failure at 3000: the alert fires, the backoff is capped at 2000.
       ManualClock.advance(c, 2_000)
       _ = Dispatcher.snapshot(d)
-      assert_received {:alert, {:ledger_failing, {:commit, :w1}, 3}}
+      assert_received {:alert, {:calc_store_failing, {:commit, :w1}, 3}}
       assert [{5_000, _, {:retry, {:commit, :w1}, _}}] = ManualClock.pending(c)
-      assert db_node(a).status == :computing
+      assert db_calc_node(a).status == :computing
 
       ManualClock.advance(c, 2_000)
       _ = Dispatcher.snapshot(d)
-      assert db_node(a).status == :complete
+      assert db_calc_node(a).status == :complete
       assert Dispatcher.snapshot(d).core.tickets == %{}
-      assert length(FlakyLedger.calls(:commit_bundle)) == 4
+      assert length(FlakyCalcStore.calls(:commit_bundle)) == 4
     end
   end
 
   describe "skipped answers and on_settled" do
-    # D-104: a node already complete under the ticket's own key is a replay of a
+    # D-104: a calculation node already complete under the ticket's own key is a replay of a
     # committed write, so it settles like one (it was alerted as skipped before).
-    test "a node already settled under the ticket's key: adopted, settled, not requeued" do
+    test "a calculation node already settled under the ticket's key: adopted, settled, not requeued" do
       me = self()
 
       %{d: d} =
         start_dispatcher(bundle_size: 1, on_settled: fn event -> send(me, {:settled, event}) end)
 
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -280,10 +283,10 @@ defmodule Veridian.DispatcherWorkerExitTest do
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
 
-      # The test settles the node in the ledger before the worker reports.
-      assert db_node(a).status == :computing
-      Ledger.succeed(a, result_for(a))
-      assert db_node(a).status == :complete
+      # The test settles the calculation node in the calculation store before the worker reports.
+      assert db_calc_node(a).status == :computing
+      CalcStore.succeed(a, result_for(a))
+      assert db_calc_node(a).status == :complete
 
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
@@ -302,7 +305,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       %{d: d} =
         start_dispatcher(bundle_size: 2, on_settled: fn event -> send(me, {:settled, event}) end)
 
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)

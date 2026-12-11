@@ -10,7 +10,7 @@ defmodule Veridian.CalcId do
       is the code, not the release or the version label (spec 02, D-060).
     * `as_of` - UTC instant, microsecond precision (D-015).
     * `inputs` - `:content` identifiers of the resolved input versions.
-    * `prerequisites` - `:result` identifiers of each prerequisite node. Result
+    * `prerequisites` - `:result` identifiers of each prerequisite calculation node. Result
       hashes, not calc_ids, so an upstream change that leaves a result
       byte-identical leaves every downstream calc_id unchanged (early cutoff).
 

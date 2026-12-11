@@ -4,13 +4,13 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
   import Veridian.DispatcherTest.Helpers
 
   alias Veridian.Dispatcher
-  alias Veridian.DispatcherTest.FlakyLedger
+  alias Veridian.DispatcherTest.FlakyCalcStore
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   describe "assign in manual mode" do
     test "one send with the jobs in bundle order, and the start timer armed at its deadline" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2)
-      [a, b, x] = pending_nodes(1, 3)
+      [a, b, x] = pending_calc_nodes(1, 3)
       assert {:ok, [_, _, _]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {x, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -29,7 +29,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
 
     test "a send failure stops the worker without counting anything; tickets stay queued" do
       %{d: d, transport: t, clock: c} = start_dispatcher()
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [_, _]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -45,11 +45,11 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       snap = Dispatcher.snapshot(d)
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
-      assert MapSet.new(queued_nodes(snap)) == MapSet.new([a, b])
+      assert MapSet.new(queued_calc_nodes(snap)) == MapSet.new([a, b])
       assert Enum.all?(snap.core.tickets, fn {_, tk} -> tk.phase == :queued end)
 
-      assert db_node(a).status == :computing and db_node(a).attempts == 1
-      assert db_node(b).status == :computing and db_node(b).attempts == 1
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
+      assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
     end
   end
 
@@ -63,20 +63,20 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert :ok = Dispatcher.worker_ready(d, :w1)
       _ = Dispatcher.snapshot(d)
 
-      nodes = pending_nodes(1, 3)
-      assert {:ok, [:ok, :ok, :ok]} = Dispatcher.enqueue(d, Enum.map(nodes, &{&1, 0}))
+      calc_nodes = pending_calc_nodes(1, 3)
+      assert {:ok, [:ok, :ok, :ok]} = Dispatcher.enqueue(d, Enum.map(calc_nodes, &{&1, 0}))
 
       assert [{:w1, j1}, {:w2, j2}] = FakeTransport.sent(t)
       assert length(j1) == 2
       assert length(j2) == 1
-      assert Enum.map(j1 ++ j2, & &1.calc_id) == nodes
+      assert Enum.map(j1 ++ j2, & &1.calc_id) == calc_nodes
     end
   end
 
   describe "start timeout" do
     test "counts an attempt only against the attributed ticket, requeues the rest, and stops the worker at capacity" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, queue_capacity: 2)
-      [a, b, x, y] = pending_nodes(1, 4)
+      [a, b, x, y] = pending_calc_nodes(1, 4)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -89,28 +89,28 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       snap = Dispatcher.snapshot(d)
 
       # Attributed ticket a: counted, computing again on its second attempt.
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
       # Unattributed ticket b: not counted, still computing on attempt 1.
-      assert db_node(b).status == :computing and db_node(b).attempts == 1
+      assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
 
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}]
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
 
       refute Map.has_key?(snap.core.tickets, ta)
-      assert snap.core.tickets[tb].phase == :queued and snap.core.tickets[tb].node == b
+      assert snap.core.tickets[tb].phase == :queued and snap.core.tickets[tb].calc_node == b
 
       # x, y, b and a new ticket for a: the retry ignores the capacity of 2.
-      queued = for {id, tk} <- snap.core.tickets, tk.phase == :queued, do: {id, tk.node}
+      queued = for {id, tk} <- snap.core.tickets, tk.phase == :queued, do: {id, tk.calc_node}
       assert length(queued) == 4
       assert Enum.count(queued, fn {_, n} -> n == a end) == 1
       assert Enum.count(queued, fn {_, n} -> n == b end) == 1
       assert MapSet.new(Enum.map(queued, &elem(&1, 1))) == MapSet.new([a, b, x, y])
     end
 
-    test "at the last attempt the attributed node fails and gets no new ticket" do
+    test "at the last attempt the attributed calculation node fails and gets no new ticket" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 1)
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -120,7 +120,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       ManualClock.advance(c, 1_000)
       # snapshot/1 returns only after the dispatcher has handled the timer.
       assert [retry_id] = queued_ids(Dispatcher.snapshot(d))
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
 
       assert :ok = Dispatcher.register_worker(d, :w2, :build)
       assert :ok = Dispatcher.worker_ready(d, :w2)
@@ -129,7 +129,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
 
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
-      assert db_node(a).status == :failed and db_node(a).attempts == 2
+      assert db_calc_node(a).status == :failed and db_calc_node(a).attempts == 2
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}, {:w2, "start timeout"}]
 
       assert snap.core.tickets == %{}
@@ -140,7 +140,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
   describe "timer tokens" do
     test "a stale or foreign timer message does nothing; arming again leaves one timer" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 1)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [_, _]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -176,14 +176,14 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
     end
   end
 
-  describe "a failing ledger on the start timeout" do
+  describe "a failing calculation store on the start timeout" do
     test "changes nothing, retries with doubling backoff, alerts, completes after recovery" do
-      {:ok, _} = FlakyLedger.start_link()
+      {:ok, _} = FlakyCalcStore.start_link()
 
       %{d: d, transport: t, clock: c} =
-        start_dispatcher(ledger: FlakyLedger, bundle_size: 1, alert_after: 2)
+        start_dispatcher(calc_store: FlakyCalcStore, bundle_size: 1, alert_after: 2)
 
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -191,8 +191,8 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert {:ok, [_]} = Dispatcher.assign(d, :w1)
       before = Dispatcher.snapshot(d)
 
-      # First timeout: the ledger fails, nothing changes, a retry is due after 1000 ms.
-      FlakyLedger.fail_next(:crash_bundle, 2)
+      # First timeout: the calculation store fails, nothing changes, a retry is due after 1000 ms.
+      FlakyCalcStore.fail_next(:crash_bundle, 2)
       ManualClock.advance(c, 1_000)
       snap1 = Dispatcher.snapshot(d)
       assert snap1.core == before.core
@@ -210,30 +210,30 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       ManualClock.advance(c, 1)
       snap2 = Dispatcher.snapshot(d)
       assert snap2.failures == %{{:start_timeout, :w1} => 2}
-      assert_received {:alert, {:ledger_failing, {:start_timeout, :w1}, 2}}
+      assert_received {:alert, {:calc_store_failing, {:start_timeout, :w1}, 2}}
       assert [{4_000, _, {:retry, {:start_timeout, :w1}, _}}] = ManualClock.pending(c)
 
-      # The ledger has recovered: the retry completes the timeout.
+      # The calculation store has recovered: the retry completes the timeout.
       ManualClock.advance(c, 2_000)
       snap3 = Dispatcher.snapshot(d)
       assert snap3.failures == %{}
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}]
       assert snap3.core.workers.w1.lifecycle == :stopped
-      assert db_node(a).status == :computing and db_node(a).attempts == 2
+      assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
       assert [_] = queued_ids(snap3)
     end
 
     test "a retry is dropped when the worker has stopped meanwhile" do
-      {:ok, _} = FlakyLedger.start_link()
-      %{d: d, clock: c} = start_dispatcher(ledger: FlakyLedger, bundle_size: 1)
-      [a] = pending_nodes(1, 1)
+      {:ok, _} = FlakyCalcStore.start_link()
+      %{d: d, clock: c} = start_dispatcher(calc_store: FlakyCalcStore, bundle_size: 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
       _ = Dispatcher.snapshot(d)
       assert {:ok, [_]} = Dispatcher.assign(d, :w1)
 
-      FlakyLedger.fail_next(:crash_bundle, 1)
+      FlakyCalcStore.fail_next(:crash_bundle, 1)
       ManualClock.advance(c, 1_000)
       assert Dispatcher.snapshot(d).failures == %{{:start_timeout, :w1} => 1}
 
@@ -246,7 +246,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
       assert snap.failures == %{}
-      assert length(FlakyLedger.calls(:crash_bundle)) == 1
+      assert length(FlakyCalcStore.calls(:crash_bundle)) == 1
       refute_received {:alert, _}
     end
   end

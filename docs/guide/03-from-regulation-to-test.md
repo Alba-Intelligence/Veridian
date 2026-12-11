@@ -17,7 +17,7 @@ that could drift (D-084). Three kinds of tag exist:
 | `-- test: <path>` | in a spec construct no model covers | this test file checks it directly | `tools/reg-trace.sh --check` |
 
 A replay test is linked to its model by naming it (`graph_replay_test.exs`
-names `calc_graph`; `ledger_replay_test.exs` carries a `# model: calc_graph`
+names `calc_graph`; `calc_store_replay_test.exs` carries a `# model: calc_graph`
 comment). The tool lists the test, and the Elixir modules it names, as the
 route from model to code.
 
@@ -52,10 +52,10 @@ REGULATION  BCBS239.P3
   BCBS 239, Principles for effective risk data aggregation and risk reporting (2013); IDs are principle numbers, P1 to P14
   https://www.bis.org/publ/bcbs239.htm
   (the link is to the whole text; the id names the part)
-SPEC        specs/calculation/02b-node-execution.allium:228  OneNodePerCalcId   [stated in Allium; reviewed by people]
-MODEL       models/calculation/calc_graph.qnt  oneNodePerCalcId   [random simulation, small instance; not a proof]
+SPEC        specs/calculation/02b-calculation-node-execution.allium:228  OneCalcNodePerCalcId   [stated in Allium; reviewed by people]
+MODEL       models/calculation/calc_graph.qnt  oneCalcNodePerCalcId   [random simulation, small instance; not a proof]
 TEST        control_plane/test/veridian/graph_replay_test.exs   [replays model traces; modules named: Veridian.Graph ; shows the code can follow the sampled traces]
-TEST        control_plane/test/veridian/ledger_replay_test.exs   [replays model traces; modules named: Veridian.DataCase Veridian.Graph Veridian.Ledger ; shows the code can follow the sampled traces]
+TEST        control_plane/test/veridian/calc_store_replay_test.exs   [replays model traces; modules named: Veridian.DataCase Veridian.Graph Veridian.CalcStore ; shows the code can follow the sampled traces]
 TEST        control_plane/test/veridian/schema_model_trace_test.exs   [ties code to this model element by name; modules named: Veridian.DataCase Veridian.Id Veridian.Repo Veridian.Store ]
 SPEC        specs/calculation/02-calculation-graph.allium:61  CanonicalInputOrdering   [stated in Allium; reviewed by people]
 TEST        control_plane/test/veridian/calc_id_test.exs   [direct test, no model]
@@ -70,9 +70,9 @@ Principle 3 asks for accuracy and integrity of aggregated risk data. The specs
 offer three pieces of evidence for it, and the output shows how far each is
 followed:
 
-- **One node per calculation identity (`OneNodePerCalcId`)** is the best
+- **One node per calculation identity (`OneCalcNodePerCalcId`)** is the best
   followed: stated in a spec, modelled, replayed against the Elixir graph and
-  the PostgreSQL ledger, and tied to the database's primary key on `calc_id`
+  the PostgreSQL calculation store, and tied to the database's primary key on `calc_id`
   (`schema_model_trace_test.exs` names the model element, D-080).
 - **Canonical input ordering and canonical rounding** are specified and checked
   by direct tests (frozen vectors from an independent generator, order
@@ -126,7 +126,7 @@ person decides.
   Today the link is to a file, not to a test case or assertion.
 - **Name joins miss things.** A replay test that does not name its model is
   invisible to the join until it carries a `# model:` comment (this happened
-  with `ledger_replay_test.exs`). `--check` verifies that what is tagged
+  with `calc_store_replay_test.exs`). `--check` verifies that what is tagged
   exists; it does not find what should have been tagged.
 - **Coverage is thin.** Seven tags exist: principle 3 on
   three constructs, and paragraphs 16 and 19 to 25 of MAR21. Every other part of every regulation answers "no spec construct cites

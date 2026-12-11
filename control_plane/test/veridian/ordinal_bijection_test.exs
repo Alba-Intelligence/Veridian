@@ -5,7 +5,7 @@ defmodule Veridian.OrdinalBijectionTest do
   # The negative control at the end proves the assertions can fail.
   use ExUnit.Case, async: true
 
-  alias Veridian.Test.{CalcGraphLedgerAdapter, DispatchLedgerAdapter, LedgerFenceAdapter}
+  alias Veridian.Test.{CalcGraphCalcStoreAdapter, DispatchCalcStoreAdapter, CalcStoreFenceAdapter}
 
   # Checks one adapter map over a dense model universe (which must start at 0).
   # `none` is the value that would mean "no entity"; no model id may map to it.
@@ -30,21 +30,21 @@ defmodule Veridian.OrdinalBijectionTest do
     end
   end
 
-  describe "dispatch ledger replay: calc/1 over the node universe 0..2" do
-    test "model node 0 maps to a valid, distinct calc id; the map is a bijection (first, last, count)" do
-      assert_bijection(&DispatchLedgerAdapter.calc/1, Enum.to_list(0..2), nil)
+  describe "dispatch calculation store replay: calc/1 over the calculation node universe 0..2" do
+    test "model calculation node 0 maps to a valid, distinct calc id; the map is a bijection (first, last, count)" do
+      assert_bijection(&DispatchCalcStoreAdapter.calc/1, Enum.to_list(0..2), nil)
     end
   end
 
-  describe "ledger fence replay: calc/1 over the node universe [0, 1]" do
-    test "model node 0 maps to a valid, distinct calc id; the map is a bijection (first, last, count)" do
-      assert_bijection(&LedgerFenceAdapter.calc/1, [0, 1], nil)
+  describe "calculation store fence replay: calc/1 over the calculation node universe [0, 1]" do
+    test "model calculation node 0 maps to a valid, distinct calc id; the map is a bijection (first, last, count)" do
+      assert_bijection(&CalcStoreFenceAdapter.calc/1, [0, 1], nil)
     end
   end
 
-  describe "calc graph ledger replay: req_uuid/1 over the request universe 0..2" do
+  describe "calc graph calculation store replay: req_uuid/1 over the request universe 0..2" do
     test "model request 0 maps to a valid, distinct uuid; the map is a bijection (first, last, count)" do
-      assert_bijection(&CalcGraphLedgerAdapter.req_uuid/1, [0, 1, 2], nil)
+      assert_bijection(&CalcGraphCalcStoreAdapter.req_uuid/1, [0, 1, 2], nil)
     end
   end
 

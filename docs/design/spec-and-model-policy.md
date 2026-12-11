@@ -17,7 +17,7 @@ this?" has found a defect (log it in `docs/dev-log/defects.md`).
   the choice is written down where the reader meets it (a `Vocabulary:` line, a
   header comment, a decision).
 - One name per concept and one concept per name. A word that covers two things
-  is split (D-123: "ledger" is the calculation store, not the result store).
+  is split (D-123: "calculation store" is the calculation store, not the result store).
 - The base of a number is never implicit: numbering is 0-based everywhere,
   "none" is a named negative constant and never 0, and an ordinal is called an
   ordinal (D-121). The full convention, the grep recipes and the known gaps are in
@@ -70,12 +70,12 @@ Allium only.
 
 | Spec | Protocol | Model |
 |---|---|---|
-| 07 julia-workers | bundled dispatch, heartbeat loss, ledger commit per bundle | `bundled_dispatch.qnt` (D-055, D-056) |
-| 02 calculation-graph | node completion and invalidation against the ledger | `calc_graph.qnt` (D-061) |
-| 07d job-dispatch, 02b calculation ledger | dispatcher and ledger interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure, restart recovery (lost requeue: crash-then-cpRestart). Not covered: time, priorities, recycling | `dispatch_ledger.qnt` (D-097, D-098) |
-| 07d job-dispatch, 02b calculation ledger | idempotent ledger writes: fencing keys, a write committed with its reply lost, retry (replayed), stale writes and the dispatcher following the ledger | `ledger_fence.qnt` (D-104) |
+| 07 julia-workers | bundled dispatch, heartbeat loss, calculation store commit per bundle | `bundled_dispatch.qnt` (D-055, D-056) |
+| 02 calculation-graph | node completion and invalidation against the calculation store | `calc_graph.qnt` (D-061) |
+| 07d job-dispatch, 02b calculation store | dispatcher and calculation store interplay: capacity and backpressure, held-back nodes, timers and stale retry, send failure, restart recovery (lost requeue: crash-then-cpRestart). Not covered: time, priorities, recycling | `dispatch_calc_store.qnt` (D-097, D-098) |
+| 07d job-dispatch, 02b calculation store | idempotent calculation store writes: fencing keys, a write committed with its reply lost, retry (replayed), stale writes and the dispatcher following the calculation store | `calc_store_fence.qnt` (D-104) |
 | 02e shared-inputs | declared shared-input stages, one computation per shared input, payloads fetched once per host, dependents on warm hosts | `shared_inputs.qnt` (D-077) |
-| 06 batch-scheduling | run cut-off, capacity request, resumption from the ledger | next (D-059) |
+| 06 batch-scheduling | run cut-off, capacity request, resumption from the calculation store | next (D-059) |
 | 20 production-operations | recovery, release freeze window, interrupted-run resume | next with 06 (D-059) |
 | 07 julia-workers, the rest | Slurm allocations, hosts joining, retiring, eviction, EOD array | next (D-059) |
 | 05 configuration-release, 21 model-risk-management | four-eyes release gate, withdrawn validation | `release_gate.qnt` (D-057) |
@@ -178,7 +178,7 @@ it. Method: **trace replay in ExUnit**.
    the violating traces of negative controls, are both kept as fixtures.
 2. For each modelled protocol the control plane has one **adapter** module
    (test support, not production code). It starts the real components with
-   fakes only for the outside world (workers, clock, ledger store), and maps
+   fakes only for the outside world (workers, clock, calculation store), and maps
    each model action to the matching call or message.
 3. An ExUnit test replays every step of a trace through the adapter and, after
    each step, compares the model's state with a projection of the real state
@@ -191,11 +191,11 @@ it. Method: **trace replay in ExUnit**.
    Until the first control-plane code exists the adapters do not, and the gate
    of section 4 covers the models alone.
 
-The `dispatch_ledger` model (D-097) is replayed by `Veridian.Test.DispatchLedgerAdapter`
-(`control_plane/test/support/dispatch_ledger_adapter.ex`), driven by
-`control_plane/test/veridian/dispatch_ledger_replay_test.exs`. Its fixtures are
-`control_plane/fixtures/traces/dispatch_ledger/` (20 random traces) and
-`control_plane/fixtures/traces/dispatch_ledger_mutants/` (4 negative controls,
+The `dispatch_calc_store` model (D-097) is replayed by `Veridian.Test.DispatchCalcStoreAdapter`
+(`control_plane/test/support/dispatch_calc_store_adapter.ex`), driven by
+`control_plane/test/veridian/dispatch_calc_store_replay_test.exs`. Its fixtures are
+`control_plane/fixtures/traces/dispatch_calc_store/` (20 random traces) and
+`control_plane/fixtures/traces/dispatch_calc_store_mutants/` (4 negative controls,
 each of which must diverge from the real dispatcher).
 
 Limits: replay shows that the code can follow the traces simulated, not that it
@@ -255,7 +255,7 @@ tests, and they do not replace the models: a model covers behaviour over time,
 and this check covers the shape of the code.
 
 **Lesson (D-097).** A difference between a replay and its model is a finding,
-not a failure to silence. In the first `dispatch_ledger` model, release, requeue
+not a failure to silence. In the first `dispatch_calc_store` model, release, requeue
 and commit were separate steps, while the code does each as one atomic event,
 and a failed timeout write disarms the timer, which the model did not have. Where
 the code's atomicity is the design, the model is changed to match the code, and

@@ -91,7 +91,7 @@ defmodule Veridian.Test.Traces do
   @named_constants %{
     "firstId" => 0,
     "NO_HOST" => -1,
-    "NO_NODE" => -1,
+    "NO_CALC_NODE" => -1,
     "NO_KEY" => -1,
     "NO_ALLOC" => -1,
     "NO_TICKET" => -1

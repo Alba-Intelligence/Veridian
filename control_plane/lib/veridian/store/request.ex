@@ -1,11 +1,11 @@
 defmodule Veridian.Store.Request do
-  @moduledoc "A calculation request (spec 02 `CalculationRequest`), reduced to what the ledger rules need."
+  @moduledoc "A calculation request (spec 02 `CalculationRequest`), reduced to what the calculation store rules need."
   use Ash.Resource,
     domain: Veridian.Store,
     data_layer: AshPostgres.DataLayer
 
   postgres do
-    table "ledger_requests"
+    table "calc_requests"
     repo Veridian.Repo
 
     # Each constraint names what it enforces (D-080): see SchemaModelTraceTest.
@@ -17,7 +17,7 @@ defmodule Veridian.Store.Request do
   end
 
   attributes do
-    # The caller chooses the id (the request's identity outside the ledger).
+    # The caller chooses the id (the request's identity outside the calculation store).
     uuid_primary_key :id, writable?: true, public?: true
 
     attribute :status, :atom,

@@ -1,13 +1,13 @@
 defmodule Veridian.Dispatcher do
   @moduledoc """
   The job dispatcher as a process (specs 07, 07d; D-094). It owns one
-  `Veridian.Dispatch` state and works with the ledger, a transport to the workers
+  `Veridian.Dispatch` state and works with the calculation store, a transport to the workers
   and a clock. The state machine does the decisions; this module does the effects.
 
   ## Events
 
     * `register_worker/3` and `worker_ready/2`: a worker starts, then becomes idle.
-    * `enqueue/2`: computations are dispatched in the ledger, then queued as tickets.
+    * `enqueue/2`: computations are dispatched in the calculation store, then queued as tickets.
       A first dispatch with no room is held back (kept in `held_back`, in memory,
       lost on restart) and dispatched when an assignment frees room.
     * `assign/2`: an idle worker takes a bundle of tickets.
@@ -19,13 +19,13 @@ defmodule Veridian.Dispatcher do
       (the running ticket; for an exit with nothing started, the ticket due next)
       is counted and requeued, or failed at its last attempt. The other held
       tickets are requeued with no count. A loss with nothing started counts
-      nobody and makes no ledger call.
+      nobody and makes no calculation store call.
     * `{:dispatch_timer, :start, worker, token}`: a busy worker has started nothing
       in time (WorkerStartTimesOut). The attributed ticket is counted, the worker is stopped.
     * `{:dispatch_timer, :compute, worker, token, ticket_id}`: the running ticket is
       past its compute timeout (ComputationTimeoutKillsWorker). The attributed ticket
       is counted, the worker is stopped.
-    * `{:retry, key, token}`: a ledger event that failed is run again.
+    * `{:retry, key, token}`: a calculation store event that failed is run again.
 
   In `:auto` mode every idle worker is offered work after `worker_ready/2`, after
   `enqueue/2`, and after a commit or a timeout requeues tickets. In `:manual` mode
@@ -33,21 +33,21 @@ defmodule Veridian.Dispatcher do
 
   ## Order of operations
 
-  An event computes its new state from the current state, writes the ledger, and
+  An event computes its new state from the current state, writes the calculation store, and
   only then adopts the new state. Then it sends or stops the worker, and last it
   arms or cancels the worker's timer. A bundle is sent before its start timer is
-  armed. A ledger failure changes nothing: the event is retried later against the
+  armed. A calculation store failure changes nothing: the event is retried later against the
   then current state, with exponential backoff, and `:alert` is called from the
   `alert_after`-th failure of that event.
 
-  A report is adopted at once, without the ledger. If a started ticket is still
+  A report is adopted at once, without the calculation store. If a started ticket is still
   assigned, its compute timer is kept. Else, if the worker still holds an assigned
   ticket, the start timer is armed for the next one. Otherwise the timer is
-  cancelled and the bundle is committed, in one ledger transaction. A commit
+  cancelled and the bundle is committed, in one calculation store transaction. A commit
   that fails leaves the reported bundle in place; it is retried under the key
   `{:commit, worker}`.
 
-  A requeued ticket keeps the node, priority, purpose and payload of the ticket it
+  A requeued ticket keeps the calculation node, priority, purpose and payload of the ticket it
   replaces, and gets a new id from the counter. `:on_settled` is called with
   `{calc_id, :settled}` for each settled answer, after the state is adopted.
 
@@ -64,26 +64,26 @@ defmodule Veridian.Dispatcher do
 
   ## Fencing keys (D-104)
 
-  Every ticket carries its node's fencing key, and every ledger write carries the
+  Every ticket carries its calculation node's fencing key, and every calculation store write carries the
   ticket's key (`Veridian.Dispatcher.Fence`). A new computation's key is drawn
-  from the ledger before its dispatch write; a recomputation or a recovered ticket
-  uses the key the ledger keeps for the node. A crash write carries the ticket's
+  from the calculation store before its dispatch write; a recomputation or a recovered ticket
+  uses the key the calculation store keeps for the calculation node. A crash write carries the ticket's
   key and the next ticket's key, drawn before the write. A database timeout can
   come after a write that committed, so a failed write is retried with the same
-  keys: the ledger answers `{:replayed, :requeue}` or `{:replayed, :settled}` and
+  keys: the calculation store answers `{:replayed, :requeue}` or `{:replayed, :settled}` and
   the dispatcher acts as the lost reply would have said, with no attempt counted again.
   A `{:stale, _}` answer is discarded; a stale commit stops its worker (reason
-  `"stale ticket"`), and the dispatcher follows the ledger (07d
-  TicketFollowsLedger): a node still computing gets a ticket with its current
-  key unless one is open. A failure to draw keys is a ledger failure: nothing is
-  written and the event is retried. A ticket with no key (a node recovered from
+  `"stale ticket"`), and the dispatcher follows the calculation store (07d
+  TicketFollowsCalcStore): a calculation node still computing gets a ticket with its current
+  key unless one is open. A failure to draw keys is a calculation store failure: nothing is
+  written and the event is retried. A ticket with no key (a calculation node recovered from
   before D-104) is written unkeyed, as before, and has no fence.
 
   ## Attempt log (D-104; `Veridian.Dispatcher.Attempts`)
 
   An assigned bundle opens an attempt for each keyed ticket, after the bundle is
-  sent, in one ledger call. A keyed commit or crash closes it, with the reason and
-  the log tail of each rejected or crashed node (`details:`). The details are
+  sent, in one calculation store call. A keyed commit or crash closes it, with the reason and
+  the log tail of each rejected or crashed calculation node (`details:`). The details are
   captured on the write's first attempt and kept if it fails, so its retry sends
   the same ones. The log is for inspection only: a failing open or log tail is
   alerted and changes no dispatch decision.
@@ -91,18 +91,18 @@ defmodule Veridian.Dispatcher do
   ## Recovery after a restart (open question b)
 
   The state (queued and assigned tickets, held-back items, retries, armed timers)
-  dies with the process; the ledger keeps its nodes. With `recover: true` the
-  dispatcher reads `Veridian.Ledger.recovery_set/0` before it handles any message
-  (`handle_continue/2`). Each computing node is queued again as a computation
-  ticket, and each node with a recomputation in flight as a recomputation ticket,
-  both with `retry: true`: no ledger write, no attempt counted, capacity not
-  applied. Each takes the key the ledger keeps for it (one `lookup/1` per node). The payload and the priority of each come from `recipe`
+  dies with the process; the calculation store keeps its calculation nodes. With `recover: true` the
+  dispatcher reads `Veridian.CalcStore.recovery_set/0` before it handles any message
+  (`handle_continue/2`). Each computing calculation node is queued again as a computation
+  ticket, and each calculation node with a recomputation in flight as a recomputation ticket,
+  both with `retry: true`: no calculation store write, no attempt counted, capacity not
+  applied. Each takes the key the calculation store keeps for it (one `lookup/1` per calculation node). The payload and the priority of each come from `recipe`
   (`(calc_id, purpose) -> {:ok, spec, priority} | :error`, `:error` by default; the
-  ledger keeps no priority, so the recipe restores it). A `:error` answer holds the
-  node in `needs_recipe`; any other answer holds it too and is alerted as
+  calculation store keeps no priority, so the recipe restores it). A `:error` answer holds the
+  calculation node in `needs_recipe`; any other answer holds it too and is alerted as
   `{:bad_recipe, calc_id, answer}`. A later `enqueue/2` that brings its spec queues
   it as a retry.
-  A ledger failure during recovery crashes the process, so the supervisor restarts
+  A calculation store failure during recovery crashes the process, so the supervisor restarts
   it (`Veridian.Worker.Group`).
 
   Ticket ids are 0-based. `next_id` is the id the next ticket gets. With
@@ -120,7 +120,7 @@ defmodule Veridian.Dispatcher do
   use GenServer
   require Logger
 
-  alias Veridian.{Clock, Dispatch, Ledger}
+  alias Veridian.{Clock, Dispatch, CalcStore}
   alias Veridian.Dispatcher.{HostLoss, Transport}
 
   @type key ::
@@ -136,7 +136,7 @@ defmodule Veridian.Dispatcher do
     :core,
     :clock,
     :transport,
-    :ledger,
+    :calc_store,
     :mode,
     :start_timeout_ms,
     :compute_timeout_ms,
@@ -152,9 +152,9 @@ defmodule Veridian.Dispatcher do
     next_token: 0,
     # Items refused for capacity, in arrival order: %{calc_id, priority, spec}.
     held_back: [],
-    # Recovered nodes with no recipe yet: calc_id => purpose.
+    # Recovered calculation nodes with no recipe yet: calc_id => purpose.
     needs_recipe: %{},
-    # Their keys, as the ledger keeps them (nil for a node from before D-104).
+    # Their keys, as the calculation store keeps them (nil for a calculation node from before D-104).
     recovered_keys: %{},
     # First-dispatch keys whose write has no answer yet: calc_id => key (D-104).
     dispatch_keys: %{},
@@ -164,7 +164,7 @@ defmodule Veridian.Dispatcher do
     environments: %{},
     # The details of keyed writes that failed, kept for their retry (D-104).
     attempt_details: %{},
-    # Log text sent by the workers' Ports, by `{worker, node | :exit}`, until used.
+    # Log text sent by the workers' Ports, by `{worker, calc_node | :exit}`, until used.
     logs: %{},
     armed: %{},
     failures: %{},
@@ -204,11 +204,11 @@ defmodule Veridian.Dispatcher do
 
   @doc """
   Enqueues `[{calc_id, priority}]` or `[{calc_id, priority, spec}]`, where `spec`
-  is the job recipe kept as the ticket payload. Answers one item per node, in order:
+  is the job recipe kept as the ticket payload. Answers one item per calculation node, in order:
   `:ok` (dispatched and queued), `:held_back` (no room: kept until an assignment
-  frees room), `{:retrying, reason}` (the ledger write failed and may or may not
-  have committed: the dispatcher retries it, so the node is taken on),
-  `{:skipped, reason}` (the ledger refused it) or `{:invalid_spec, reason}`.
+  frees room), `{:retrying, reason}` (the calculation store write failed and may or may not
+  have committed: the dispatcher retries it, so the calculation node is taken on),
+  `{:skipped, reason}` (the calculation store refused it) or `{:invalid_spec, reason}`.
   `{:error, {:not_accepted, reason}}` for the whole call: nothing was written or
   kept, so the caller must enqueue again (D-105).
   """
@@ -249,7 +249,7 @@ defmodule Veridian.Dispatcher do
   def workers_lost(server, host_id, refs, reason),
     do: GenServer.cast(server, {:workers_lost, host_id, refs, reason})
 
-  @doc "The state, the armed timers and the ledger failure counts."
+  @doc "The state, the armed timers and the calculation store failure counts."
   def snapshot(server), do: GenServer.call(server, :snapshot)
 
   # Server ----------------------------------------------------------------------
@@ -263,7 +263,7 @@ defmodule Veridian.Dispatcher do
       core: core,
       clock: Keyword.get(opts, :clock, Clock.system()),
       transport: Keyword.fetch!(opts, :transport),
-      ledger: Keyword.get(opts, :ledger, Ledger),
+      calc_store: Keyword.get(opts, :calc_store, CalcStore),
       mode: Keyword.get(opts, :mode, :auto),
       start_timeout_ms: Keyword.get(opts, :start_timeout_ms, 60_000),
       compute_timeout_ms: Keyword.get(opts, :compute_timeout_ms, 600_000),
@@ -286,11 +286,11 @@ defmodule Veridian.Dispatcher do
   end
 
   # Recovery (see the moduledoc). Runs before any message is handled, so no worker
-  # is taken on before the recovered nodes are queued. A ledger failure raises: the
+  # is taken on before the recovered calculation nodes are queued. A calculation store failure raises: the
   # process crashes and its supervisor starts it again.
   @impl true
   def handle_continue(:recover, s) do
-    case Veridian.Dispatcher.Failures.ledger_call(s, :recovery_set, []) do
+    case Veridian.Dispatcher.Failures.calc_store_call(s, :recovery_set, []) do
       %{computing: computing, recomputing: recomputing} ->
         s = Veridian.Dispatcher.Starts.recovered(s)
 
@@ -298,14 +298,14 @@ defmodule Veridian.Dispatcher do
           Enum.reduce(
             computing,
             s,
-            &Veridian.Dispatcher.Enqueue.recover_node(&2, &1, :computation)
+            &Veridian.Dispatcher.Enqueue.recover_calc_node(&2, &1, :computation)
           )
 
         s =
           Enum.reduce(
             recomputing,
             s,
-            &Veridian.Dispatcher.Enqueue.recover_node(&2, &1, :recomputation)
+            &Veridian.Dispatcher.Enqueue.recover_calc_node(&2, &1, :recomputation)
           )
 
         {:noreply, s}

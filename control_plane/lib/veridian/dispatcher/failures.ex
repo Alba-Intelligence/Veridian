@@ -1,6 +1,6 @@
 defmodule Veridian.Dispatcher.Failures do
   @moduledoc """
-  Part of `Veridian.Dispatcher`: timeouts, worker exits and losses, and the failure framework (ledger retries, alerts, forgetting a worker).
+  Part of `Veridian.Dispatcher`: timeouts, worker exits and losses, and the failure framework (calculation store retries, alerts, forgetting a worker).
   """
 
   alias Veridian.{Clock, Dispatch}
@@ -9,7 +9,7 @@ defmodule Veridian.Dispatcher.Failures do
 
   # Timeouts --------------------------------------------------------------------
 
-  # Runs the start timeout of `worker` against the current state. The ledger is
+  # Runs the start timeout of `worker` against the current state. The calculation store is
   # written before the state is adopted; a failed write changes nothing and is
   # retried with the same keys (`known`: the next keys drawn, by ticket id).
   @doc false
@@ -49,23 +49,23 @@ defmodule Veridian.Dispatcher.Failures do
         item = Fence.crash_item(attributed, next[attributed.id])
         {details, s} = Attempts.details(s, key, worker, fn -> entries([attributed], reason) end)
 
-        case ledger_call(s, :crash_bundle, [[item], [requeue: true, details: details]]) do
+        case calc_store_call(s, :crash_bundle, [[item], [requeue: true, details: details]]) do
           {:ok, [answer]} ->
             s
             |> forget(key)
             |> stop_attributed(worker, core, {attributed, next[attributed.id]}, answer, reason)
 
           _failed ->
-            s |> Attempts.keep(key, details) |> ledger_failed(key, arg.(next))
+            s |> Attempts.keep(key, details) |> calc_store_failed(key, arg.(next))
         end
 
       {:error, _} ->
-        ledger_failed(s, key, arg.(known))
+        calc_store_failed(s, key, arg.(known))
     end
   end
 
   # The attributed ticket's answer is applied and the worker is stopped; the unattributed tickets were
-  # requeued by the core, without a ledger call.
+  # requeued by the core, without a calculation store call.
   @doc false
   def stop_attributed(s, worker, core, {attributed, next}, answer, reason) do
     s = %{s | core: core}
@@ -80,8 +80,8 @@ defmodule Veridian.Dispatcher.Failures do
 
   # The worker is gone. The core counts an attempt against the attributed ticket only (`mode`: :exit or :lost,
   # D-094) and requeues the other held tickets in place, uncounted. The counted
-  # ticket is written in one ledger call, then requeued or failed. With nothing
-  # counted there is no ledger call. An unknown or stopped worker is ignored.
+  # ticket is written in one calculation store call, then requeued or failed. With nothing
+  # counted there is no calculation store call. An unknown or stopped worker is ignored.
   @doc false
   def exit_event(s, worker, reason, mode),
     do: exit_one(s, worker, reason, mode, &Veridian.Dispatcher.Work.offer_work/1)
@@ -96,7 +96,8 @@ defmodule Veridian.Dispatcher.Failures do
     # The worker has left: the transport drops its pid (WP1 leftover).
     :ok = Transport.forget_worker(s.transport, worker)
     pending = pending_timeout(s, worker)
-    # D-106: the reported tickets of a worker whose commit is in doubt follow the ledger.
+
+    # D-106: the reported tickets of a worker whose commit is in doubt follow the calculation store.
     in_doubt = if Map.has_key?(s.retries, {:commit, worker}), do: reported_of(s, worker), else: []
 
     case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
@@ -133,7 +134,7 @@ defmodule Veridian.Dispatcher.Failures do
               s
               |> park(counted)
               |> Attempts.keep(key, details)
-              |> ledger_failed(key, {:count, counted, next})
+              |> calc_store_failed(key, {:count, counted, next})
           end
 
         s = follow_in_doubt(s, in_doubt)
@@ -158,7 +159,7 @@ defmodule Veridian.Dispatcher.Failures do
   end
 
   # A start timeout keeps the keys of its one attributed ticket; a compute timeout keeps
-  # `{ticket_id, keys}`. Nothing keyed (a node from before D-104): no attributed ticket.
+  # `{ticket_id, keys}`. Nothing keyed (a calculation node from before D-104): no attributed ticket.
   defp timeout_attributed({:start_timeout, _}, %{} = known) when map_size(known) == 1,
     do: {known |> Map.keys() |> hd(), known}
 
@@ -172,7 +173,7 @@ defmodule Veridian.Dispatcher.Failures do
   defp details_key({timeout_key, _id, _known}, _key), do: timeout_key
 
   # The count of a gone worker with a pending timeout write is that write's
-  # ticket, with the keys it sent: the ledger replays it, or applies it if the
+  # ticket, with the keys it sent: the calculation store replays it, or applies it if the
   # first write never committed. The core requeues the attributed ticket in place when it
   # counts no attempt (a loss with nothing started), with the key it replaced; that
   # requeue is taken back here (D-104).
@@ -187,7 +188,7 @@ defmodule Veridian.Dispatcher.Failures do
     end
   end
 
-  # Until its count is written, a counted node is still computing in the ledger, so
+  # Until its count is written, a counted calculation node is still computing in the calculation store, so
   # its ticket stays: held by the stopped worker, where no report or offer reaches it.
   @doc false
   def park(s, counted),
@@ -211,7 +212,7 @@ defmodule Veridian.Dispatcher.Failures do
       {:ok, next} ->
         items = Enum.map(counted, &Fence.crash_item(&1, next[&1.id]))
 
-        case ledger_call(s, :crash_bundle, [items, [requeue: true, details: details]]) do
+        case calc_store_call(s, :crash_bundle, [items, [requeue: true, details: details]]) do
           {:ok, answers} when is_list(answers) and length(answers) == length(counted) ->
             {:ok, Enum.zip_with(counted, answers, &{&1, next[&1.id], &2})}
 
@@ -230,7 +231,7 @@ defmodule Veridian.Dispatcher.Failures do
     do: for(t <- Map.values(s.core.tickets), t.worker == worker, t.phase == :reported, do: t)
 
   # D-106: a reported ticket whose commit is in doubt is taken out of the core (the
-  # core requeued it in place) and follows the ledger, as a stale answer does.
+  # core requeued it in place) and follows the calculation store, as a stale answer does.
   @doc false
   def follow_in_doubt(s, []), do: s
 
@@ -248,7 +249,7 @@ defmodule Veridian.Dispatcher.Failures do
   def reason_text(reason), do: inspect(reason)
 
   # A stop that the transport refuses is logged and alerted; the state is kept, so
-  # the ledger changes and the requeues stand. The worker is already :stopped here.
+  # the calculation store changes and the requeues stand. The worker is already :stopped here.
   @doc false
   def stop_worker_or_alert(s, worker, reason) do
     # A comparison, not a clause: the transport's callback type names only :ok.
@@ -291,7 +292,7 @@ defmodule Veridian.Dispatcher.Failures do
         |> Veridian.Dispatcher.Work.offer_work()
 
       {:failed, next} ->
-        s |> Attempts.keep(key, details) |> ledger_failed(key, {:count, counted, next})
+        s |> Attempts.keep(key, details) |> calc_store_failed(key, {:count, counted, next})
     end
   end
 
@@ -306,9 +307,9 @@ defmodule Veridian.Dispatcher.Failures do
   def retry_event(s, {:follow, _}, ticket),
     do: s |> Fence.follow(ticket) |> Veridian.Dispatcher.Work.offer_work()
 
-  # Records a failed ledger write under `key`, with `arg` to run it again.
+  # Records a failed calculation store write under `key`, with `arg` to run it again.
   @doc false
-  def ledger_failed(s, key, arg) do
+  def calc_store_failed(s, key, arg) do
     count = Map.get(s.failures, key, 0) + 1
     token = s.next_token + 1
     Clock.send_after(s.clock, self(), {:retry, key, token}, backoff(s, count))
@@ -320,7 +321,7 @@ defmodule Veridian.Dispatcher.Failures do
         retries: Map.put(s.retries, key, {token, arg})
     }
 
-    if count >= s.alert_after, do: alert_event(s, {:ledger_failing, key, count}), else: s
+    if count >= s.alert_after, do: alert_event(s, {:calc_store_failing, key, count}), else: s
   end
 
   @doc false
@@ -336,7 +337,7 @@ defmodule Veridian.Dispatcher.Failures do
   # The `{reason, log_excerpt}` entries of the keyed `tickets` that a crash counted.
   @doc false
   def entries(tickets, reason) do
-    for t <- tickets, t.key != nil, do: {t.node, reason}
+    for t <- tickets, t.key != nil, do: {t.calc_node, reason}
   end
 
   # A failed timeout of a worker that has made progress must not run later: a new
@@ -372,8 +373,8 @@ defmodule Veridian.Dispatcher.Failures do
   end
 
   @doc false
-  def ledger_call(s, fun, args) do
-    apply(s.ledger, fun, args)
+  def calc_store_call(s, fun, args) do
+    apply(s.calc_store, fun, args)
   rescue
     e -> {:error, {:raised, e}}
   end

@@ -158,7 +158,7 @@ defmodule Veridian.Worker.PortTest do
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
       assert_receive {:dispatcher, {:report_started, ^ref, 1}}, 5_000
 
-      # The result hash is reported as an Id, which is what the ledger takes.
+      # The result hash is reported as an Id, which is what the calculation store takes.
       assert_receive {:dispatcher, {:report_success, ^ref, 1, "file:///tmp/result", hash}},
                      5_000
 

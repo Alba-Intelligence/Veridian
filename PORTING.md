@@ -9,7 +9,7 @@ are a mechanical rename, not a change of design.
 
 | Role in the specs | Named in the specs as | What it owns |
 |---|---|---|
-| Control plane (Veridian Fabric) | Elixir (BEAM) | the calculation graph and ledger, scheduling, bitemporal resolution of inputs, supervision of workers, release control, audit, web front end |
+| Control plane (Veridian Fabric) | Elixir (BEAM) | the calculation graph and calculation store, scheduling, bitemporal resolution of inputs, supervision of workers, release control, audit, web front end |
 | Compute plane (Veridian Core) | Julia | pricing and risk models, calendars and date conventions, planning of a calculation's steps, schemas of inputs |
 
 Where the specs say "Julia" or "Elixir", read "compute plane" or "control
@@ -34,7 +34,7 @@ opaque data.
 These are requirements the models fix; each is stated in `models/README.md` and
 the spec it names.
 
-1. **One transaction per ledger step.** In the calculation graph the unique
+1. **One transaction per calculation store step.** In the calculation graph the unique
    `calc_id` and the conditional state change happen in one transaction (spec 02,
    `calc_graph.qnt`). A bundle of results is committed in one transaction, and
    a reported result is not final until that commit (spec 07,

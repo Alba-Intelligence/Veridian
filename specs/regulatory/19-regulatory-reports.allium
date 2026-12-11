@@ -317,7 +317,7 @@ surface ReportGenerationComputation {
 -- perimeter_of(schedule, template): the perimeter the template reports on.
 -- report_replaced_by(publication, template): the report of the publication
 --   that this one replaces (06), for the same template and perimeter.
--- report_file_hash, report_file_ref: result of the generation node (02); the
+-- report_file_hash, report_file_ref: result of the generation calculation node (02); the
 --   file lives in the object store under the retention class of 13.
 -- report_due_at(template, as_of): deadline_business_days business days after
 --   the reference date on the template's calendar (03).

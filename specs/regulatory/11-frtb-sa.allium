@@ -4,7 +4,7 @@
 -- Scope: Basel FRTB standardised approach (MAR21 sensitivities-based method,
 --   MAR22 default risk charge) for the v1 instruments (D-002, D-022).
 -- Includes: reporting perimeters, sensitivity, vega and curvature
---   computation as graph nodes, bucketing, aggregation under three
+--   computation as graph calculation nodes, bucketing, aggregation under three
 --   correlation scenarios, desk-level standalone results, DRC.
 -- Excludes:
 --   - Valuation of each instrument (09 and later pricing specs).
@@ -25,9 +25,9 @@
 --     and shift (MAR21.19-21.25: 1 bp absolute for rates and spreads, 1%
 --     relative for equity and FX, implied-volatility bump for vega; curvature
 --     up and down shocks, GIRR shifted in parallel, MAR21.5, 21.8(5))
---   -> per-position sensitivity node: revalues the position under its base and
+--   -> per-position sensitivity calculation node: revalues the position under its base and
 --     shocked objects and returns delta, vega and curvature inputs, mapped to
---     tenors and buckets (one node per position, consuming shared shocked
+--     tenors and buckets (one calculation node per position, consuming shared shocked
 --     objects, so shocked curves are calibrated once per perimeter)
 --   -> per-bucket aggregation (Kb) -> across buckets -> per correlation
 --     scenario (low, medium, high: MAR21.6) -> per risk class -> maximum of the
@@ -36,7 +36,7 @@
 -- Sensitivities are expressed in the perimeter's reporting currency and FX
 -- risk factors are rates against it (MAR21.14-21.15).
 -- Execution (D-037): the EOD run's peak is served by hosts allocated from the
--- bank's Slurm grid (spec 07); the graph, not Slurm, distributes the nodes.
+-- bank's Slurm grid (spec 07); the graph, not Slurm, distributes the calculation nodes.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../calculation/02-calculation-graph.allium" as graph
@@ -86,7 +86,7 @@ contract FrtbStandardisedApproach {
         -- DefaultRiskInputs), so no second valuation is made (D-046). For
         -- an equity option the jump-to-default basis is the delta-adjusted
         -- notional of the underlying, the delta being that of the prescribed
-        -- bumped nodes (D-054).
+        -- bumped calculation nodes (D-054).
 
     @invariant PerimeterMembership
         -- A legal-entity perimeter contains the positions of that entity's
@@ -101,12 +101,12 @@ contract FrtbStandardisedApproach {
         -- (D-039).
 
     @invariant NodeGranularity
-        -- Coarse units (D-037, spec 07 JobGranularity): one sensitivity node
+        -- Coarse units (D-037, spec 07 JobGranularity): one sensitivity calculation node
         -- per position performs all of that position's revaluations (delta,
         -- vega, curvature, every shocked object) in process; a shock or a
-        -- single revaluation is never a node. Shocked market objects are
-        -- nodes because they are shared by many positions. A new or amended
-        -- position recomputes only its own node and the aggregations above.
+        -- single revaluation is never a calculation node. Shocked market objects are
+        -- calculation nodes because they are shared by many positions. A new or amended
+        -- position recomputes only its own calculation node and the aggregations above.
 
     @invariant ResultShape
         -- Per perimeter, as_of and scenario: charge per risk class and
@@ -235,7 +235,7 @@ surface FrtbComputation {
 --   - Delta uses central differences unless the PDF prescribes otherwise
 --     (to be confirmed when the formulas are transcribed).
 --   - RRAO (MAR23) is out of scope for v1.
---   - One sensitivity node per position until measurements show a need to
+--   - One sensitivity calculation node per position until measurements show a need to
 --     group small positions.
 --   - Reduced GIRR weights apply, set per perimeter (reduced_girr_weights).
 -- Before the parameter set is released (task, not a decision): transcribe

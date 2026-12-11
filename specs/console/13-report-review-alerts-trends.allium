@@ -262,7 +262,7 @@ surface FigureTrends {
 --   publication (19) in state failed_validation.
 -- published_figures, figure_key_of, figure_value, figure_currency,
 --   figure_calc_id: the aggregate figures of a run, read from its result
---   nodes (Julia-produced payloads, D-018).
+--   calculation nodes (Julia-produced payloads, D-018).
 -- release_alert_rules, alert_* accessors: from the release artefacts (05).
 -- alert_rules_matching(key): rules of the active release whose pattern
 --   matches. breaches(rule, figure): evaluated against the rule's

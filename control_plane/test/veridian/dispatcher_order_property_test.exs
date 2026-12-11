@@ -3,19 +3,19 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   A property test of the real `Veridian.Dispatcher` under arbitrary message
   orders, rogue ones included (policy section 7.4, bug class (c)).
 
-  Each generated sequence runs against the ledger database, a `ManualClock`, a
-  `FakeTransport` and the `FlakyLedger` (which can fail the next call of an
+  Each generated sequence runs against the calculation store database, a `ManualClock`, a
+  `FakeTransport` and the `FlakyCalcStore` (which can fail the next call of an
   operation). Events are registrations, readiness, enqueues, assignments, started
   and success reports for the right ticket, a ticket not yet started, a foreign
-  ticket or a repeated report, worker exits and losses, clock advances and ledger
+  ticket or a repeated report, worker exits and losses, clock advances and calculation store
   failures. After every step `Veridian.Test.TimerContract` checks the timer, retry,
-  ticket and ledger contract, and the dispatcher must still be alive.
+  ticket and calculation store contract, and the dispatcher must still be alive.
   """
   use Veridian.DataCase, async: false
   use ExUnitProperties
 
-  alias Veridian.{Dispatch, Dispatcher, Id, Ledger}
-  alias Veridian.DispatcherTest.FlakyLedger
+  alias Veridian.{Dispatch, Dispatcher, Id, CalcStore}
+  alias Veridian.DispatcherTest.FlakyCalcStore
   alias Veridian.Test.{FakeTransport, ManualClock, TimerContract}
 
   @workers [:w1, :w2, :w3]
@@ -24,7 +24,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   @foreign_base 100_000
 
   @tag capture_log: true
-  property "any message order keeps the timer, retry, ticket and ledger contract" do
+  property "any message order keeps the timer, retry, ticket and calculation store contract" do
     tails = StreamData.list_of(event_gen(), max_length: 25)
 
     check all(events <- StreamData.map(tails, &(warmup() ++ &1)), max_runs: 100) do
@@ -68,7 +68,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
        })},
       {1,
        StreamData.tuple({
-         StreamData.constant(:fail_ledger),
+         StreamData.constant(:fail_calc_store),
          StreamData.member_of([:dispatch_each, :crash_bundle, :commit_bundle])
        })}
     ])
@@ -79,17 +79,17 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   defp run!(events) do
     previous = Process.flag(:trap_exit, true)
     truncate!()
-    pool = pending_nodes(@pool_size)
+    pool = pending_calc_nodes(@pool_size)
 
     {:ok, clock} = ManualClock.start_link()
     {:ok, transport} = FakeTransport.start_link()
-    {:ok, _} = FlakyLedger.start_link()
+    {:ok, _} = FlakyCalcStore.start_link()
 
     {:ok, d} =
       Dispatcher.start_link(
         clock: ManualClock.clock(clock),
         transport: FakeTransport.transport(transport),
-        ledger: FlakyLedger,
+        calc_store: FlakyCalcStore,
         mode: :auto,
         bundle_size: 2,
         queue_capacity: 10,
@@ -117,7 +117,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
 
       :ok
     after
-      Enum.each([d, clock, transport, FlakyLedger], &stop_quietly/1)
+      Enum.each([d, clock, transport, FlakyCalcStore], &stop_quietly/1)
       Process.flag(:trap_exit, previous)
     end
   end
@@ -202,8 +202,8 @@ defmodule Veridian.DispatcherOrderPropertyTest do
     {st, nil}
   end
 
-  defp act(st, {:fail_ledger, op}, _before) do
-    FlakyLedger.fail_next(op, 1)
+  defp act(st, {:fail_calc_store, op}, _before) do
+    FlakyCalcStore.fail_next(op, 1)
     {st, nil}
   end
 
@@ -232,7 +232,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   defp result_hash(core, id) do
     digest =
       case Map.get(core.tickets, id) do
-        %{node: node} -> node.digest
+        %{calc_node: calc_node} -> calc_node.digest
         _ -> "no-ticket"
       end
 
@@ -245,14 +245,14 @@ defmodule Veridian.DispatcherOrderPropertyTest do
     assert_alive!(st, trace)
     snap = Dispatcher.snapshot(st.d)
     pending = for {_deadline, _pid, msg} <- ManualClock.pending(st.clock), do: msg
-    nodes = Ledger.snapshot().nodes
+    calc_nodes = CalcStore.snapshot().calc_nodes
 
     {id_reasons, ids} = TimerContract.id_reasons(snap.core, st.ids)
 
     reasons =
       TimerContract.presence_reasons(snap) ++
         TimerContract.pending_reasons(snap, pending) ++
-        TimerContract.ledger_reasons(snap.core, nodes) ++
+        TimerContract.calc_store_reasons(snap.core, calc_nodes) ++
         id_reasons ++
         compute_reasons(before, snap, report)
 
@@ -295,17 +295,17 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   defp truncate! do
     Ecto.Adapters.SQL.query!(
       Veridian.Repo,
-      "TRUNCATE ledger_steps, ledger_requests, ledger_nodes, input_versions, input_series",
+      "TRUNCATE calc_steps, calc_requests, calc_nodes, input_versions, input_series",
       []
     )
   end
 
-  # Creates `count` pending nodes, each bound to its own step; returns their ids.
-  defp pending_nodes(count) do
+  # Creates `count` pending calculation nodes, each bound to its own step; returns their ids.
+  defp pending_calc_nodes(count) do
     req = Ecto.UUID.generate()
     steps = for i <- 1..count, do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    {:ok, :ok} = CalcStore.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = CalcStore.bind(s, calc(i), @as_of) end)
     for i <- 1..count, do: calc(i)
   end
 

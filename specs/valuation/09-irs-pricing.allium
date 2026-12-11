@@ -14,7 +14,7 @@
 --
 -- Planning (D-020), one pass, for one IRS trade version:
 --   calendars named by the trade (03) -> discount curve (08) -> forwarding
---   curve of the index (08, prerequisite: discount curve) -> valuation node
+--   curve of the index (08, prerequisite: discount curve) -> valuation calculation node
 --   (this spec), with the fixings series of the index as input.
 
 use "../data/01-bitemporal-data.allium" as data

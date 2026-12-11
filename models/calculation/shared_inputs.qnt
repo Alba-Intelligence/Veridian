@@ -7,7 +7,7 @@
 // built from market data, each next stage from the stages inside it, and the
 // positions form the outer stage. Hosts are the machines that compute.
 //
-// What is modelled: a plan in two kinds of node. Shared inputs are the nodes that the
+// What is modelled: a plan in two kinds of calculation node. Shared inputs are the calculation nodes that the
 // configuration release declares as shared by very many dependents (the USD
 // swap curve, its fitted discount factors, its bumped curves), arranged in
 // stages: a shared input of a higher stage depends on shared inputs of a lower one. Positions
@@ -16,11 +16,11 @@
 // at most once, and take bundles of positions only when they already hold every
 // shared input payload the bundle needs, all positions of a bundle needing the same shared inputs.
 //
-// What is not modelled: which nodes are declared shared inputs (planning, a
+// What is not modelled: which calculation nodes are declared shared inputs (planning, a
 // configuration choice), the fan-in fallback, payload sizes, cache eviction,
 // host loss and recomputation after a crash (bundled_dispatch.qnt and
-// calc_graph.qnt cover those; a shared input node is an ordinary node for them), the
-// ledger. Cache eviction would allow a second fetch of a payload that was
+// calc_graph.qnt cover those; a shared input calculation node is an ordinary calculation node for them), the
+// calculation store. Cache eviction would allow a second fetch of a payload that was
 // dropped: not modelled, so `payloadFetchedOncePerHost` states the property
 // while the cache keeps what it holds.
 //

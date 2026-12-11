@@ -1,16 +1,16 @@
 // -*- mode: Quint -*-
 //
-// The calculation graph against its ledger (spec 02): requests whose planned
-// steps bind to shared, content-addressed nodes; stampede control; early
+// The calculation graph against its calculation store (spec 02): requests whose planned
+// steps bind to shared, content-addressed calculation nodes; stampede control; early
 // cutoff; retries, rejection and ringfenced failure; payload ageing and
 // rematerialisation; cancellation.
 //
 // What is modelled: several requests, each with two evaluation steps, A (its
-// input) and B (which needs A's result). A node's calc_id is its identity: an
-// A node's id is its input version; a B node's id is 100 + the result_hash of
-// the A node, not the A node's id, which is the early-cutoff rule. Two inputs
-// can have the same A result (RESULT), so their B steps meet in one node.
-// Each action is one atomic ledger step (an unique calc_id and a conditional
+// input) and B (which needs A's result). A calculation node's calc_id is its identity: an
+// A calculation node's id is its input version; a B calculation node's id is 100 + the result_hash of
+// the A calculation node, not the A calculation node's id, which is the early-cutoff rule. Two inputs
+// can have the same A result (RESULT), so their B steps meet in one calculation node.
+// Each action is one atomic calculation store step (an unique calc_id and a conditional
 // state change in one transaction), which is a requirement on the Elixir
 // implementation.
 //
@@ -34,7 +34,7 @@ module calc_graph {
 
   const REQS: Set[ReqId]
   const INPUT: int -> int          // input version (content hash) of each request
-  const RESULT: int -> int         // result_hash of the A node, by input
+  const RESULT: int -> int         // result_hash of the A calculation node, by input
   const MAX_ATTEMPTS: int
   const VARIANT: str               // "fixed", or the removed control: "mutant_no_stampede",
                                    // "mutant_dup_remat", "mutant_remat_broken",
@@ -42,48 +42,48 @@ module calc_graph {
 
   type ReqSt = | NoReq | Open | Fulfilled | Unfulfilled
   type StepSt = | NoStep | Waiting | Running | Done | Abandoned | Cancelled
-  type NodeSt = | NoNode | Pending | Computing | Complete | Failed
+  type CalcNodeSt = | NoCalcNode | Pending | Computing | Complete | Failed
   type Tier = | NoPayload | Hot | Cold | Purged
 
   val STEPS: Set[(int, int)] = REQS.map(r => (r, 0)).union(REQS.map(r => (r, 1)))
   val A_IDS: Set[int] = REQS.map(r => INPUT.get(r))
   val B_IDS: Set[int] = A_IDS.map(i => 100 + RESULT.get(i))
-  val NODES: Set[NodeId] = A_IDS.union(B_IDS)
-  // "No node" and "no result" are named negative constants, never 0 (D-121).
-  // Node ids are content-derived (A: the input version, B: 100 + result hash), so
+  val CALC_NODES: Set[CalcNodeId] = A_IDS.union(B_IDS)
+  // "No calculation node" and "no result" are named negative constants, never 0 (D-121).
+  // Calculation node ids are content-derived (A: the input version, B: 100 + result hash), so
   // they are not a dense universe and are exempt from the ordinal lint.
   pure val NO_RESULT = -1
-  val ALL: Set[int] = NODES.union(Set(NO_NODE))
+  val ALL: Set[int] = CALC_NODES.union(Set(NO_CALC_NODE))
 
   var reqSt: int -> ReqSt
   var stepSt: (int, int) -> StepSt
-  var stepNode: (int, int) -> int
-  var nodeSt: int -> NodeSt
+  var stepCalcNode: (int, int) -> int
+  var calcNodeSt: int -> CalcNodeSt
   var attempts: int -> int
   var resultHash: int -> int
   var reproducible: int -> bool
   var tier: int -> Tier
   var rematInFlight: int -> int        // recomputations dispatched and not yet answered
   var inFlight: int -> int             // computations dispatched and not yet answered
-  var created: int -> int              // ghost: nodes created per calc_id
-  var badDone: bool                    // ghost: a step became done on an irreproducible node
+  var created: int -> int              // ghost: calculation nodes created per calc_id
+  var badDone: bool                    // ghost: a step became done on an irreproducible calculation node
   var memoHit: bool                    // ghost, for witnesses
   var attachedLive: bool
   var rematAttempts: int -> int        // dispatches of the current recomputation cycle (D-063)
-  var rematLost: int -> bool           // ghost: a cycle for this node ran out of attempts
+  var rematLost: int -> bool           // ghost: a cycle for this calculation node ran out of attempts
   var rematOk: bool
-  var rematBad: bool                   // ghost: a recomputation was dispatched for an irreproducible node
+  var rematBad: bool                   // ghost: a recomputation was dispatched for an irreproducible calculation node
 
   // ------------------------------------------------------------
   // Helpers
   // ------------------------------------------------------------
 
-  // The deterministic result of computing a node.
+  // The deterministic result of computing a calculation node.
   def computeResult(n: int): int = if (n < 100) RESULT.get(n) else n + 1000
 
-  // calc_id of a step: A from its input, B from the result hash of A's node.
+  // calc_id of a step: A from its input, B from the result hash of A's calculation node.
   def idOf(r: int, k: int): int =
-    if (k == 0) INPUT.get(r) else 100 + resultHash.get(stepNode.get((r, 0)))
+    if (k == 0) INPUT.get(r) else 100 + resultHash.get(stepCalcNode.get((r, 0)))
 
   def stepsDone(r: int): bool =
     stepSt.get((r, 0)) == Done and stepSt.get((r, 1)) == Done
@@ -96,8 +96,8 @@ module calc_graph {
   // ------------------------------------------------------------
 
   action keepReq = reqSt' = reqSt
-  action keepStep = all { stepSt' = stepSt, stepNode' = stepNode }
-  action keepNode = all { nodeSt' = nodeSt, attempts' = attempts, resultHash' = resultHash }
+  action keepStep = all { stepSt' = stepSt, stepCalcNode' = stepCalcNode }
+  action keepCalcNode = all { calcNodeSt' = calcNodeSt, attempts' = attempts, resultHash' = resultHash }
   action keepPay = all { reproducible' = reproducible, tier' = tier }
   action keepRemat = all {
     rematInFlight' = rematInFlight, rematAttempts' = rematAttempts, rematLost' = rematLost,
@@ -116,8 +116,8 @@ module calc_graph {
   action init = all {
     reqSt' = REQS.mapBy(r => NoReq),
     stepSt' = STEPS.mapBy(s => NoStep),
-    stepNode' = STEPS.mapBy(s => NO_NODE),
-    nodeSt' = ALL.mapBy(n => NoNode),
+    stepCalcNode' = STEPS.mapBy(s => NO_CALC_NODE),
+    calcNodeSt' = ALL.mapBy(n => NoCalcNode),
     attempts' = ALL.mapBy(n => 0),
     resultHash' = ALL.mapBy(n => NO_RESULT),
     reproducible' = ALL.mapBy(n => true),
@@ -140,36 +140,36 @@ module calc_graph {
     reqSt.get(r) == NoReq,
     reqSt' = reqSt.set(r, Open),
     stepSt' = stepSt.set((r, 0), Waiting).set((r, 1), Waiting),
-    stepNode' = stepNode,
-    keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    stepCalcNode' = stepCalcNode,
+    keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // A ready step finds no node for its calc_id: exactly one new node is created.
-  // spec: 02-calculation-graph#StepBindsToNode
+  // A ready step finds no calculation node for its calc_id: exactly one new calculation node is created.
+  // spec: 02-calculation-graph#StepBindsToCalculationNode
   action bindNew(r: int, k: int): bool = all {
     reqSt.get(r) == Open,
     stepSt.get((r, k)) == Waiting,
     (k == 0 or stepSt.get((r, 0)) == Done),
-    nodeSt.get(idOf(r, k)) == NoNode,
-    nodeSt' = nodeSt.set(idOf(r, k), Pending),
+    calcNodeSt.get(idOf(r, k)) == NoCalcNode,
+    calcNodeSt' = calcNodeSt.set(idOf(r, k), Pending),
     attempts' = attempts.set(idOf(r, k), 0),
     resultHash' = resultHash,
     reproducible' = reproducible.set(idOf(r, k), true),
     tier' = tier,
     created' = created.set(idOf(r, k), created.get(idOf(r, k)) + 1),
     stepSt' = stepSt.set((r, k), Running),
-    stepNode' = stepNode.set((r, k), idOf(r, k)),
+    stepCalcNode' = stepCalcNode.set((r, k), idOf(r, k)),
     keepReq, keepRemat, keepFly, keepFlags,
   }
 
-  // A ready step finds its node: memo hit, attach to an in-flight node,
-  // rematerialise a purged payload, or inherit a failure. A node that is
+  // A ready step finds its calculation node: memo hit, attach to an in-flight calculation node,
+  // rematerialise a purged payload, or inherit a failure. A calculation node that is
   // irreproducible fails its steps at once, and a purged payload is recomputed
   // once however many steps wait for it (D-062).
-  // spec: 02-calculation-graph#StepBindsToNode, 02c-payload-retention#RematerialisationDispatched
+  // spec: 02-calculation-graph#StepBindsToCalculationNode, 02c-payload-retention#RematerialisationDispatched
   action bindExisting(r: int, k: int): bool = {
     val id = idOf(r, k)
-    val ns = nodeSt.get(id)
+    val ns = calcNodeSt.get(id)
     val dupOk = VARIANT == "mutant_dup_remat"          // removed control: one recomputation
     val brokenOk = VARIANT == "mutant_remat_broken"    // removed control: abandon at binding
     val purged = tier.get(id) == Purged
@@ -180,8 +180,8 @@ module calc_graph {
       reqSt.get(r) == Open,
       stepSt.get((r, k)) == Waiting,
       (k == 0 or stepSt.get((r, 0)) == Done),
-      ns != NoNode,
-      stepNode' = stepNode.set((r, k), id),
+      ns != NoCalcNode,
+      stepCalcNode' = stepCalcNode.set((r, k), id),
       stepSt' = stepSt.set((r, k),
         if (ns == Complete)
           (if (failsAtBinding) Abandoned else if (purged) Running else Done)
@@ -207,25 +207,25 @@ module calc_graph {
       badDone' = (badDone or (ns == Complete and not(purged) and broken and brokenOk)),
       rematBad' = (rematBad or (wantsRemat and broken)),
       rematOk' = rematOk,
-      keepReq, keepNode, keepPay, keepCreated,
+      keepReq, keepCalcNode, keepPay, keepCreated,
     }
   }
 
-  // spec: 02b-node-execution#DispatchNode
+  // spec: 02b-calculation-node-execution#DispatchCalculationNode
   action dispatch(n: int): bool = all {
-    nodeSt.get(n) == Pending,
+    calcNodeSt.get(n) == Pending,
     attempts.get(n) < MAX_ATTEMPTS,
-    nodeSt' = nodeSt.set(n, Computing),
+    calcNodeSt' = calcNodeSt.set(n, Computing),
     attempts' = attempts.set(n, attempts.get(n) + 1),
     resultHash' = resultHash,
     inFlight' = inFlight.set(n, inFlight.get(n) + 1),
     keepReq, keepStep, keepPay, keepRemat, keepCreated, keepFlags,
   }
 
-  // spec: 02b-node-execution#ComputationSucceeds
+  // spec: 02b-calculation-node-execution#ComputationSucceeds
   action succeed(n: int): bool = all {
-    nodeSt.get(n) == Computing,
-    nodeSt' = nodeSt.set(n, Complete),
+    calcNodeSt.get(n) == Computing,
+    calcNodeSt' = calcNodeSt.set(n, Complete),
     resultHash' = resultHash.set(n, computeResult(n)),
     attempts' = attempts,
     tier' = tier.set(n, Hot),
@@ -235,10 +235,10 @@ module calc_graph {
   }
 
   // Infrastructure failure, including a timeout: retry while attempts remain.
-  // spec: 02b-node-execution#ComputationCrashes, 02b-node-execution#ComputationTimesOut
+  // spec: 02b-calculation-node-execution#ComputationCrashes, 02b-calculation-node-execution#ComputationTimesOut
   action crash(n: int): bool = all {
-    nodeSt.get(n) == Computing,
-    nodeSt' = nodeSt.set(n, if (attempts.get(n) < MAX_ATTEMPTS) Pending else Failed),
+    calcNodeSt.get(n) == Computing,
+    calcNodeSt' = calcNodeSt.set(n, if (attempts.get(n) < MAX_ATTEMPTS) Pending else Failed),
     attempts' = attempts,
     resultHash' = resultHash,
     inFlight' = inFlight.set(n, 0),
@@ -246,10 +246,10 @@ module calc_graph {
   }
 
   // Deterministic rejection: terminal at once.
-  // spec: 02b-node-execution#ComputationRejects
+  // spec: 02b-calculation-node-execution#ComputationRejects
   action reject(n: int): bool = all {
-    nodeSt.get(n) == Computing,
-    nodeSt' = nodeSt.set(n, Failed),
+    calcNodeSt.get(n) == Computing,
+    calcNodeSt' = calcNodeSt.set(n, Failed),
     attempts' = attempts,
     resultHash' = resultHash,
     inFlight' = inFlight.set(n, 0),
@@ -258,28 +258,28 @@ module calc_graph {
 
   // spec: 02c-payload-retention#PayloadMovesToColdStorage
   action cool(n: int): bool = all {
-    nodeSt.get(n) == Complete,
+    calcNodeSt.get(n) == Complete,
     tier.get(n) == Hot,
     tier' = tier.set(n, Cold),
     reproducible' = reproducible,
-    keepReq, keepStep, keepNode, keepRemat, keepFly, keepCreated, keepFlags,
+    keepReq, keepStep, keepCalcNode, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // A payload is not purged under a step still running on its node (D-063).
+  // A payload is not purged under a step still running on its calculation node (D-063).
   // spec: 02c-payload-retention#PayloadPurged
   action purge(n: int): bool = all {
-    nodeSt.get(n) == Complete,
+    calcNodeSt.get(n) == Complete,
     tier.get(n) == Cold,
-    not(STEPS.exists(s => stepSt.get(s) == Running and stepNode.get(s) == n)),
+    not(STEPS.exists(s => stepSt.get(s) == Running and stepCalcNode.get(s) == n)),
     tier' = tier.set(n, Purged),
     reproducible' = reproducible,
-    keepReq, keepStep, keepNode, keepRemat, keepFly, keepCreated, keepFlags,
+    keepReq, keepStep, keepCalcNode, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
   // The answer of a recomputation: the same hash restores the payload; a
-  // different one marks the node irreproducible. An answer for a payload that
+  // different one marks the calculation node irreproducible. An answer for a payload that
   // is no longer purged is dropped.
-  // spec: 02c-payload-retention#RematerialisationSucceeds, 02c-payload-retention#MarkNodeIrreproducible
+  // spec: 02c-payload-retention#RematerialisationSucceeds, 02c-payload-retention#MarkCalculationNodeIrreproducible
   action rematAnswer(n: int, same: bool): bool = all {
     rematInFlight.get(n) > 0,
     rematInFlight' = rematInFlight.set(n, rematInFlight.get(n) - 1),
@@ -291,12 +291,12 @@ module calc_graph {
     rematOk' = (rematOk or (tier.get(n) == Purged and same)),
     badDone' = badDone, memoHit' = memoHit, attachedLive' = attachedLive,
     rematBad' = rematBad,
-    keepReq, keepStep, keepNode, keepFly, keepCreated,
+    keepReq, keepStep, keepCalcNode, keepFly, keepCreated,
   }
 
   // A recomputation is lost (crash, lost host or timeout). While attempts
   // remain it is dispatched again. When they run out the cycle ends: the steps
-  // waiting for the payload are abandoned, and the node stays reproducible; a
+  // waiting for the payload are abandoned, and the calculation node stays reproducible; a
   // later binding step starts a fresh cycle (D-063). The mutant
   // `remat_lost` only drops the in-flight count and leaves the steps running.
   // spec: 02c-payload-retention#RecomputationCrashes, 02c-payload-retention#RecomputationTimesOut
@@ -312,44 +312,44 @@ module calc_graph {
       stepSt' =
         if (retry or strand) stepSt
         else STEPS.mapBy(s =>
-          if (stepSt.get(s) == Running and stepNode.get(s) == n) Abandoned else stepSt.get(s)),
-      stepNode' = stepNode,
-      keepReq, keepNode, keepPay, keepFly, keepCreated, keepFlags,
+          if (stepSt.get(s) == Running and stepCalcNode.get(s) == n) Abandoned else stepSt.get(s)),
+      stepCalcNode' = stepCalcNode,
+      keepReq, keepCalcNode, keepPay, keepFly, keepCreated, keepFlags,
     }
   }
 
   // An inspector reruns a purged payload: a cycle with no step waiting (D-064).
   // spec: 02d-attempts-and-inspection#RerunRequested
   action rerun(n: int): bool = all {
-    nodeSt.get(n) == Complete, tier.get(n) == Purged, reproducible.get(n),
+    calcNodeSt.get(n) == Complete, tier.get(n) == Purged, reproducible.get(n),
     rematInFlight.get(n) == 0,
     rematInFlight' = rematInFlight.set(n, 1),
     rematAttempts' = rematAttempts.set(n, 1),
     rematLost' = rematLost,
-    keepReq, keepStep, keepNode, keepPay, keepFly, keepCreated, keepFlags,
+    keepReq, keepStep, keepCalcNode, keepPay, keepFly, keepCreated, keepFlags,
   }
 
-  // A running step ends with its node: done when the result is available,
-  // abandoned when the node failed or is irreproducible.
-  // spec: 02-calculation-graph#StepCompletesWithNode
+  // A running step ends with its calculation node: done when the result is available,
+  // abandoned when the calculation node failed or is irreproducible.
+  // spec: 02-calculation-graph#StepCompletesWithCalculationNode
   action stepDone(r: int, k: int): bool = all {
     stepSt.get((r, k)) == Running,
-    nodeSt.get(stepNode.get((r, k))) == Complete,
-    reproducible.get(stepNode.get((r, k))),
-    (tier.get(stepNode.get((r, k))) == Hot or tier.get(stepNode.get((r, k))) == Cold),
+    calcNodeSt.get(stepCalcNode.get((r, k))) == Complete,
+    reproducible.get(stepCalcNode.get((r, k))),
+    (tier.get(stepCalcNode.get((r, k))) == Hot or tier.get(stepCalcNode.get((r, k))) == Cold),
     stepSt' = stepSt.set((r, k), Done),
-    stepNode' = stepNode,
-    keepReq, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    stepCalcNode' = stepCalcNode,
+    keepReq, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // spec: 02-calculation-graph#StepFailsWithNode
+  // spec: 02-calculation-graph#StepFailsWithCalculationNode
   action stepAbandon(r: int, k: int): bool = all {
     stepSt.get((r, k)) == Running,
-    (nodeSt.get(stepNode.get((r, k))) == Failed
-      or not(reproducible.get(stepNode.get((r, k))))),
+    (calcNodeSt.get(stepCalcNode.get((r, k))) == Failed
+      or not(reproducible.get(stepCalcNode.get((r, k))))),
     stepSt' = stepSt.set((r, k), Abandoned),
-    stepNode' = stepNode,
-    keepReq, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    stepCalcNode' = stepCalcNode,
+    keepReq, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
   // spec: 02-calculation-graph#RequestCompletes
@@ -357,7 +357,7 @@ module calc_graph {
     reqSt.get(r) == Open,
     stepsDone(r),
     reqSt' = reqSt.set(r, Fulfilled),
-    keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    keepStep, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
   // spec: 02-calculation-graph#RequestFails
@@ -365,14 +365,14 @@ module calc_graph {
     reqSt.get(r) == Open,
     anyAbandoned(r),
     reqSt' = reqSt.set(r, Unfulfilled),
-    keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    keepStep, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // spec: 02b-node-execution#CancelRequest
+  // spec: 02b-calculation-node-execution#CancelRequest
   action cancel(r: int): bool = all {
     reqSt.get(r) == Open,
     reqSt' = reqSt.set(r, Unfulfilled),
-    keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    keepStep, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
   // Waiting steps of a failed request are cancelled; running ones keep going.
@@ -381,14 +381,14 @@ module calc_graph {
     reqSt.get(r) == Unfulfilled,
     stepSt.get((r, k)) == Waiting,
     stepSt' = stepSt.set((r, k), Cancelled),
-    stepNode' = stepNode,
-    keepReq, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    stepCalcNode' = stepCalcNode,
+    keepReq, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
   action step = {
     nondet r = REQS.oneOf()
     nondet k = idsOf(2).oneOf()
-    nondet n = NODES.oneOf()
+    nondet n = CALC_NODES.oneOf()
     nondet same = Set(true, false).oneOf()
     any {
       submit(r),
@@ -416,67 +416,67 @@ module calc_graph {
   // Properties
   // ------------------------------------------------------------
 
-  // spec: 02b-node-execution#AttemptsBounded
-  val attemptsBounded = NODES.forall(n => attempts.get(n) <= MAX_ATTEMPTS)
+  // spec: 02b-calculation-node-execution#AttemptsBounded
+  val attemptsBounded = CALC_NODES.forall(n => attempts.get(n) <= MAX_ATTEMPTS)
 
-  // One node per calc_id, however many steps and requests meet in it.
-  // spec: 02b-node-execution#OneNodePerCalcId
-  val oneNodePerCalcId = NODES.forall(n => created.get(n) <= 1)
+  // One calculation node per calc_id, however many steps and requests meet in it.
+  // spec: 02b-calculation-node-execution#OneCalcNodePerCalcId
+  val oneCalcNodePerCalcId = CALC_NODES.forall(n => created.get(n) <= 1)
 
-  // Stampede control: a node is computed by one dispatch at a time.
-  val oneInFlight = NODES.forall(n => inFlight.get(n) <= 1)
+  // Stampede control: a calculation node is computed by one dispatch at a time.
+  val oneInFlight = CALC_NODES.forall(n => inFlight.get(n) <= 1)
 
   // A purged payload is recomputed once, however many steps wait for it.
   // spec: 02c-payload-retention#RematerialisationDispatched
-  val oneRematInFlight = NODES.forall(n => rematInFlight.get(n) <= 1)
+  val oneRematInFlight = CALC_NODES.forall(n => rematInFlight.get(n) <= 1)
 
-  // No recomputation is dispatched for a node already known irreproducible.
-  // spec: 02c-payload-retention#NoRecomputationOfIrreproducibleNode
+  // No recomputation is dispatched for a calculation node already known irreproducible.
+  // spec: 02c-payload-retention#NoRecomputationOfIrreproducibleCalculationNode
   val noRematOnBroken = not(rematBad)
 
-  // A step is never done on an irreproducible node, and a done step has a
-  // complete node.
+  // A step is never done on an irreproducible calculation node, and a done step has a
+  // complete calculation node.
   val doneIsSound = and {
     not(badDone),
     STEPS.forall(s =>
-      stepSt.get(s) != Done or nodeSt.get(stepNode.get(s)) == Complete),
+      stepSt.get(s) != Done or calcNodeSt.get(stepCalcNode.get(s)) == Complete),
   }
 
-  // Ringfence: a step is abandoned only because its own node failed or is
+  // Ringfence: a step is abandoned only because its own calculation node failed or is
   // irreproducible, or because a recomputation of its payload ran out of
   // attempts (D-063).
   val abandonedHasCause = STEPS.forall(s =>
     stepSt.get(s) != Abandoned
-      or (nodeSt.get(stepNode.get(s)) == Failed
-          or not(reproducible.get(stepNode.get(s)))
-          or rematLost.get(stepNode.get(s))))
+      or (calcNodeSt.get(stepCalcNode.get(s)) == Failed
+          or not(reproducible.get(stepCalcNode.get(s)))
+          or rematLost.get(stepCalcNode.get(s))))
 
   // A step waiting on a purged payload always has a recomputation in flight
   // (D-063): a lost one is retried or ends the step, never leaves it waiting.
   // spec: 02c-payload-retention#RecomputationCrashes
   val purgedWaiterHasRemat = STEPS.forall(s =>
     not(stepSt.get(s) == Running
-        and nodeSt.get(stepNode.get(s)) == Complete
-        and tier.get(stepNode.get(s)) == Purged
-        and reproducible.get(stepNode.get(s)))
-      or rematInFlight.get(stepNode.get(s)) > 0)
+        and calcNodeSt.get(stepCalcNode.get(s)) == Complete
+        and tier.get(stepCalcNode.get(s)) == Purged
+        and reproducible.get(stepCalcNode.get(s)))
+      or rematInFlight.get(stepCalcNode.get(s)) > 0)
 
   val requestStatesAgree = and {
     REQS.forall(r => reqSt.get(r) != Fulfilled or stepsDone(r)),
     STEPS.forall(s => stepSt.get(s) != Cancelled or reqSt.get(s._1) == Unfulfilled),
   }
 
-  // The shape of a node's record, enforced again by the ledger's database
-  // constraints result_iff_complete and complete_is_whole (D-080): a node has a
-  // result exactly when it is complete, and a complete node has a payload tier.
-  val resultIffComplete = NODES.forall(n =>
+  // The shape of a calculation node's record, enforced again by the calculation store's database
+  // constraints result_iff_complete and complete_is_whole (D-080): a calculation node has a
+  // result exactly when it is complete, and a complete calculation node has a payload tier.
+  val resultIffComplete = CALC_NODES.forall(n =>
     and {
-      (nodeSt.get(n) == Complete) == (resultHash.get(n) != NO_RESULT),
-      nodeSt.get(n) != Complete or tier.get(n) != NoPayload,
+      (calcNodeSt.get(n) == Complete) == (resultHash.get(n) != NO_RESULT),
+      calcNodeSt.get(n) != Complete or tier.get(n) != NoPayload,
     })
 
   // Counters never go below zero (database constraint counters_not_negative).
-  val countersNotNegative = NODES.forall(n =>
+  val countersNotNegative = CALC_NODES.forall(n =>
     and { attempts.get(n) >= 0, rematInFlight.get(n) >= 0, rematAttempts.get(n) >= 0 })
 
   // The request universe is the dense 0-based ids (D-121).
@@ -484,7 +484,7 @@ module calc_graph {
 
   val safety = and {
     universeDense,
-    attemptsBounded, oneNodePerCalcId, oneInFlight, oneRematInFlight,
+    attemptsBounded, oneCalcNodePerCalcId, oneInFlight, oneRematInFlight,
     noRematOnBroken, doneIsSound, abandonedHasCause, purgedWaiterHasRemat,
     requestStatesAgree, resultIffComplete, countersNotNegative,
   }
@@ -498,12 +498,12 @@ module calc_graph {
   val notMemoHit = not(memoHit)
   val notAttached = not(attachedLive)
   val notRematerialised = not(rematOk)
-  val notRetried = not(NODES.exists(n => attempts.get(n) >= 2 and nodeSt.get(n) == Complete))
-  val notFailedNode = not(NODES.exists(n => nodeSt.get(n) == Failed))
-  // Early cutoff: steps of two requests with different inputs share a B node.
+  val notRetried = not(CALC_NODES.exists(n => attempts.get(n) >= 2 and calcNodeSt.get(n) == Complete))
+  val notFailedCalcNode = not(CALC_NODES.exists(n => calcNodeSt.get(n) == Failed))
+  // Early cutoff: steps of two requests with different inputs share a B calculation node.
   val notEarlyCutoff = not(REQS.exists(r1 => REQS.exists(r2 =>
     r1 != r2
     and INPUT.get(r1) != INPUT.get(r2)
-    and stepNode.get((r1, 1)) != NO_NODE
-    and stepNode.get((r1, 1)) == stepNode.get((r2, 1)))))
+    and stepCalcNode.get((r1, 1)) != NO_CALC_NODE
+    and stepCalcNode.get((r1, 1)) == stepCalcNode.get((r2, 1)))))
 }

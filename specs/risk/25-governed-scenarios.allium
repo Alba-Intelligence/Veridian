@@ -32,11 +32,11 @@
 --     scenario with the production models, as an overlay on its inputs (not a
 --     new series), and subtracts the base value. Approval records the version's
 --     definition as an input version (01); every stress request pins it as an
---     input, so the calc_id of a scenario node differs from the base node's and
+--     input, so the calc_id of a scenario calculation node differs from the base calculation node's and
 --     from other versions' through the input hashes (02), and is memoized.
 --   - Scheduled stress runs are part of a batch run (06) of the approved
 --     versions the approver marked scheduled, and are durable. Users may also
---     run any approved version on any perimeter they may see: those nodes
+--     run any approved version on any perimeter they may see: those calculation nodes
 --     are ephemeral (23) and are adopted by a durable run that reaches the same
 --     calc_id. Ad-hoc results are unofficial, as in 14.
 

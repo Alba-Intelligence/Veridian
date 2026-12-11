@@ -6,13 +6,13 @@
 // ticket when a stop counts it (the capital sense is another term). The attributed
 // ticket is the one a stop is attributed to; every other held ticket is an
 // unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
-// stops per node.
+// stops per calculation node.
 //
-// What is modelled: nodes (one calculation per position), the control plane's
+// What is modelled: calculation nodes (one calculation per position), the control plane's
 // tickets and its view of each worker, the worker processes, "started" messages
 // and reports in flight, heartbeat-based loss declaration (including a false
 // timeout: the process is alive but declared lost), compute and start timeouts
-// (D-094), process death, and one ledger transaction per bundle.
+// (D-094), process death, and one calculation store transaction per bundle.
 //
 // What is not modelled: priorities beyond "lowest id first", build
 // compatibility, memo hits, clocks (a timeout may fire at any moment),
@@ -38,32 +38,32 @@
 module bundled_dispatch {
   import entities.* from "../entities"
 
-  const NODES: Set[NodeId]
+  const CALC_NODES: Set[CalcNodeId]
   const WORKERS: Set[WorkerId]
   const BUNDLE: int                 // config.bundle_size
-  const MAX_ATTEMPTS: int           // crashes a node may take before it fails
+  const MAX_ATTEMPTS: int           // crashes a calculation node may take before it fails
   const REAP_UNCOMMITTED: bool      // true in the system; false only in the mutant
   const MAX_FAULTS: int             // process deaths plus loss declarations per run
   const COUNT_ONLY_ATTRIBUTED: bool     // true in the system; false only in a mutant
 
-  type NodeSt = | Queued | Assigned | Reported | Complete | Failed
+  type CalcNodeSt = | Queued | Assigned | Reported | Complete | Failed
 
   // Control plane.
-  var nodeSt: int -> NodeSt
-  var nodeWorker: int -> str        // "" when none
+  var calcNodeSt: int -> CalcNodeSt
+  var calcNodeWorker: int -> str        // "" when none
   var attempts: int -> int
   var life: str -> Life             // WorkerProcess.lifecycle
   var cpLive: str -> bool           // false once the host is declared lost
-  var commits: int -> int           // ledger commits per node
+  var commits: int -> int           // calculation store commits per calculation node
   var everComplete: Set[int]
   var cpStarted: int -> bool        // the worker reported the ticket started
-  var attributedStops: int -> int            // ghost: losses the node is counted with
+  var attributedStops: int -> int            // ghost: losses the calculation node is counted with
 
   // Worker side and the wire.
   var procAlive: str -> bool
   var wHeld: str -> Set[int]        // bundle the process still has to run
   var inflight: Set[(str, int)]     // results sent, not yet received
-  var wRun: str -> int              // node the process is running, -1 when none
+  var wRun: str -> int              // calculation node the process is running, -1 when none
   var startMsgs: Set[(str, int)]    // "started" sent, not yet received
 
   // ------------------------------------------------------------
@@ -71,10 +71,10 @@ module bundled_dispatch {
   // ------------------------------------------------------------
 
   def assignedTo(w: str): Set[int] =
-    NODES.filter(n => nodeSt.get(n) == Assigned and nodeWorker.get(n) == w)
+    CALC_NODES.filter(n => calcNodeSt.get(n) == Assigned and calcNodeWorker.get(n) == w)
 
   def reportedBy(w: str): Set[int] =
-    NODES.filter(n => nodeSt.get(n) == Reported and nodeWorker.get(n) == w)
+    CALC_NODES.filter(n => calcNodeSt.get(n) == Reported and calcNodeWorker.get(n) == w)
 
   // Faults so far, derived from the state: dead processes plus hosts declared
   // lost. A process exit is both (it also declares the host lost), so it spends
@@ -84,14 +84,14 @@ module bundled_dispatch {
     WORKERS.filter(w => not(procAlive.get(w))).size() +
     WORKERS.filter(w => not(cpLive.get(w))).size()
 
-  // Nodes returned to the queue when w is declared lost.
+  // Calculation nodes returned to the queue when w is declared lost.
   def hit(w: str, n: int): bool =
-    nodeWorker.get(n) == w and
-    (nodeSt.get(n) == Assigned or (REAP_UNCOMMITTED and nodeSt.get(n) == Reported))
+    calcNodeWorker.get(n) == w and
+    (calcNodeSt.get(n) == Assigned or (REAP_UNCOMMITTED and calcNodeSt.get(n) == Reported))
 
   // The ticket a worker is running: started and still assigned. At most one.
   def runningOf(w: str): Set[int] =
-    NODES.filter(n => nodeSt.get(n) == Assigned and nodeWorker.get(n) == w and cpStarted.get(n))
+    CALC_NODES.filter(n => calcNodeSt.get(n) == Assigned and calcNodeWorker.get(n) == w and cpStarted.get(n))
 
   // The ticket a stop counts an attempt against (D-094). A host loss counts an attempt against the running ticket,
   // if any. A process exit with nothing started counts an attempt against the next ticket due to
@@ -106,41 +106,41 @@ module bundled_dispatch {
   // The tickets a stop counts. The mutant that counts an attempt against every held ticket makes
   // this the whole hit set.
   def countedOf(w: str, exited: bool): Set[int] =
-    if (COUNT_ONLY_ATTRIBUTED) attributedOf(w, exited) else NODES.filter(n => hit(w, n))
+    if (COUNT_ONLY_ATTRIBUTED) attributedOf(w, exited) else CALC_NODES.filter(n => hit(w, n))
 
   // ------------------------------------------------------------
   // Actions
   // ------------------------------------------------------------
 
   action init = all {
-    nodeSt' = NODES.mapBy(n => Queued),
-    nodeWorker' = NODES.mapBy(n => ""),
-    attempts' = NODES.mapBy(n => 0),
+    calcNodeSt' = CALC_NODES.mapBy(n => Queued),
+    calcNodeWorker' = CALC_NODES.mapBy(n => ""),
+    attempts' = CALC_NODES.mapBy(n => 0),
     life' = WORKERS.mapBy(w => Idle),
     cpLive' = WORKERS.mapBy(w => true),
-    commits' = NODES.mapBy(n => 0),
+    commits' = CALC_NODES.mapBy(n => 0),
     everComplete' = Set(),
     procAlive' = WORKERS.mapBy(w => true),
     wHeld' = WORKERS.mapBy(w => Set()),
     inflight' = Set(),
-    cpStarted' = NODES.mapBy(n => false),
-    attributedStops' = NODES.mapBy(n => 0),
+    cpStarted' = CALC_NODES.mapBy(n => false),
+    attributedStops' = CALC_NODES.mapBy(n => 0),
     wRun' = WORKERS.mapBy(w => -1),
     startMsgs' = Set(),
   }
 
-  // AssignJob: an idle worker takes up to BUNDLE queued nodes, lowest id first.
+  // AssignJob: an idle worker takes up to BUNDLE queued calculation nodes, lowest id first.
   // spec: 07d-job-dispatch#AssignJob, 07-julia-workers#BundledDispatch
   action takeBundle(w: str): bool = {
-    val queued = NODES.filter(n => nodeSt.get(n) == Queued)
+    val queued = CALC_NODES.filter(n => calcNodeSt.get(n) == Queued)
     val take = queued.filter(n => queued.filter(m => m < n).size() < BUNDLE)
     all {
       cpLive.get(w),
       life.get(w) == Idle,
       take.size() > 0,
       life' = life.set(w, Busy),
-      nodeSt' = NODES.mapBy(n => if (take.contains(n)) Assigned else nodeSt.get(n)),
-      nodeWorker' = NODES.mapBy(n => if (take.contains(n)) w else nodeWorker.get(n)),
+      calcNodeSt' = CALC_NODES.mapBy(n => if (take.contains(n)) Assigned else calcNodeSt.get(n)),
+      calcNodeWorker' = CALC_NODES.mapBy(n => if (take.contains(n)) w else calcNodeWorker.get(n)),
       wHeld' = wHeld.set(w, take),
       attempts' = attempts, cpLive' = cpLive, commits' = commits,
       everComplete' = everComplete, procAlive' = procAlive, inflight' = inflight,
@@ -148,7 +148,7 @@ module bundled_dispatch {
     }
   }
 
-  // The worker starts the next node of its bundle and says so (D-094).
+  // The worker starts the next calculation node of its bundle and says so (D-094).
   action workerStarts(w: str, n: int): bool = all {
     procAlive.get(w),
     wRun.get(w) == -1,
@@ -156,7 +156,7 @@ module bundled_dispatch {
     wHeld.get(w).forall(m => n <= m),
     wRun' = wRun.set(w, n),
     startMsgs' = startMsgs.union(Set((w, n))),
-    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
+    calcNodeSt' = calcNodeSt, calcNodeWorker' = calcNodeWorker, attempts' = attempts,
     life' = life, cpLive' = cpLive, commits' = commits,
     everComplete' = everComplete, procAlive' = procAlive, wHeld' = wHeld,
     inflight' = inflight, cpStarted' = cpStarted, attributedStops' = attributedStops,
@@ -171,17 +171,17 @@ module bundled_dispatch {
     not(inflight.exists(p => p._1 == w and p._2 < n)),
     startMsgs' = startMsgs.exclude(Set((w, n))),
     cpStarted' =
-      if (cpLive.get(w) and nodeSt.get(n) == Assigned and nodeWorker.get(n) == w
+      if (cpLive.get(w) and calcNodeSt.get(n) == Assigned and calcNodeWorker.get(n) == w
           and assignedTo(w).forall(m => not(cpStarted.get(m))))
         cpStarted.set(n, true)
       else cpStarted,
-    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
+    calcNodeSt' = calcNodeSt, calcNodeWorker' = calcNodeWorker, attempts' = attempts,
     life' = life, cpLive' = cpLive, commits' = commits,
     everComplete' = everComplete, procAlive' = procAlive, wHeld' = wHeld,
     inflight' = inflight, attributedStops' = attributedStops, wRun' = wRun,
   }
 
-  // The worker process finishes the node it is running and sends the result.
+  // The worker process finishes the calculation node it is running and sends the result.
   action workerFinishes(w: str, n: int): bool = all {
     procAlive.get(w),
     wRun.get(w) == n,
@@ -189,7 +189,7 @@ module bundled_dispatch {
     wRun' = wRun.set(w, -1),
     wHeld' = wHeld.set(w, wHeld.get(w).exclude(Set(n))),
     inflight' = inflight.union(Set((w, n))),
-    nodeSt' = nodeSt, nodeWorker' = nodeWorker, attempts' = attempts,
+    calcNodeSt' = calcNodeSt, calcNodeWorker' = calcNodeWorker, attempts' = attempts,
     life' = life, cpLive' = cpLive, commits' = commits,
     everComplete' = everComplete, procAlive' = procAlive,
     cpStarted' = cpStarted, attributedStops' = attributedStops, startMsgs' = startMsgs,
@@ -201,23 +201,23 @@ module bundled_dispatch {
   // spec: 07-julia-workers#OrderedReports
   action receive(w: str, n: int): bool = {
     val accepted =
-      cpLive.get(w) and nodeSt.get(n) == Assigned and nodeWorker.get(n) == w
+      cpLive.get(w) and calcNodeSt.get(n) == Assigned and calcNodeWorker.get(n) == w
     all {
       inflight.contains((w, n)),
       not(startMsgs.exists(p => p._1 == w and p._2 <= n)),
       inflight' = inflight.exclude(Set((w, n))),
-      nodeSt' = if (accepted) nodeSt.set(n, Reported) else nodeSt,
+      calcNodeSt' = if (accepted) calcNodeSt.set(n, Reported) else calcNodeSt,
       cpStarted' = if (accepted) cpStarted.set(n, false) else cpStarted,
-      nodeWorker' = nodeWorker, attempts' = attempts, life' = life,
+      calcNodeWorker' = calcNodeWorker, attempts' = attempts, life' = life,
       cpLive' = cpLive, commits' = commits, everComplete' = everComplete,
       procAlive' = procAlive, wHeld' = wHeld,
       attributedStops' = attributedStops, wRun' = wRun, startMsgs' = startMsgs,
     }
   }
 
-  // BatchedLedgerWrite: once every ticket of the bundle is reported, the
+  // BatchedCalcStoreWrite: once every ticket of the bundle is reported, the
   // completions are recorded in one transaction; the worker is then free.
-  // spec: 07-julia-workers#BatchedLedgerWrite, 07d-job-dispatch#BundleFinished
+  // spec: 07-julia-workers#BatchedCalcStoreWrite, 07d-job-dispatch#BundleFinished
   // spec: 07d-job-dispatch#BundleCommitted
   action commitBundle(w: str): bool = {
     val batch = reportedBy(w)
@@ -226,11 +226,11 @@ module bundled_dispatch {
       life.get(w) == Busy,
       assignedTo(w).size() == 0,
       batch.size() > 0,
-      nodeSt' = NODES.mapBy(n => if (batch.contains(n)) Complete else nodeSt.get(n)),
-      commits' = NODES.mapBy(n => if (batch.contains(n)) commits.get(n) + 1 else commits.get(n)),
+      calcNodeSt' = CALC_NODES.mapBy(n => if (batch.contains(n)) Complete else calcNodeSt.get(n)),
+      commits' = CALC_NODES.mapBy(n => if (batch.contains(n)) commits.get(n) + 1 else commits.get(n)),
       everComplete' = everComplete.union(batch),
       life' = life.set(w, Idle),
-      nodeWorker' = nodeWorker, attempts' = attempts, cpLive' = cpLive,
+      calcNodeWorker' = calcNodeWorker, attempts' = attempts, cpLive' = cpLive,
       procAlive' = procAlive, wHeld' = wHeld, inflight' = inflight,
       cpStarted' = cpStarted, attributedStops' = attributedStops, wRun' = wRun, startMsgs' = startMsgs,
     }
@@ -278,17 +278,17 @@ module bundled_dispatch {
     procAlive' = if (dead) procAlive.set(w, false) else procAlive,
     wHeld' = if (dead) wHeld.set(w, Set()) else wHeld,
     wRun' = if (dead) wRun.set(w, -1) else wRun,
-    nodeSt' = NODES.mapBy(n =>
+    calcNodeSt' = CALC_NODES.mapBy(n =>
       if (counted.contains(n))
         (if (attempts.get(n) + 1 >= MAX_ATTEMPTS) Failed else Queued)
       else if (hit(w, n)) Queued
-      else nodeSt.get(n)),
-    attempts' = NODES.mapBy(n =>
+      else calcNodeSt.get(n)),
+    attempts' = CALC_NODES.mapBy(n =>
       if (counted.contains(n)) attempts.get(n) + 1 else attempts.get(n)),
-    attributedStops' = NODES.mapBy(n =>
+    attributedStops' = CALC_NODES.mapBy(n =>
       if (attributed.contains(n)) attributedStops.get(n) + 1 else attributedStops.get(n)),
-    nodeWorker' = NODES.mapBy(n => if (hit(w, n)) "" else nodeWorker.get(n)),
-    cpStarted' = NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
+    calcNodeWorker' = CALC_NODES.mapBy(n => if (hit(w, n)) "" else calcNodeWorker.get(n)),
+    cpStarted' = CALC_NODES.mapBy(n => if (hit(w, n)) false else cpStarted.get(n)),
     commits' = commits, everComplete' = everComplete,
     inflight' = inflight, startMsgs' = startMsgs,
   }
@@ -297,7 +297,7 @@ module bundled_dispatch {
   // every other ticket it hits returns to the queue uncounted (D-094).
   action stopFor(w: str, c: int): bool = {
     val attributed = Set(c)
-    val counted = if (COUNT_ONLY_ATTRIBUTED) attributed else NODES.filter(n => hit(w, n))
+    val counted = if (COUNT_ONLY_ATTRIBUTED) attributed else CALC_NODES.filter(n => hit(w, n))
     stopWith(w, attributed, counted, false)
   }
 
@@ -308,8 +308,8 @@ module bundled_dispatch {
   action computeTimeout(w: str, c: int): bool = all {
     cpLive.get(w),
     faultCount < MAX_FAULTS,
-    nodeSt.get(c) == Assigned,
-    nodeWorker.get(c) == w,
+    calcNodeSt.get(c) == Assigned,
+    calcNodeWorker.get(c) == w,
     cpStarted.get(c),
     stopFor(w, c),
   }
@@ -329,7 +329,7 @@ module bundled_dispatch {
 
   action step = {
     nondet w = WORKERS.oneOf()
-    nondet n = NODES.oneOf()
+    nondet n = CALC_NODES.oneOf()
     any {
       takeBundle(w),
       workerStarts(w, n),
@@ -348,7 +348,7 @@ module bundled_dispatch {
   // meet a held report. For the spec gate only; replay traces use `step`.
   action deepStep = {
     nondet w = WORKERS.oneOf()
-    nondet n = NODES.oneOf()
+    nondet n = CALC_NODES.oneOf()
     nondet k = 1.to(12).oneOf()  // ordinal-ok: fault-selector roll 1..12, not an id or an attempt count
     any {
       takeBundle(w),
@@ -373,21 +373,21 @@ module bundled_dispatch {
   val bundleWithinLimit =
     WORKERS.forall(w => assignedTo(w).size() <= BUNDLE)
 
-  // A completed node never leaves Complete, and is recorded once.
-  val completeStaysComplete = everComplete.forall(n => nodeSt.get(n) == Complete)
-  // spec: 07-julia-workers#BatchedLedgerWrite
-  val committedOnce = NODES.forall(n => commits.get(n) <= 1)
+  // A completed calculation node never leaves Complete, and is recorded once.
+  val completeStaysComplete = everComplete.forall(n => calcNodeSt.get(n) == Complete)
+  // spec: 07-julia-workers#BatchedCalcStoreWrite
+  val committedOnce = CALC_NODES.forall(n => commits.get(n) <= 1)
 
   // A ticket is only held by a worker the control plane considers alive.
-  val assignedToLive = NODES.forall(n =>
-    if (nodeSt.get(n) == Assigned) cpLive.get(nodeWorker.get(n)) else true)
+  val assignedToLive = CALC_NODES.forall(n =>
+    if (calcNodeSt.get(n) == Assigned) cpLive.get(calcNodeWorker.get(n)) else true)
 
-  // The workers run a bundle one node at a time (BundledDispatch).
+  // The workers run a bundle one calculation node at a time (BundledDispatch).
   val oneRunning = WORKERS.forall(w =>
     assignedTo(w).filter(n => cpStarted.get(n)).size() <= 1)
 
-  // The node universe is the dense 0-based ids (D-121).
-  val universeDense = NODES == nodesOf(NODES.size())
+  // The calculation node universe is the dense 0-based ids (D-121).
+  val universeDense = CALC_NODES == calcNodesOf(CALC_NODES.size())
 
   val safety = and {
     universeDense,
@@ -395,26 +395,26 @@ module bundled_dispatch {
     oneRunning,
   }
 
-  // A node is counted only when it is the attributed ticket of a stop: the running ticket
+  // A calculation node is counted only when it is the attributed ticket of a stop: the running ticket
   // of a timeout (D-094), of a host loss, or of an exit (attributedOf). `attributedStops`
   // counts an attempt against the attributed ticket by the rule; `attempts` moves by the counts applied.
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
-  val unattributedUncounted = NODES.forall(n => attempts.get(n) == attributedStops.get(n))
+  val unattributedUncounted = CALC_NODES.forall(n => attempts.get(n) == attributedStops.get(n))
 
-  // No node is stuck waiting for a ledger commit that cannot happen.
-  val noOrphanedReport = NODES.forall(n =>
-    if (nodeSt.get(n) == Reported) cpLive.get(nodeWorker.get(n)) else true)
+  // No calculation node is stuck waiting for a calculation store commit that cannot happen.
+  val noOrphanedReport = CALC_NODES.forall(n =>
+    if (calcNodeSt.get(n) == Reported) cpLive.get(calcNodeWorker.get(n)) else true)
 
-  // Progress witness: every node ends Complete or Failed. This is meant to be
+  // Progress witness: every calculation node ends Complete or Failed. This is meant to be
   // violated; the violation is the example run that shows the protocol works.
-  val notAllSettled = not(NODES.forall(n =>
-    nodeSt.get(n) == Complete or nodeSt.get(n) == Failed))
+  val notAllSettled = not(CALC_NODES.forall(n =>
+    calcNodeSt.get(n) == Complete or calcNodeSt.get(n) == Failed))
 
   // ------------------------------------------------------------
   // Scenarios
   // ------------------------------------------------------------
 
-  // D-056: a worker is lost holding one reported and one assigned node; both
+  // D-056: a worker is lost holding one reported and one assigned calculation node; both
   // return to the queue and another worker completes them. Random runs rarely
   // reach this (faults tend to come before any report), so it is stated here.
   // It must fail in the mutant without the reap.
@@ -426,7 +426,7 @@ module bundled_dispatch {
       .then(workerFinishes("w1", 0))
       .then(receive("w1", 0))
       .then(declareLost("w1"))
-      .expect(nodeSt.get(firstId) == Queued and nodeSt.get(1) == Queued)
+      .expect(calcNodeSt.get(firstId) == Queued and calcNodeSt.get(1) == Queued)
       .then(takeBundle("w2"))
       .then(workerStarts("w2", 0))
       .then(receiveStarted("w2", 0))
@@ -439,7 +439,7 @@ module bundled_dispatch {
       .then(commitBundle("w2"))
       .expect(safety and noOrphanedReport)
 
-  // D-094: the second node hangs after the first is reported. Only the second is
+  // D-094: the second calculation node hangs after the first is reported. Only the second is
   // counted; both return to the queue and another worker completes them.
   run timeoutWithReportTest =
     init
@@ -451,7 +451,7 @@ module bundled_dispatch {
       .then(workerStarts("w1", 1))
       .then(receiveStarted("w1", 1))
       .then(computeTimeout("w1", 1))
-      .expect(nodeSt.get(firstId) == Queued and attempts.get(firstId) == 0 and attempts.get(1) == 1)
+      .expect(calcNodeSt.get(firstId) == Queued and attempts.get(firstId) == 0 and attempts.get(1) == 1)
       .then(takeBundle("w2"))
       .then(workerStarts("w2", 0))
       .then(receiveStarted("w2", 0))
@@ -464,12 +464,12 @@ module bundled_dispatch {
       .then(commitBundle("w2"))
       .expect(safety and noOrphanedReport and unattributedUncounted)
 
-  // D-094: nothing starts, so the first node is counted and the second is not.
+  // D-094: nothing starts, so the first calculation node is counted and the second is not.
   run startTimeoutTest =
     init
       .then(takeBundle("w1"))
       .then(startTimeout("w1", 0))
-      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued)
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued)
 
   // A process exit with a running ticket counts that ticket only; the next
   // ticket of the bundle is requeued uncounted.
@@ -479,15 +479,15 @@ module bundled_dispatch {
       .then(workerStarts("w1", 0))
       .then(receiveStarted("w1", 0))
       .then(procDies("w1"))
-      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(firstId) == Queued
-              and nodeSt.get(1) == Queued and unattributedUncounted)
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(firstId) == Queued
+              and calcNodeSt.get(1) == Queued and unattributedUncounted)
 
   // A process exit with nothing started counts an attempt against the ticket due next (the lowest).
   run exitNothingStartedTest =
     init
       .then(takeBundle("w1"))
       .then(procDies("w1"))
-      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued
               and unattributedUncounted)
 
   // A host loss with a running ticket counts that ticket only.
@@ -497,7 +497,7 @@ module bundled_dispatch {
       .then(workerStarts("w1", 0))
       .then(receiveStarted("w1", 0))
       .then(declareLost("w1"))
-      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and nodeSt.get(1) == Queued
+      .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued
               and unattributedUncounted)
 
   // A host loss with nothing started counts no attempt: both tickets are requeued.
@@ -505,14 +505,14 @@ module bundled_dispatch {
     init
       .then(takeBundle("w1"))
       .then(declareLost("w1"))
-      .expect(attempts.get(firstId) == 0 and attempts.get(1) == 0 and nodeSt.get(firstId) == Queued
-              and nodeSt.get(1) == Queued and unattributedUncounted)
+      .expect(attempts.get(firstId) == 0 and attempts.get(1) == 0 and calcNodeSt.get(firstId) == Queued
+              and calcNodeSt.get(1) == Queued and unattributedUncounted)
 }
 
 module dispatch_mutant_no_reap {
   import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = nodesOf(5),
+    CALC_NODES = calcNodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
@@ -525,7 +525,7 @@ module dispatch_mutant_no_reap {
 module dispatch {
   import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = nodesOf(5),
+    CALC_NODES = calcNodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,
@@ -538,7 +538,7 @@ module dispatch {
 module dispatch_mutant_count_all {
   import entities.* from "../entities"
   import bundled_dispatch(
-    NODES = nodesOf(5),
+    CALC_NODES = calcNodesOf(5),
     WORKERS = Set("w1", "w2"),
     BUNDLE = 2,
     MAX_ATTEMPTS = 2,

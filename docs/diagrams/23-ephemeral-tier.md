@@ -6,7 +6,7 @@ while this file is stale. Edges are unlabelled: the rules that make each
 transition are in the spec. `[*]` marks the terminal states, and the initial
 state only where every creation of the entity sets the field to the same state.
 
-## EphemeralNode.state
+## EphemeralCalculationNode.state
 
 ```mermaid
 stateDiagram-v2

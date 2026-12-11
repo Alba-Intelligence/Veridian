@@ -7,7 +7,7 @@ defmodule Veridian.Dispatch do
   or, for a late or duplicate report, `{:ignored, state}`. None touches a
   database, clock or process, and a refused call never changes the state.
 
-  A ticket is a node waiting for, held by, or reported to a worker. A finished
+  A ticket is a calculation node waiting for, held by, or reported to a worker. A finished
   ticket is removed from the state and handed back to the caller. Workers are
   keyed by the caller's `worker_ref`.
 
@@ -21,12 +21,12 @@ defmodule Veridian.Dispatch do
     * Host retiring (walltime drain) is not modelled here; no worker is
       recycled for it.
     * Priority is the caller's integer (higher first), then age. The model
-      takes the lowest node id first; the replay gives node n priority -n.
+      takes the lowest calculation node id first; the replay gives calculation node n priority -n.
     * `commit_bundle/2` and `worker_gone/4` return the removed ticket maps, not
       only their ids, so the caller can record each outcome.
 
   Ordering the caller must keep: `commit_bundle/2` returns the committed
-  tickets, and the caller records the ledger transaction BEFORE it adopts the
+  tickets, and the caller records the calculation store transaction BEFORE it adopts the
   returned state. If the transaction fails, the caller keeps the old state and
   the bundle stays reported.
 
@@ -46,7 +46,7 @@ defmodule Veridian.Dispatch do
 
   Not modelled here: time, build compatibility beyond the `can_run?` callback,
   memo hits, and retries. `worker_gone/4` hands back the one counted ticket and
-  requeues the others in place; whether a counted node is retried belongs to the
+  requeues the others in place; whether a counted calculation node is retried belongs to the
   calculation graph.
   """
 
@@ -55,7 +55,7 @@ defmodule Veridian.Dispatch do
 
   @type ticket :: %{
           id: ticket_id(),
-          node: term(),
+          calc_node: term(),
           purpose: :computation | :recomputation,
           payload: term(),
           priority: integer(),
@@ -124,8 +124,8 @@ defmodule Veridian.Dispatch do
   already holds `queue_capacity` queued tickets; a recomputation is never
   refused for capacity. A recomputation needs its payload.
 
-  `opts` with `retry: true` accepts a computation past the capacity: the node is
-  already computing in the ledger, so a retry must not be refused. A duplicate
+  `opts` with `retry: true` accepts a computation past the capacity: the calculation node is
+  already computing in the calculation store, so a retry must not be refused. A duplicate
   ticket id and a recomputation without payload are refused as before.
   `key: k` is the ticket's fencing key (D-104), nil by default.
   """
@@ -138,7 +138,7 @@ defmodule Veridian.Dispatch do
           term(),
           keyword()
         ) :: {:ok, t()} | {:error, :ticket_exists | :queue_full | :payload_required}
-  def enqueue(d, id, node, purpose, priority, payload \\ nil, opts \\ []) do
+  def enqueue(d, id, calc_node, purpose, priority, payload \\ nil, opts \\ []) do
     retry? = Keyword.get(opts, :retry, false)
 
     cond do
@@ -154,7 +154,7 @@ defmodule Veridian.Dispatch do
       true ->
         ticket = %{
           id: id,
-          node: node,
+          calc_node: calc_node,
           purpose: purpose,
           payload: payload,
           priority: priority,
@@ -381,7 +381,7 @@ defmodule Veridian.Dispatch do
   BundleCommitted / BundleFinished: removes the worker's reported tickets and
   returns them in seq order. The worker then becomes `:idle`, or `:stopped`
   with stop_reason `"recycled"` once its `jobs_done` reaches the quota.
-  The caller records the ledger transaction before it adopts the new state.
+  The caller records the calculation store transaction before it adopts the new state.
   """
   @spec commit_bundle(t(), worker_ref()) ::
           {:ok, t(), [ticket()]}

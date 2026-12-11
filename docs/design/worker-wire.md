@@ -337,7 +337,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   `%{model, as_of, inputs, prerequisites}` (the `bundle` job fields above).
 - `enqueue` answers `{:invalid_spec, reason}` for an item whose spec fails
   `Veridian.Worker.Wire.validate_spec/1` (the same checks as the bundle encoding).
-  That item is refused before the ledger is called: it is not dispatched and its
+  That item is refused before the calculation store is called: it is not dispatched and its
   node is untouched.
 - The spec is stored in the ticket payload, in memory, in increment 4. It is
   persisted by increment 3b (`dispatched_at`, attempt log) or by Oban in
@@ -404,7 +404,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 - No cycle: every call goes from the Dispatcher to the Port process, and the Port
   process only casts, so the call graph has no cycle and no deadlock.
 - The order of one worker's messages is the order of the Dispatcher's events
-  for that worker, which the model's ledger commit depends on (D-095; 07
+  for that worker, which the model's calculation store commit depends on (D-095; 07
   `OrderedReports`, 07-julia-workers.allium:117; D-094).
 
 ## 10. Mapping to the Dispatcher and to the specs

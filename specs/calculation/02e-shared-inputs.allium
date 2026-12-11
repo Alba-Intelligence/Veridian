@@ -3,8 +3,8 @@
 
 -- Scope: Shared inputs of a plan (D-077), arranged in stages (stage 0 is
 --   built from market data, each next stage from the inner ones, positions are
---   the outer stage). A shared input is a node that very many
---   other nodes use, such as the USD swap curve, its fitted discount factors
+--   the outer stage). A shared input is a calculation node that very many
+--   other calculation nodes use, such as the USD swap curve, its fitted discount factors
 --   and its bumped curves. They are named in configuration, computed first in
 --   bulk, stage by stage, held once per host in a cache keyed by content, and
 --   the dependents are dispatched to hosts that already hold them. Part of the
@@ -15,11 +15,11 @@
 --   follows when it chooses a bundle (specified here, used by 07d AssignJob).
 -- Excludes:
 --   - What a result is worth and when it is reused: the calc_id and early
---     cutoff of 02. A shared input is an ordinary node there; this file adds no way to
+--     cutoff of 02. A shared input is an ordinary calculation node there; this file adds no way to
 --     compute or reuse a result, only to organise where and when.
 --   - Crash, retry and loss of a shared input computation: 02b, 07d. Cache eviction
 --     and a host that loses its cache are not specified yet (open question).
---   - Per-security nodes valued per unit and scaled to each position: a
+--   - Per-security calculation nodes valued per unit and scaled to each position: a
 --     candidate refinement of D-039, not decided (open question).
 
 use "../data/01-bitemporal-data.allium" as data
@@ -39,13 +39,13 @@ contract SharedInputAwareDispatch {
 
     -- The hosts that should hold the payload of a complete shared input before its
     -- dependents are assigned to them (RequestSharedInputWarming). Dispatch chooses them.
-    hosts_to_warm: (node: graph/CalculationNode) -> Set<hosts/ComputeHost>
+    hosts_to_warm: (calculation_node: graph/CalculationNode) -> Set<hosts/ComputeHost>
     -- A host that joins after a shared input completed is warmed by dispatch too: before
     -- dependents of the shared input can go to it, dispatch raises SharedInputPayloadWanted.
 
     @invariant AssignOnWarmHost
         -- model: shared_inputs.computeSharedInput shared_inputs.assignBundle
-        -- A ticket whose node needs shared nodes (its prerequisite shared inputs) goes
+        -- A ticket whose calculation node needs shared calculation nodes (its prerequisite shared inputs) goes
         -- only to a worker on a host that already holds the payload of every
         -- one of them, and only once they are complete. A shared input starts only
         -- after the shared inputs it needs are complete and on that host. Among the
@@ -53,18 +53,18 @@ contract SharedInputAwareDispatch {
 
     @invariant DependentsRunOnWarmHosts
         -- model: shared_inputs.dependentsRunOnWarmHosts
-        -- A node that needs shared inputs never runs on a host that lacks one of them:
-        -- a cold host is not given the node and made to wait for a transfer.
+        -- A calculation node that needs shared inputs never runs on a host that lacks one of them:
+        -- a cold host is not given the calculation node and made to wait for a transfer.
 
     @invariant BundleSharesSharedInputs
         -- model: shared_inputs.bundleSharesSharedInputs
-        -- The nodes of one bundle need the same set of shared inputs, so a host
+        -- The calculation nodes of one bundle need the same set of shared inputs, so a host
         -- that takes a bundle needs each payload once for the whole bundle.
 
     @invariant PayloadFetchedOncePerHost
         -- model: shared_inputs.payloadFetchedOncePerHost
         -- A shared input payload goes to a host at most once while it stays there:
-        -- at most one HostPayload exists for a host and a node.
+        -- at most one HostPayload exists for a host and a calculation node.
 
     @invariant OneComputationPerSharedInput
         -- model: shared_inputs.oneComputationPerSharedInput
@@ -119,11 +119,11 @@ entity SharedStep {
     fan_in: Integer?
 }
 
--- The payload of a shared input node is on a host: the host computed it or fetched it.
+-- The payload of a shared input calculation node is on a host: the host computed it or fetched it.
 -- It is kept for as long as the host serves (eviction is an open question).
 entity HostPayload {
     host: hosts/ComputeHost
-    node: graph/CalculationNode
+    calculation_node: graph/CalculationNode
     fetched_at: Timestamp
 }
 
@@ -198,24 +198,24 @@ rule PromoteByFanIn {
             SharedInputCandidateObserved(model: step.model, fan_in: n, request: request)
 }
 
--- The node of a shared input is complete: its payload is on the host that computed it.
+-- The calculation node of a shared input is complete: its payload is on the host that computed it.
 rule SharedInputCompleted {
     -- model: shared_inputs.finishSharedInput
-    when: node: graph/CalculationNode.status transitions_to complete
-    requires: node.steps.any(s => is_shared_input(s))
-    let host = computing_host_of(node)
-    requires: not exists HostPayload{host, node}
-    ensures: HostPayload.created(host: host, node: node, fetched_at: now)
+    when: calculation_node: graph/CalculationNode.status transitions_to complete
+    requires: calculation_node.steps.any(s => is_shared_input(s))
+    let host = computing_host_of(calculation_node)
+    requires: not exists HostPayload{host, calculation_node}
+    ensures: HostPayload.created(host: host, calculation_node: calculation_node, fetched_at: now)
 }
 
 -- A shared input that completes is wanted on the hosts that dispatch chooses to warm, so
 -- the transfer starts before their dependents are assigned, not at run time.
 rule RequestSharedInputWarming {
     -- model: shared_inputs.fetch
-    when: node: graph/CalculationNode.status transitions_to complete
-    requires: node.steps.any(s => is_shared_input(s))
-    for host in hosts_to_warm(node):
-        ensures: SharedInputPayloadWanted(host, node)
+    when: calculation_node: graph/CalculationNode.status transitions_to complete
+    requires: calculation_node.steps.any(s => is_shared_input(s))
+    for host in hosts_to_warm(calculation_node):
+        ensures: SharedInputPayloadWanted(host, calculation_node)
 }
 
 -- A host is about to be given dependents of a complete shared input it does not hold:
@@ -224,10 +224,10 @@ rule RequestSharedInputWarming {
 -- run time.
 rule PrefetchSharedInputPayload {
     -- model: shared_inputs.fetch
-    when: SharedInputPayloadWanted(host, node)
-    requires: node.status = complete
-    requires: not exists HostPayload{host, node}
-    ensures: HostPayload.created(host: host, node: node, fetched_at: now)
+    when: SharedInputPayloadWanted(host, calculation_node)
+    requires: calculation_node.status = complete
+    requires: not exists HostPayload{host, calculation_node}
+    ensures: HostPayload.created(host: host, calculation_node: calculation_node, fetched_at: now)
 }
 
 ------------------------------------------------------------
@@ -275,4 +275,4 @@ surface SharedInputCandidateReview {
 
 open question "Cache eviction: when a host evicts a payload for space, it may fetch it again. Is the number of refetches a measured quantity per run, and what bounds the cache (size, age, per stage)?"
 open question "Host loss: a host that dies loses its cache, and its shared input payloads must be fetched again by its replacements. Should a replacement be warmed before it takes dependents, and by whom?"
-open question "Per-security nodes: should the nodes for one security be valued per unit of notional and scaled for each position (D-039 refinement)? Needs the real ratio of positions to distinct securities first."
+open question "Per-security calculation_nodes: should the calculation_nodes for one security be valued per unit of notional and scaled for each position (D-039 refinement)? Needs the real ratio of positions to distinct securities first."

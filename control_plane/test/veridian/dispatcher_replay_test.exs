@@ -1,9 +1,9 @@
 defmodule Veridian.DispatcherReplayTest do
   @moduledoc """
   Replays the Quint traces of `models/compute/bundled_dispatch.qnt` through the real
-  `Veridian.Dispatcher` process, with the ledger and the database (policy
+  `Veridian.Dispatcher` process, with the calculation store and the database (policy
   section 7, D-059). After every step the projection of the dispatcher, the
-  ledger, the recorded ledger calls, the timers and the fake workers must equal
+  calc_store, the recorded calculation store calls, the timers and the fake workers must equal
   the model state. The pure core is replayed by `dispatch_replay_test.exs`.
 
   The traces are the committed fixtures; they are not regenerated here. Each
@@ -13,8 +13,8 @@ defmodule Veridian.DispatcherReplayTest do
   """
   use Veridian.DataCase, async: false
 
-  alias Veridian.Test.{DispatchAdapter, DispatcherLedgerAdapter, Itf, Replay, Traces}
-  alias Veridian.Test.DispatcherLedgerAdapter.DropCountLedger
+  alias Veridian.Test.{DispatchAdapter, DispatcherCalcStoreAdapter, Itf, Replay, Traces}
+  alias Veridian.Test.DispatcherCalcStoreAdapter.DropCountCalcStore
 
   @random_traces Traces.dispatch_traces()
   @scenarios Traces.dispatch_scenarios()
@@ -30,12 +30,12 @@ defmodule Veridian.DispatcherReplayTest do
   test "the committed fixtures replay through the dispatcher and reach every action" do
     random =
       Enum.flat_map(@random_traces, fn trace ->
-        in_trace(trace, fn -> DispatcherLedgerAdapter.replay_named(trace) end)
+        in_trace(trace, fn -> DispatcherCalcStoreAdapter.replay_named(trace) end)
       end)
 
     scenario =
       Enum.flat_map(@scenarios, fn trace ->
-        in_trace(trace, fn -> DispatcherLedgerAdapter.replay_inferred(trace) end)
+        in_trace(trace, fn -> DispatcherCalcStoreAdapter.replay_inferred(trace) end)
       end)
 
     missing = Traces.dispatch_actions() -- Enum.uniq(random ++ scenario)
@@ -81,7 +81,7 @@ defmodule Veridian.DispatcherReplayTest do
 
     error =
       assert_raise ExUnit.AssertionError, fn ->
-        DispatcherLedgerAdapter.replay_named(trace)
+        DispatcherCalcStoreAdapter.replay_named(trace)
       end
 
     # A process exit (procDies) is a worker stop too: it requeues reported tickets in
@@ -90,15 +90,15 @@ defmodule Veridian.DispatcherReplayTest do
              ~r/after step \d+ \((declareLost|computeTimeout|startTimeout|procDies)\)/
   end
 
-  # Planted bug: a ledger that answers a count without counting the node. The
+  # Planted bug: a calculation store that answers a count without counting the calculation node. The
   # scenario where a start timeout counts an attempt against the next ticket must diverge there,
-  # on the attempts of the counted node.
-  test "a ledger that does not count diverges from the model at the count" do
+  # on the attempts of the counted calculation node.
+  test "a calculation store that does not count diverges from the model at the count" do
     trace = scenario!("startTimeoutTest")
 
     error =
       assert_raise ExUnit.AssertionError, fn ->
-        DispatcherLedgerAdapter.replay_inferred(trace, ledger: DropCountLedger)
+        DispatcherCalcStoreAdapter.replay_inferred(trace, calc_store: DropCountCalcStore)
       end
 
     assert error.message =~ ~r/after step \d+ \(startTimeout\)/

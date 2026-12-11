@@ -1,19 +1,19 @@
 defmodule Veridian.DispatcherFenceTest do
   # Fencing keys in the dispatcher (D-104, increment 3b work package 5; model
-  # ledger_fence.qnt; 07d BundleCommitted, TicketFollowsLedger, WorkerDies,
+  # calc_store_fence.qnt; 07d BundleCommitted, TicketFollowsCalcStore, WorkerDies,
   # WorkerStoppedForTimeout, ControlPlaneRecovered). Each write site loses a reply
   # that committed; the retry re-sends the same keys and the dispatcher follows
-  # the ledger. Real ledger and database.
+  # the calculation store. Real calculation store and database.
   use Veridian.DataCase, async: false
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.Test.LostReplyLedger
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.Test.LostReplyCalcStore
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
 
   setup do
-    {:ok, _} = LostReplyLedger.start_link()
+    {:ok, _} = LostReplyCalcStore.start_link()
     :ok
   end
 
@@ -22,11 +22,11 @@ defmodule Veridian.DispatcherFenceTest do
   defp result_for(calc_id),
     do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "result:" <> calc_id.digest))
 
-  defp pending_nodes(from, count) do
+  defp pending_calc_nodes(from, count) do
     req = Ecto.UUID.generate()
     steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    {:ok, :ok} = CalcStore.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = CalcStore.bind(s, calc(i), @as_of) end)
     for i <- from..(from + count - 1), do: calc(i)
   end
 
@@ -38,7 +38,7 @@ defmodule Veridian.DispatcherFenceTest do
     defaults = [
       clock: ManualClock.clock(clock),
       transport: FakeTransport.transport(transport),
-      ledger: LostReplyLedger,
+      calc_store: LostReplyCalcStore,
       mode: :manual,
       bundle_size: 1,
       queue_capacity: 10,
@@ -55,21 +55,21 @@ defmodule Veridian.DispatcherFenceTest do
     %{d: d, clock: clock, transport: transport}
   end
 
-  defp node_of(c), do: Ledger.lookup(c)
-  defp dispatch_key(c), do: Map.get(node_of(c), :dispatch_key)
+  defp calc_node_of(c), do: CalcStore.lookup(c)
+  defp dispatch_key(c), do: Map.get(calc_node_of(c), :dispatch_key)
 
   defp tickets_of(d, c) do
-    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.node == c, do: t
+    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.calc_node == c, do: t
   end
 
-  # 07d TicketFollowsLedger: each computing node has exactly one ticket, with the
-  # node's current key; a node that is not computing has none.
+  # 07d TicketFollowsCalcStore: each computing calculation node has exactly one ticket, with the
+  # calculation node's current key; a calculation node that is not computing has none.
   defp assert_one_ticket_each(d, calcs) do
     for c <- calcs do
-      case node_of(c) do
+      case calc_node_of(c) do
         %{status: :computing} = n ->
           assert [t] = tickets_of(d, c),
-                 "node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
+                 "calculation node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
 
           assert t.key == Map.get(n, :dispatch_key)
 
@@ -104,70 +104,70 @@ defmodule Veridian.DispatcherFenceTest do
   describe "first dispatch" do
     test "a lost enqueue reply: a repeated enqueue and the retry re-send the same key, one ticket" do
       %{d: d, clock: c} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
 
-      LostReplyLedger.lose_next(:dispatch_each, 1)
+      LostReplyCalcStore.lose_next(:dispatch_each, 1)
       assert {:ok, [{:retrying, :timeout}]} = Dispatcher.enqueue(d, [{a, 0}])
-      # The write committed: the node computes with the key the dispatcher drew.
-      assert %{status: :computing, attempts: 1, dispatch_key: k} = node_of(a)
+      # The write committed: the calculation node computes with the key the dispatcher drew.
+      assert %{status: :computing, attempts: 1, dispatch_key: k} = calc_node_of(a)
       assert is_integer(k)
 
       # The caller enqueues again: the same key, a replay, one ticket.
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
-      assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyLedger.calls(:dispatch_each)
+      assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyCalcStore.calls(:dispatch_each)
       assert_one_ticket_each(d, [a])
 
-      # The dispatcher's own retry finds the node answered: still one ticket.
+      # The dispatcher's own retry finds the calculation node answered: still one ticket.
       advance(d, c, 1_000)
       snap = Dispatcher.snapshot(d)
       assert snap.retries == %{} and snap.failures == %{}
       assert_one_ticket_each(d, [a])
-      assert node_of(a).attempts == 1
+      assert calc_node_of(a).attempts == 1
     end
 
     test "a lost enqueue reply with no repeat: the retry queues the ticket with the same key" do
       %{d: d, clock: c} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
 
-      LostReplyLedger.lose_next(:dispatch_each, 1)
+      LostReplyCalcStore.lose_next(:dispatch_each, 1)
       assert {:ok, [{:retrying, :timeout}]} = Dispatcher.enqueue(d, [{a, 0}])
       k = dispatch_key(a)
 
       advance(d, c, 1_000)
-      assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyLedger.calls(:dispatch_each)
+      assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyCalcStore.calls(:dispatch_each)
       assert_one_ticket_each(d, [a])
       assert Dispatcher.snapshot(d).retries == %{}
-      assert node_of(a).attempts == 1
+      assert calc_node_of(a).attempts == 1
     end
 
-    test "a lost release reply: the held node is sent again with the same key, one ticket" do
+    test "a lost release reply: the held calculation node is sent again with the same key, one ticket" do
       %{d: d, clock: c} = start_dispatcher(queue_capacity: 1)
-      [a, b] = pending_nodes(1, 2)
+      [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert {:ok, [:held_back]} = Dispatcher.enqueue(d, [{b, 0}])
       ready(d, :w1)
 
       # The assignment frees room; the release of b commits and its reply is lost.
-      LostReplyLedger.lose_next(:dispatch_each, 1)
+      LostReplyCalcStore.lose_next(:dispatch_each, 1)
       assert {:ok, [_]} = Dispatcher.assign(d, :w1)
-      assert %{status: :computing, dispatch_key: kb} = node_of(b)
+      assert %{status: :computing, dispatch_key: kb} = calc_node_of(b)
       assert [%{calc_id: ^b}] = Dispatcher.snapshot(d).held_back
 
       advance(d, c, 1_000)
-      assert [_, [[{^b, ^kb}]], [[{^b, ^kb}]]] = LostReplyLedger.calls(:dispatch_each)
+      assert [_, [[{^b, ^kb}]], [[{^b, ^kb}]]] = LostReplyCalcStore.calls(:dispatch_each)
       assert Dispatcher.snapshot(d).held_back == []
       assert_one_ticket_each(d, [a, b])
-      assert node_of(b).attempts == 1
+      assert calc_node_of(b).attempts == 1
     end
 
     test "keys that cannot be drawn: enqueue is not accepted and writes nothing" do
       %{d: d} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
 
-      LostReplyLedger.fail_keys_next(1)
+      LostReplyCalcStore.fail_keys_next(1)
       assert {:error, {:not_accepted, _}} = Dispatcher.enqueue(d, [{a, 0}])
-      assert LostReplyLedger.calls(:dispatch_each) == []
-      assert node_of(a).status == :pending
+      assert LostReplyCalcStore.calls(:dispatch_each) == []
+      assert calc_node_of(a).status == :pending
       assert tickets_of(d, a) == []
 
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -178,22 +178,22 @@ defmodule Veridian.DispatcherFenceTest do
   describe "crash writes" do
     test "a lost crash reply on a process exit: the retry is replayed, counted once, next key queued" do
       %{d: d, clock: c} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
 
-      LostReplyLedger.lose_next(:crash_bundle, 1)
+      LostReplyCalcStore.lose_next(:crash_bundle, 1)
       Dispatcher.worker_exited(d, :w1, "killed")
       _ = Dispatcher.snapshot(d)
-      assert %{status: :computing, attempts: 2, dispatch_key: k2} = node_of(a)
+      assert %{status: :computing, attempts: 2, dispatch_key: k2} = calc_node_of(a)
       assert k2 != k1
 
       advance(d, c, 1_000)
 
       assert [[[{:computation, ^a, ^k1, ^k2}]], [[{:computation, ^a, ^k1, ^k2}]]] =
-               LostReplyLedger.calls(:crash_bundle)
+               LostReplyCalcStore.calls(:crash_bundle)
 
-      assert LostReplyLedger.counts() == %{k1 => 1}
-      assert node_of(a).attempts == 2
+      assert LostReplyCalcStore.counts() == %{k1 => 1}
+      assert calc_node_of(a).attempts == 2
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
       assert Dispatcher.snapshot(d).retries == %{}
@@ -201,37 +201,37 @@ defmodule Veridian.DispatcherFenceTest do
 
     test "a lost crash reply on a compute timeout: the retry is replayed, counted once" do
       %{d: d, clock: c, transport: t} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
 
-      LostReplyLedger.lose_next(:crash_bundle, 1)
+      LostReplyCalcStore.lose_next(:crash_bundle, 1)
       advance(d, c, 5_000)
-      assert %{status: :computing, attempts: 2, dispatch_key: k2} = node_of(a)
+      assert %{status: :computing, attempts: 2, dispatch_key: k2} = calc_node_of(a)
 
       advance(d, c, 1_000)
 
       assert [[[{:computation, ^a, ^k1, ^k2}]], [[{:computation, ^a, ^k1, ^k2}]]] =
-               LostReplyLedger.calls(:crash_bundle)
+               LostReplyCalcStore.calls(:crash_bundle)
 
-      assert LostReplyLedger.counts() == %{k1 => 1}
+      assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
       assert_one_ticket_each(d, [a])
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
     end
 
-    test "keys that cannot be drawn at a timeout: retried like a ledger failure, written once" do
+    test "keys that cannot be drawn at a timeout: retried like a calculation store failure, written once" do
       %{d: d, clock: c} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
 
-      LostReplyLedger.fail_keys_next(1)
+      LostReplyCalcStore.fail_keys_next(1)
       advance(d, c, 5_000)
-      assert LostReplyLedger.calls(:crash_bundle) == []
+      assert LostReplyCalcStore.calls(:crash_bundle) == []
       assert Dispatcher.snapshot(d).failures == %{{:compute_timeout, :w1} => 1}
 
       advance(d, c, 1_000)
-      assert [[[{:computation, ^a, ^k1, _k2}]]] = LostReplyLedger.calls(:crash_bundle)
-      assert LostReplyLedger.counts() == %{k1 => 1}
+      assert [[[{:computation, ^a, ^k1, _k2}]]] = LostReplyCalcStore.calls(:crash_bundle)
+      assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert_one_ticket_each(d, [a])
     end
   end
@@ -239,20 +239,20 @@ defmodule Veridian.DispatcherFenceTest do
   describe "bundle commit" do
     test "a lost commit reply: the retry is replayed and settles once" do
       %{d: d, clock: c} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       {ta, k1} = running(d, a, :w1)
 
-      LostReplyLedger.lose_next(:commit_bundle, 1)
+      LostReplyCalcStore.lose_next(:commit_bundle, 1)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
-      assert node_of(a).status == :complete
+      assert calc_node_of(a).status == :complete
       refute_received {:settled, _}
 
       advance(d, c, 1_000)
       r = result_for(a)
 
       assert [[[{:succeeded, ^a, ^r, ^k1}]], [[{:succeeded, ^a, ^r, ^k1}]]] =
-               LostReplyLedger.calls(:commit_bundle)
+               LostReplyCalcStore.calls(:commit_bundle)
 
       assert_received {:settled, {^a, :settled}}
       refute_received {:settled, _}
@@ -263,17 +263,17 @@ defmodule Veridian.DispatcherFenceTest do
 
     test "a late success after a committed timeout crash whose reply was lost is discarded" do
       %{d: d, clock: c, transport: t} = start_dispatcher(retry_backoff_ms: 10_000)
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       {ta, k1} = running(d, a, :w1)
 
-      LostReplyLedger.lose_next(:crash_bundle, 1)
+      LostReplyCalcStore.lose_next(:crash_bundle, 1)
       advance(d, c, 5_000)
-      assert %{status: :computing, attempts: 2, dispatch_key: k2} = node_of(a)
+      assert %{status: :computing, attempts: 2, dispatch_key: k2} = calc_node_of(a)
 
       # The old worker reports before the retry: its commit is stale.
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
       snap = Dispatcher.snapshot(d)
-      assert node_of(a).status == :computing and node_of(a).attempts == 2
+      assert calc_node_of(a).status == :computing and calc_node_of(a).attempts == 2
       assert snap.core.workers.w1.lifecycle == :stopped
       assert FakeTransport.stopped(t) == [{:w1, "stale ticket"}]
       assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
@@ -282,8 +282,8 @@ defmodule Veridian.DispatcherFenceTest do
 
       # The old retry was superseded by the report: no second crash write.
       advance(d, c, 10_000)
-      assert length(LostReplyLedger.calls(:crash_bundle)) == 1
-      assert LostReplyLedger.counts() == %{k1 => 1}
+      assert length(LostReplyCalcStore.calls(:crash_bundle)) == 1
+      assert LostReplyCalcStore.counts() == %{k1 => 1}
 
       # The requeued ticket completes on another worker.
       ready(d, :w2)
@@ -291,7 +291,7 @@ defmodule Veridian.DispatcherFenceTest do
       Dispatcher.report_started(d, :w2, tb)
       Dispatcher.report_success(d, :w2, tb, :ref, result_for(a))
       _ = Dispatcher.snapshot(d)
-      assert %{status: :complete, attempts: 2} = node_of(a)
+      assert %{status: :complete, attempts: 2} = calc_node_of(a)
       assert_received {:settled, {^a, :settled}}
       assert_one_ticket_each(d, [a])
     end
@@ -300,9 +300,9 @@ defmodule Veridian.DispatcherFenceTest do
   defp recipe, do: fn _calc, _purpose -> {:ok, %{spec: 1}, 0} end
 
   describe "recovery" do
-    test "a recovered node is queued with its stored key" do
+    test "a recovered calculation node is queued with its stored key" do
       %{d: d0} = start_dispatcher()
-      [a] = pending_nodes(1, 1)
+      [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d0, [{a, 0}])
       k = dispatch_key(a)
       GenServer.stop(d0)
@@ -312,9 +312,9 @@ defmodule Veridian.DispatcherFenceTest do
       assert_one_ticket_each(d, [a])
     end
 
-    test "a recovered node with no stored key is handled with unkeyed writes" do
-      [a] = pending_nodes(1, 1)
-      {:ok, _} = Ledger.dispatch(a)
+    test "a recovered calculation node with no stored key is handled with unkeyed writes" do
+      [a] = pending_calc_nodes(1, 1)
+      {:ok, _} = CalcStore.dispatch(a)
       assert dispatch_key(a) == nil
 
       %{d: d} = start_dispatcher(recover: true, recipe: recipe())
@@ -326,8 +326,8 @@ defmodule Veridian.DispatcherFenceTest do
       _ = Dispatcher.snapshot(d)
       _ = Dispatcher.snapshot(d)
 
-      assert [[[{:computation, ^a}]]] = LostReplyLedger.calls(:crash_bundle)
-      assert %{status: :computing, attempts: 2} = node_of(a)
+      assert [[[{:computation, ^a}]]] = LostReplyCalcStore.calls(:crash_bundle)
+      assert %{status: :computing, attempts: 2} = calc_node_of(a)
       assert [%{key: nil, phase: :queued}] = tickets_of(d, a)
     end
   end

@@ -18,7 +18,7 @@ use "./20c-restore-and-storage.allium" as store
 -- Entities and Variants
 ------------------------------------------------------------
 
--- control_plane: Elixir application code. schema: the ledger and object
+-- control_plane: Elixir application code. schema: the calculation store and object
 -- store layout. worker_build: a Julia system image and manifest (07).
 enum PlatformReleaseKind { control_plane | schema | worker_build }
 

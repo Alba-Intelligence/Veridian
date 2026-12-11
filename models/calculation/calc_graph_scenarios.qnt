@@ -4,8 +4,8 @@
 // (calc_graph.qnt, spec 02). Random simulation does not reach the deeper
 // sequences, so each finding is replayed step by step. Instance: three
 // requests with ids 0 to 2 (0-based, D-121). Their INPUT values 1 and 2 are input
-// versions, which are also the A node ids: content, not renumbered. Both A nodes
-// have result hash 7, so their B steps share one node, 107.
+// versions, which are also the A calculation node ids: content, not renumbered. Both A calculation nodes
+// have result hash 7, so their B steps share one calculation node, 107.
 // The scenarios run against the behaviour and against each negative control
 // (VARIANT); the gate says which control must fail which scenario.
 
@@ -21,10 +21,10 @@ module calc_graph_scenarios {
   ).* from "./calc_graph"
 
   action unchangedAll = all {
-    keepReq, keepStep, keepNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
+    keepReq, keepStep, keepCalcNode, keepPay, keepRemat, keepFly, keepCreated, keepFlags,
   }
 
-  // Request 0 runs to completion: its A node 1 and the shared B node 107.
+  // Request 0 runs to completion: its A calculation node 1 and the shared B calculation node 107.
   run firstRequest =
     init
       .then(submit(0)).then(submit(1)).then(submit(2))
@@ -33,7 +33,7 @@ module calc_graph_scenarios {
       .then(requestFulfil(0))
 
   // Early cutoff: request 1 has another input but the same A result, so its B
-  // step lands on node 107 (one node created) and is a memo hit.
+  // step lands on calculation node 107 (one calculation node created) and is a memo hit.
   run earlyCutoffTest =
     firstRequest
       .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
@@ -57,11 +57,11 @@ module calc_graph_scenarios {
         unchangedAll,
       })
 
-  // A recomputation disagrees, the node is irreproducible, and a later step
+  // A recomputation disagrees, the calculation node is irreproducible, and a later step
   // binds to it: the step is abandoned at once and nothing is dispatched
   // (D-062). The mutant `remat_broken` dispatches another recomputation and
   // must fail this.
-  run brokenNodeTest =
+  run brokenCalcNodeTest =
     firstRequest
       .then(cool(107)).then(purge(107))
       .then(bindNew(1, 0)).then(dispatch(2)).then(succeed(2)).then(stepDone(1, 0))
@@ -75,7 +75,7 @@ module calc_graph_scenarios {
       })
 
   // A recomputation is lost twice (MAX_ATTEMPTS = 2): the first loss is retried,
-  // the second ends the cycle and abandons the waiting step; the node stays
+  // the second ends the cycle and abandons the waiting step; the calculation node stays
   // reproducible, and a later step starts a fresh cycle that succeeds (D-063).
   run lostRematTest =
     firstRequest
@@ -92,7 +92,7 @@ module calc_graph_scenarios {
       .then(all {
         assert(rematInFlight.get(107) == 0 and stepSt.get((1, 1)) == Abandoned
           and reproducible.get(107) and tier.get(107) == Purged
-          and nodeSt.get(107) == Complete and purgedWaiterHasRemat),
+          and calcNodeSt.get(107) == Complete and purgedWaiterHasRemat),
         unchangedAll,
       })
       .then(bindExisting(2, 0)).then(bindExisting(2, 1))
@@ -118,7 +118,7 @@ module calc_graph_scenarios {
       .then(rematCrash(107))
       .then(all { assert(purgedWaiterHasRemat), unchangedAll })
 
-  // A rejected node fails only the steps bound to it; the sibling request on
+  // A rejected calculation node fails only the steps bound to it; the sibling request on
   // another input is unaffected, and a failed request cancels its waiting step.
   run ringfenceTest =
     init
@@ -133,14 +133,14 @@ module calc_graph_scenarios {
         unchangedAll,
       })
 
-  // Retry: a crash returns the node to pending while attempts remain; at the
-  // limit the node fails.
+  // Retry: a crash returns the calculation node to pending while attempts remain; at the
+  // limit the calculation node fails.
   run retryTest =
     init
       .then(submit(0)).then(bindNew(0, 0))
       .then(dispatch(1)).then(crash(1)).then(dispatch(1)).then(crash(1))
       .then(all {
-        assert(nodeSt.get(1) == Failed and attempts.get(1) == 2),
+        assert(calcNodeSt.get(1) == Failed and attempts.get(1) == 2),
         unchangedAll,
       })
 }

@@ -12,7 +12,7 @@ in
   # spec-check.nix: the specification gate (Allium CLI, Quint,
   #   veridian-spec-check, veridian-quint-check);
   # code-check.nix: the code gate (Elixir, Julia, PostgreSQL, veridian-test,
-  #   veridian-julia-test, veridian-dialyzer, veridian-traces, ledger benches).
+  #   veridian-julia-test, veridian-dialyzer, veridian-traces, calculation store benches).
   imports = [
     ./spec-check.nix
     ./code-check.nix
@@ -44,7 +44,7 @@ in
       icm
     ]);
 
-  # The ledger's database (D-014), as a devenv service. It listens on a unix
+  # The calculation store's database (D-014), as a devenv service. It listens on a unix
   # socket only and its data is in .devenv/state/postgres, one cluster per
   # checkout (keep .devenv out of any file-sync tool). It is for tests and
   # benchmarks: durability is traded for speed (they check behaviour, not crash

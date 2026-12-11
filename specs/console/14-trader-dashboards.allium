@@ -189,7 +189,7 @@ rule CreateWhatIf {
 }
 
 -- Evaluated as a whatif request: production steps are shared memo hits;
--- only steps touching hypothetical series are whatif nodes (02).
+-- only steps touching hypothetical series are whatif calculation nodes (02).
 rule EvaluateWhatIf {
     when: WhatIfEvaluationRequested(trader, scenario)
     requires: scenario.author = trader

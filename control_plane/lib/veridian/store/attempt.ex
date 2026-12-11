@@ -2,27 +2,27 @@ defmodule Veridian.Store.Attempt do
   @moduledoc """
   One dispatch of a computation or a recomputation (spec 02d `ComputationAttempt`,
   D-064, D-104). Opened when the ticket is assigned to a worker
-  (`Veridian.Ledger.Attempts.open/1`) and closed by the keyed commit and crash
-  writes. Identified by node, key and worker: writing the same attempt twice
-  inserts it once. At most one attempt per node is running.
+  (`Veridian.CalcStore.Attempts.open/1`) and closed by the keyed commit and crash
+  writes. Identified by calculation node, key and worker: writing the same attempt
+  twice inserts it once. At most one attempt per calculation node is running.
 
   The run environment (02d `RunEnvironment`) is stored flat on the attempt, not in
   a table of its own: each attempt carries its five fields, so a rerun can compare
   them without a join. Attempts are written with `Ecto` `insert_all` by
-  `Veridian.Ledger.Attempts`, which sets `on_conflict: :nothing` on the identity.
+  `Veridian.CalcStore.Attempts`, which sets `on_conflict: :nothing` on the identity.
   """
   use Ash.Resource,
     domain: Veridian.Store,
     data_layer: AshPostgres.DataLayer
 
   postgres do
-    table "ledger_attempts"
+    table "calc_attempts"
     repo Veridian.Repo
 
     migration_types key: :bigint
 
-    # The partial unique index of the running attempt of a node (02d OneOpenAttemptPerNode).
-    identity_wheres_to_sql one_running_per_node: "outcome = 'running'"
+    # The partial unique index of the running attempt of a calculation node (02d OneOpenAttemptPerCalculationCalcNode).
+    identity_wheres_to_sql one_running_per_calc_node: "outcome = 'running'"
 
     check_constraints do
       check_constraint :outcome, "outcome_known",
@@ -39,7 +39,7 @@ defmodule Veridian.Store.Attempt do
   attributes do
     uuid_primary_key :id, public?: true
 
-    attribute :node_digest, :binary, allow_nil?: false, public?: true
+    attribute :calc_node_digest, :binary, allow_nil?: false, public?: true
     attribute :sequence, :integer, allow_nil?: false, public?: true
 
     attribute :purpose, :atom,
@@ -74,10 +74,10 @@ defmodule Veridian.Store.Attempt do
 
   identities do
     # Writing the same attempt twice inserts once (spec 02d: id is key and worker).
-    identity :attempt_identity, [:node_digest, :key, :worker]
+    identity :attempt_identity, [:calc_node_digest, :key, :worker]
 
-    # At most one running attempt per node (spec 02d OneOpenAttemptPerNode).
-    identity :one_running_per_node, [:node_digest], where: expr(outcome == :running)
+    # At most one running attempt per calculation node (spec 02d OneOpenAttemptPerCalculationCalcNode).
+    identity :one_running_per_calc_node, [:calc_node_digest], where: expr(outcome == :running)
   end
 
   actions do

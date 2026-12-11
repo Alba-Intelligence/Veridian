@@ -1,11 +1,11 @@
-defmodule Veridian.StartTimesTest.Ledger do
+defmodule Veridian.StartTimesTest.CalcStore do
   @moduledoc """
-  `Veridian.Ledger` for the dispatcher with the start writes failable on demand
+  `Veridian.CalcStore` for the dispatcher with the start writes failable on demand
   (D-104 item 4). `fail_next(op, n)` makes the next n calls of `op` answer
-  `{:error, :ledger_down}` without touching the database.
+  `{:error, :calc_store_down}` without touching the database.
   """
 
-  alias Veridian.Ledger
+  alias Veridian.CalcStore
 
   def start_link, do: Agent.start_link(fn -> %{fail: %{}} end, name: __MODULE__)
 
@@ -21,39 +21,39 @@ defmodule Veridian.StartTimesTest.Ledger do
         end
       end)
 
-    if fail?, do: {:error, :ledger_down}, else: fun.()
+    if fail?, do: {:error, :calc_store_down}, else: fun.()
   end
 
-  def dispatch_each(items), do: Ledger.dispatch_each(items)
+  def dispatch_each(items), do: CalcStore.dispatch_each(items)
 
   def commit_bundle(items, opts),
-    do: guard(:commit_bundle, fn -> Ledger.commit_bundle(items, opts) end)
+    do: guard(:commit_bundle, fn -> CalcStore.commit_bundle(items, opts) end)
 
-  def crash_bundle(items, opts), do: Ledger.crash_bundle(items, opts)
-  def open_attempts(assignments), do: Ledger.open_attempts(assignments)
-  def recovery_set, do: Ledger.recovery_set()
-  def new_keys(n), do: Ledger.new_keys(n)
-  def lookup(calc_id), do: Ledger.lookup(calc_id)
+  def crash_bundle(items, opts), do: CalcStore.crash_bundle(items, opts)
+  def open_attempts(assignments), do: CalcStore.open_attempts(assignments)
+  def recovery_set, do: CalcStore.recovery_set()
+  def new_keys(n), do: CalcStore.new_keys(n)
+  def lookup(calc_id), do: CalcStore.lookup(calc_id)
 
   def start_ticket(calc_id, purpose, key, at),
-    do: guard(:start_ticket, fn -> Ledger.start_ticket(calc_id, purpose, key, at) end)
+    do: guard(:start_ticket, fn -> CalcStore.start_ticket(calc_id, purpose, key, at) end)
 
   def clear_start(calc_id, purpose, key),
-    do: guard(:clear_start, fn -> Ledger.clear_start(calc_id, purpose, key) end)
+    do: guard(:clear_start, fn -> CalcStore.clear_start(calc_id, purpose, key) end)
 
-  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
+  def clear_recovered_starts, do: CalcStore.clear_recovered_starts()
 end
 
 defmodule Veridian.StartTimesTest do
-  # Per-node start times (D-104 item 4; 02b dispatched_at, 02c recompute_started_at,
+  # Per-calculation node start times (D-104 item 4; 02b dispatched_at, 02c recompute_started_at,
   # 07d ControlPlaneRecovered). The start is set when a worker reports a ticket
   # started, cleared when the ticket is reported, and cleared by every write that
-  # takes the node out of computing or moves its key. Real ledger and database.
+  # takes the calculation node out of computing or moves its key. Real calculation store and database.
   use Veridian.DataCase, async: false
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.StartTimesTest.Ledger, as: DoubleLedger
-  alias Veridian.Store.Node
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.StartTimesTest.CalcStore, as: DoubleCalcStore
+  alias Veridian.Store.CalcNode
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
@@ -61,136 +61,138 @@ defmodule Veridian.StartTimesTest do
 
   defp calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "start-calc-#{n}"))
   defp result(n), do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "start-result-#{n}"))
-  defp row(c), do: Ash.get!(Node, c.digest)
+  defp row(c), do: Ash.get!(CalcNode, c.digest)
 
   # One step per name, all in one request, each bound to its calc.
-  defp bind_nodes(names) do
+  defp bind_calc_nodes(names) do
     steps = Map.new(names, &{&1, Ecto.UUID.generate()})
-    {:ok, :ok} = Ledger.submit(Ecto.UUID.generate(), Map.new(steps, fn {_, s} -> {s, []} end))
-    {:ok, _} = Ledger.bind_bundle(Enum.map(names, &{steps[&1], calc(&1), @as_of}))
+    {:ok, :ok} = CalcStore.submit(Ecto.UUID.generate(), Map.new(steps, fn {_, s} -> {s, []} end))
+    {:ok, _} = CalcStore.bind_bundle(Enum.map(names, &{steps[&1], calc(&1), @as_of}))
     steps
   end
 
-  # A computing node with key `k`.
-  defp computing_node(n) do
-    bind_nodes([n])
-    [k] = Ledger.new_keys(1)
-    assert {:ok, [:ok]} = Ledger.dispatch_each([{calc(n), k}])
+  # A computing calculation node with key `k`.
+  defp computing_calc_node(n) do
+    bind_calc_nodes([n])
+    [k] = CalcStore.new_keys(1)
+    assert {:ok, [:ok]} = CalcStore.dispatch_each([{calc(n), k}])
     k
   end
 
-  # A node with a recomputation in flight; returns its remat_key.
-  defp recomputing_node(n) do
-    steps = bind_nodes([n])
+  # A calculation node with a recomputation in flight; returns its remat_key.
+  defp recomputing_calc_node(n) do
+    steps = bind_calc_nodes([n])
     c = calc(n)
-    [k0] = Ledger.new_keys(1)
-    assert {:ok, [:ok]} = Ledger.dispatch_each([{c, k0}])
-    assert {:ok, [:ok]} = Ledger.commit_bundle([{:succeeded, c, result(n), k0}])
-    assert {:ok, :ok} = Ledger.step_done(steps[n])
-    assert {:ok, :ok} = Ledger.cool(c)
-    assert {:ok, :ok} = Ledger.purge(c)
-    assert {:ok, :ok} = Ledger.rerun(c)
+    [k0] = CalcStore.new_keys(1)
+    assert {:ok, [:ok]} = CalcStore.dispatch_each([{c, k0}])
+    assert {:ok, [:ok]} = CalcStore.commit_bundle([{:succeeded, c, result(n), k0}])
+    assert {:ok, :ok} = CalcStore.step_done(steps[n])
+    assert {:ok, :ok} = CalcStore.cool(c)
+    assert {:ok, :ok} = CalcStore.purge(c)
+    assert {:ok, :ok} = CalcStore.rerun(c)
     row(c).remat_key
   end
 
-  describe "ledger start writes" do
+  describe "calculation store start writes" do
     test "a start is set for the current computation key only" do
-      k = computing_node(:a)
+      k = computing_calc_node(:a)
       c = calc(:a)
 
-      assert {:ok, 0} = Ledger.start_ticket(c, :computation, k + 1_000_000, @at)
+      assert {:ok, 0} = CalcStore.start_ticket(c, :computation, k + 1_000_000, @at)
       assert row(c).dispatched_at == nil
 
-      assert {:ok, 1} = Ledger.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
       assert row(c).dispatched_at == @at
       assert row(c).dispatch_key == k
     end
 
     test "a ticket with no key writes nothing" do
-      bind_nodes([:a])
-      assert {:ok, [:ok]} = Ledger.dispatch_each([calc(:a)])
+      bind_calc_nodes([:a])
+      assert {:ok, [:ok]} = CalcStore.dispatch_each([calc(:a)])
 
-      assert {:ok, 0} = Ledger.start_ticket(calc(:a), :computation, nil, @at)
+      assert {:ok, 0} = CalcStore.start_ticket(calc(:a), :computation, nil, @at)
       assert row(calc(:a)).dispatched_at == nil
     end
 
     test "a recomputation start is fenced by remat_key while in flight" do
-      rk = recomputing_node(:r)
+      rk = recomputing_calc_node(:r)
       c = calc(:r)
 
-      assert {:ok, 0} = Ledger.start_ticket(c, :recomputation, rk + 1_000_000, @at)
+      assert {:ok, 0} = CalcStore.start_ticket(c, :recomputation, rk + 1_000_000, @at)
       assert row(c).recompute_started_at == nil
 
-      assert {:ok, 1} = Ledger.start_ticket(c, :recomputation, rk, @at)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :recomputation, rk, @at)
       assert row(c).recompute_started_at == @at
     end
 
     test "a report clears the start of its key; another key changes nothing" do
-      k = computing_node(:a)
+      k = computing_calc_node(:a)
       c = calc(:a)
-      assert {:ok, 1} = Ledger.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
 
-      assert {:ok, 0} = Ledger.clear_start(c, :computation, k + 1_000_000)
+      assert {:ok, 0} = CalcStore.clear_start(c, :computation, k + 1_000_000)
       assert row(c).dispatched_at == @at
 
-      assert {:ok, 1} = Ledger.clear_start(c, :computation, k)
+      assert {:ok, 1} = CalcStore.clear_start(c, :computation, k)
       assert row(c).dispatched_at == nil
       assert row(c).status == :computing
     end
 
     test "a commit clears the start" do
-      k = computing_node(:a)
+      k = computing_calc_node(:a)
       c = calc(:a)
-      assert {:ok, 1} = Ledger.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
 
-      assert {:ok, [:ok]} = Ledger.commit_bundle([{:succeeded, c, result(:a), k}])
+      assert {:ok, [:ok]} = CalcStore.commit_bundle([{:succeeded, c, result(:a), k}])
       assert %{status: :complete, dispatched_at: nil} = row(c)
     end
 
     test "a crash clears the start and moves the key" do
-      k = computing_node(:a)
+      k = computing_calc_node(:a)
       c = calc(:a)
-      [next] = Ledger.new_keys(1)
-      assert {:ok, 1} = Ledger.start_ticket(c, :computation, k, @at)
+      [next] = CalcStore.new_keys(1)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
 
-      assert {:ok, [:ok]} = Ledger.crash_bundle([{:computation, c, k, next}])
+      assert {:ok, [:ok]} = CalcStore.crash_bundle([{:computation, c, k, next}])
       assert %{status: :pending, dispatched_at: nil, dispatch_key: ^next} = row(c)
     end
 
     test "a stale crash changes no start" do
-      k = computing_node(:a)
+      k = computing_calc_node(:a)
       c = calc(:a)
-      [other, next] = Ledger.new_keys(2)
-      assert {:ok, 1} = Ledger.start_ticket(c, :computation, k, @at)
+      [other, next] = CalcStore.new_keys(2)
+      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
 
-      assert {:ok, [{:stale, :computing}]} = Ledger.crash_bundle([{:computation, c, other, next}])
+      assert {:ok, [{:stale, :computing}]} =
+               CalcStore.crash_bundle([{:computation, c, other, next}])
+
       assert row(c).dispatched_at == @at
     end
 
-    test "recovery clears the start of every computing node and recomputing payload" do
-      k = computing_node(:a)
-      rk = recomputing_node(:r)
-      assert {:ok, 1} = Ledger.start_ticket(calc(:a), :computation, k, @at)
-      assert {:ok, 1} = Ledger.start_ticket(calc(:r), :recomputation, rk, @at)
+    test "recovery clears the start of every computing calculation node and recomputing payload" do
+      k = computing_calc_node(:a)
+      rk = recomputing_calc_node(:r)
+      assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_ticket(calc(:r), :recomputation, rk, @at)
 
-      assert :ok = Ledger.clear_recovered_starts()
+      assert :ok = CalcStore.clear_recovered_starts()
 
       assert %{dispatched_at: nil, dispatch_key: ^k} = row(calc(:a))
       assert %{recompute_started_at: nil, remat_key: ^rk} = row(calc(:r))
     end
 
     test "the start is left out of the snapshot" do
-      k = computing_node(:a)
-      assert {:ok, 1} = Ledger.start_ticket(calc(:a), :computation, k, @at)
+      k = computing_calc_node(:a)
+      assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
 
-      node = Map.fetch!(Ledger.snapshot().nodes, calc(:a))
-      refute Map.has_key?(node, :dispatched_at)
-      refute Map.has_key?(node, :recompute_started_at)
+      calc_node = Map.fetch!(CalcStore.snapshot().calc_nodes, calc(:a))
+      refute Map.has_key?(calc_node, :dispatched_at)
+      refute Map.has_key?(calc_node, :recompute_started_at)
     end
   end
 
   defp start_dispatcher(opts \\ []) do
-    {:ok, _} = DoubleLedger.start_link()
+    {:ok, _} = DoubleCalcStore.start_link()
     {:ok, clock} = ManualClock.start_link()
     {:ok, transport} = FakeTransport.start_link()
     test = self()
@@ -198,7 +200,7 @@ defmodule Veridian.StartTimesTest do
     defaults = [
       clock: ManualClock.clock(clock),
       transport: FakeTransport.transport(transport),
-      ledger: DoubleLedger,
+      calc_store: DoubleCalcStore,
       mode: :manual,
       bundle_size: 1,
       queue_capacity: 10,
@@ -218,8 +220,8 @@ defmodule Veridian.StartTimesTest do
   defp pending(n) do
     req = Ecto.UUID.generate()
     step = Ecto.UUID.generate()
-    {:ok, :ok} = Ledger.submit(req, %{step => []})
-    {:ok, :created} = Ledger.bind(step, calc(n), @as_of)
+    {:ok, :ok} = CalcStore.submit(req, %{step => []})
+    {:ok, :created} = CalcStore.bind(step, calc(n), @as_of)
     calc(n)
   end
 
@@ -240,8 +242,8 @@ defmodule Veridian.StartTimesTest do
     ticket = running(d, a, :w1)
     assert %DateTime{} = row(a).dispatched_at
 
-    # The commit fails, so the node still computes: only the report's clear ran.
-    DoubleLedger.fail_next(:commit_bundle, 1)
+    # The commit fails, so the calculation node still computes: only the report's clear ran.
+    DoubleCalcStore.fail_next(:commit_bundle, 1)
     Dispatcher.report_success(d, :w1, ticket, "ref-a", result(:a))
     _ = Dispatcher.snapshot(d)
 
@@ -251,11 +253,11 @@ defmodule Veridian.StartTimesTest do
   test "a failing start write alerts and leaves dispatch behaviour unchanged" do
     d = start_dispatcher()
     a = pending(:a)
-    DoubleLedger.fail_next(:start_ticket, 1)
+    DoubleCalcStore.fail_next(:start_ticket, 1)
 
     ticket = running(d, a, :w1)
 
-    assert_received {:alert, {:start_write_failed, :computation, ^a, {:error, :ledger_down}}}
+    assert_received {:alert, {:start_write_failed, :computation, ^a, {:error, :calc_store_down}}}
     assert row(a).dispatched_at == nil
 
     # The ticket is started and its compute timer is armed, as without the failure.
@@ -283,14 +285,14 @@ defmodule Veridian.StartTimesTest do
     _ = Dispatcher.snapshot(d)
 
     # The crash counted an attempt and requeued the ticket under the next key:
-    # the old start is gone, the node has no start until the new ticket starts.
+    # the old start is gone, the calculation node has no start until the new ticket starts.
     assert %{dispatched_at: nil} = row(a)
     assert row(a).dispatch_key != old_key
   end
 
-  test "recovery clears the start of the recovered computing node" do
-    k = computing_node(:a)
-    assert {:ok, 1} = Ledger.start_ticket(calc(:a), :computation, k, @at)
+  test "recovery clears the start of the recovered computing calculation node" do
+    k = computing_calc_node(:a)
+    assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
 
     d = start_dispatcher(recover: true)
     # Recovery runs after init, before any message: a snapshot waits for it.

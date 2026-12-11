@@ -1,12 +1,12 @@
-defmodule Veridian.DispatcherAttemptsTest.Ledger do
+defmodule Veridian.DispatcherAttemptsTest.CalcStore do
   @moduledoc """
-  `Veridian.Ledger` for the dispatcher that records the attempt and write calls,
-  options included, and makes the failable ones answer `{:error, :ledger_down}`
+  `Veridian.CalcStore` for the dispatcher that records the attempt and write calls,
+  options included, and makes the failable ones answer `{:error, :calc_store_down}`
   on demand (`fail_next/2`). A failing call touches no database; the others pass
-  through to the real ledger.
+  through to the real calculation store.
   """
 
-  alias Veridian.Ledger
+  alias Veridian.CalcStore
 
   def start_link, do: Agent.start_link(fn -> %{fail: %{}, calls: []} end, name: __MODULE__)
 
@@ -28,40 +28,43 @@ defmodule Veridian.DispatcherAttemptsTest.Ledger do
           else: {false, s}
       end)
 
-    if fail?, do: {:error, :ledger_down}, else: fun.()
+    if fail?, do: {:error, :calc_store_down}, else: fun.()
   end
 
-  def dispatch_each(items), do: Ledger.dispatch_each(items)
+  def dispatch_each(items), do: CalcStore.dispatch_each(items)
 
   def commit_bundle(items, opts),
-    do: call(:commit_bundle, [items, opts], fn -> Ledger.commit_bundle(items, opts) end)
+    do: call(:commit_bundle, [items, opts], fn -> CalcStore.commit_bundle(items, opts) end)
 
   def crash_bundle(items, opts),
-    do: call(:crash_bundle, [items, opts], fn -> Ledger.crash_bundle(items, opts) end)
+    do: call(:crash_bundle, [items, opts], fn -> CalcStore.crash_bundle(items, opts) end)
 
   def open_attempts(assignments),
-    do: call(:open_attempts, [assignments], fn -> Ledger.open_attempts(assignments) end)
+    do: call(:open_attempts, [assignments], fn -> CalcStore.open_attempts(assignments) end)
 
-  def recovery_set, do: Ledger.recovery_set()
-  def new_keys(n), do: Ledger.new_keys(n)
-  def lookup(calc_id), do: Ledger.lookup(calc_id)
-  def start_ticket(calc_id, purpose, key, at), do: Ledger.start_ticket(calc_id, purpose, key, at)
-  def clear_start(calc_id, purpose, key), do: Ledger.clear_start(calc_id, purpose, key)
-  def clear_recovered_starts, do: Ledger.clear_recovered_starts()
+  def recovery_set, do: CalcStore.recovery_set()
+  def new_keys(n), do: CalcStore.new_keys(n)
+  def lookup(calc_id), do: CalcStore.lookup(calc_id)
+
+  def start_ticket(calc_id, purpose, key, at),
+    do: CalcStore.start_ticket(calc_id, purpose, key, at)
+
+  def clear_start(calc_id, purpose, key), do: CalcStore.clear_start(calc_id, purpose, key)
+  def clear_recovered_starts, do: CalcStore.clear_recovered_starts()
 end
 
 defmodule Veridian.DispatcherAttemptsTest do
   # The ComputationAttempt log wired into the Dispatcher (D-104; specs 02b, 02c,
   # 02d). A keyed assignment opens its attempt, a keyed commit or crash closes it
   # with its reason and log excerpt, and the log never changes a dispatch decision.
-  # Real ledger and database; the ledger double records what the dispatcher sends.
+  # Real calculation store and database; the calculation store double records what the dispatcher sends.
   use Veridian.DataCase, async: false
 
   require Ash.Query
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.DispatcherAttemptsTest.Ledger, as: Double
-  alias Veridian.Store.{Attempt, Node}
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.DispatcherAttemptsTest.CalcStore, as: Double
+  alias Veridian.Store.{Attempt, CalcNode}
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
@@ -73,11 +76,11 @@ defmodule Veridian.DispatcherAttemptsTest do
   defp result(n),
     do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "attempt-disp-result-#{n}"))
 
-  defp row(c), do: Ash.get!(Node, c.digest)
+  defp row(c), do: Ash.get!(CalcNode, c.digest)
 
   defp attempts(c) do
     Attempt
-    |> Ash.Query.filter(node_digest == ^c.digest)
+    |> Ash.Query.filter(calc_node_digest == ^c.digest)
     |> Ash.Query.sort(sequence: :asc)
     |> Ash.read!()
   end
@@ -91,7 +94,7 @@ defmodule Veridian.DispatcherAttemptsTest do
     defaults = [
       clock: ManualClock.clock(clock),
       transport: FakeTransport.transport(transport),
-      ledger: Double,
+      calc_store: Double,
       mode: :manual,
       bundle_size: 1,
       queue_capacity: 10,
@@ -109,12 +112,12 @@ defmodule Veridian.DispatcherAttemptsTest do
     {d, transport, clock}
   end
 
-  # A pending node, bound to its calc.
+  # A pending calculation node, bound to its calc.
   defp pending(n) do
     req = Ecto.UUID.generate()
     step = Ecto.UUID.generate()
-    {:ok, :ok} = Ledger.submit(req, %{step => []})
-    {:ok, :created} = Ledger.bind(step, calc(n), @as_of)
+    {:ok, :ok} = CalcStore.submit(req, %{step => []})
+    {:ok, :created} = CalcStore.bind(step, calc(n), @as_of)
     calc(n)
   end
 
@@ -316,7 +319,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       assert :ok = Dispatcher.worker_ready(d, "h1/1", @env)
       assert {:ok, [ticket]} = Dispatcher.assign(d, "h1/1")
 
-      assert_received {:alert, {:attempts_open_failed, "h1/1", {:error, :ledger_down}}}
+      assert_received {:alert, {:attempts_open_failed, "h1/1", {:error, :calc_store_down}}}
 
       snap = Dispatcher.snapshot(d)
       assert %{phase: :assigned, started: false} = snap.core.tickets[ticket]

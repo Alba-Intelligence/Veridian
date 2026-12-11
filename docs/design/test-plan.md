@@ -8,7 +8,7 @@ specs in `specs/` (main at `a56231a`), plus the contract `@invariant` and
 ## 1. What exists and what does not
 
 There is no production code. The only code is the laptop spike under `spike/`
-(Elixir control plane prototype, Julia worker, a Postgres ledger), and its
+(Elixir control plane prototype, Julia worker, a Postgres calculation store), and its
 tests are a few ExUnit files (`spike/elixir/test/`) and `julia/selftest.jl`.
 They cover a thin slice of specs 02 and 07 (memoization on a second run,
 determinism, bundled dispatch) and are reused as they are, not regenerated.
@@ -163,7 +163,7 @@ These are gaps to close before the tests can be written, not tests:
 - **Reference runs.** A reproducible way to produce the QuantLib golden
   outputs, kept outside the platform's runtime, with its inputs frozen.
 - **Performance gates.** The spike's targets (D-043) are measurements, not
-  unit tests: dispatch, ledger commit rate, worker start, determinism. They
+  unit tests: dispatch, calculation store commit rate, worker start, determinism. They
   run on demand against the spike's benchmark harness and record numbers with
   the Syncthing and I/O conditions stated.
 

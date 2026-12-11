@@ -11,12 +11,12 @@
 --   - Model validation (21): this spec is about figures, not model quality.
 --   - The release lifecycle itself (05), which asks this spec whether a
 --     release's impact is cleared.
---   - The durability of the nodes an impact run makes: they are ephemeral (23).
+--   - The durability of the calculation nodes an impact run makes: they are ephemeral (23).
 -- Dependencies: 01, 02, 05, 06, 23.
 --
 -- Why: the gates of 05 and 21 approve the content of a release, not its
 -- effect on reported figures. Memoization makes the answer cheap: only the
--- nodes that read a changed model or parameter set recompute; everything else
+-- calculation nodes that read a changed model or parameter set recompute; everything else
 -- is a memo hit.
 --
 -- The rules (user choices, D-067):
@@ -285,15 +285,15 @@ rule RestartImpactRun {
             )
 }
 
--- A node made for an impact run is adopted by a durable request on the same
--- calc_id once the model is released: it becomes an ordinary node of that
--- request's class (23, PromoteNode). Impact runs reuse every unchanged node
+-- A calculation node made for an impact run is adopted by a durable request on the same
+-- calc_id once the model is released: it becomes an ordinary calculation node of that
+-- request's class (23, PromoteCalculationNode). Impact runs reuse every unchanged calculation node
 -- of the real runs, and the real runs after activation reuse the impact run's.
-rule AdoptImpactNode {
-    when: tier/PromotionRequested(node, adopted_for)
-    requires: node.data_class = impact
-    requires: released_for_production(node.model)
-    ensures: node.data_class = adopted_for.data_class
+rule AdoptImpactCalculationNode {
+    when: tier/PromotionRequested(calculation_node, adopted_for)
+    requires: calculation_node.data_class = impact
+    requires: released_for_production(calculation_node.model)
+    ensures: calculation_node.data_class = adopted_for.data_class
 }
 
 ------------------------------------------------------------
@@ -317,10 +317,10 @@ invariant SignedOffHasNoOpenFinding {
         i.status = signed_off implies i.open_findings.count = 0
 }
 
--- Impact nodes are ephemeral (23) until a durable request adopts them.
-invariant ImpactNodesAreEphemeral {
+-- Impact calculation nodes are ephemeral (23) until a durable request adopts them.
+invariant ImpactCalculationNodesAreEphemeral {
     for n in graph/CalculationNodes where data_class = impact:
-        exists tier/EphemeralNode{node: n, state: ephemeral}
+        exists tier/EphemeralCalculationNode{calculation_node: n, state: ephemeral}
 }
 
 ------------------------------------------------------------

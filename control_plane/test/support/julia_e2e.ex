@@ -1,7 +1,7 @@
 defmodule Veridian.Test.JuliaE2E do
   @moduledoc """
   Helpers of the tests that run a real Julia worker (`julia_e2e_test.exs` and
-  `julia_e2e_failures_test.exs`): identifiers, pending nodes, job recipes, bounded
+  `julia_e2e_failures_test.exs`): identifiers, pending calculation nodes, job recipes, bounded
   polls, the worker's directories, and the Dispatcher, proxy and worker starts.
 
   A test that starts a worker stops its OS process in `on_exit`
@@ -11,8 +11,8 @@ defmodule Veridian.Test.JuliaE2E do
   import ExUnit.Assertions
   import ExUnit.Callbacks
 
-  alias Veridian.{Dispatcher, Id, Ledger}
-  alias Veridian.Store.Node
+  alias Veridian.{Dispatcher, Id, CalcStore}
+  alias Veridian.Store.CalcNode
   alias Veridian.Worker.Port
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
@@ -63,22 +63,23 @@ defmodule Veridian.Test.JuliaE2E do
     [dir: dir, result_dir: result_dir]
   end
 
-  # Identifiers, pending nodes, job recipes -------------------------------------
+  # Identifiers, pending calculation nodes, job recipes -------------------------------------
 
   def calc(n), do: Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "e2e-#{n}"))
 
   def model(name), do: Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, name))
 
-  # Creates pending nodes `from..from+count-1`, each bound to its own calc id.
-  def pending_nodes(from, count) do
+  # Creates pending calculation nodes `from..from+count-1`, each bound to its own calc id.
+  def pending_calc_nodes(from, count) do
     req = Ecto.UUID.generate()
     steps = for i <- from..(from + count - 1), do: {Ecto.UUID.generate(), i}
-    {:ok, :ok} = Ledger.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
-    Enum.each(steps, fn {s, i} -> {:ok, :created} = Ledger.bind(s, calc(i), @as_of) end)
+    {:ok, :ok} = CalcStore.submit(req, Map.new(steps, fn {s, _} -> {s, []} end))
+    Enum.each(steps, fn {s, i} -> {:ok, :created} = CalcStore.bind(s, calc(i), @as_of) end)
     for i <- from..(from + count - 1), do: calc(i)
   end
 
-  def db_node(calc_id), do: Enum.find(Ash.read!(Node), &(&1.calc_digest == calc_id.digest))
+  def db_calc_node(calc_id),
+    do: Enum.find(Ash.read!(CalcNode), &(&1.calc_digest == calc_id.digest))
 
   def spec(model_name, inputs \\ []) do
     %{model: model(model_name), as_of: @as_of, inputs: inputs, prerequisites: []}
@@ -96,8 +97,8 @@ defmodule Veridian.Test.JuliaE2E do
     }
   end
 
-  def result_path(result_dir, node) do
-    hex = Base.encode16(node.result_digest, case: :lower)
+  def result_path(result_dir, calc_node) do
+    hex = Base.encode16(calc_node.result_digest, case: :lower)
     Path.join([result_dir, "sha256_v1", hex <> ".arrow"])
   end
 

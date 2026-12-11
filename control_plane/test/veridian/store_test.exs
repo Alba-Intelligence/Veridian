@@ -1,11 +1,11 @@
 defmodule Veridian.StoreTest do
   use Veridian.DataCase, async: false
 
-  alias Veridian.Store.{Node, Request, Step}
+  alias Veridian.Store.{CalcNode, Request, Step}
 
   @digest :binary.copy(<<7>>, 32)
 
-  defp node_attrs(extra \\ %{}) do
+  defp calc_node_attrs(extra \\ %{}) do
     Map.merge(
       %{
         calc_digest: @digest,
@@ -16,39 +16,49 @@ defmodule Veridian.StoreTest do
     )
   end
 
-  test "a node round-trips through Ash with its defaults" do
-    node = Ash.create!(Node, node_attrs())
-    assert node.status == :pending and node.attempts == 0 and node.reproducible
+  test "a calculation node round-trips through Ash with its defaults" do
+    calc_node = Ash.create!(CalcNode, calc_node_attrs())
+    assert calc_node.status == :pending and calc_node.attempts == 0 and calc_node.reproducible
 
-    [read] = Ash.read!(Node)
+    [read] = Ash.read!(CalcNode)
     assert read.calc_digest == @digest
     assert read.as_of == ~U[2026-11-20 00:00:00.000001Z]
     assert read.tier == nil
   end
 
-  test "a request, a step and its node binding round-trip" do
+  test "a request, a step and its calculation node binding round-trip" do
     req = Ash.create!(Request, %{})
     assert req.status == :open
     step = Ash.create!(Step, %{request_id: req.id})
     assert step.status == :waiting and step.prerequisite_ids == []
-    bound = Ash.update!(step, %{status: :running, node_digest: @digest, node_scheme: "sha256_v1"})
-    assert bound.node_digest == @digest
+
+    bound =
+      Ash.update!(step, %{
+        status: :running,
+        calc_node_digest: @digest,
+        calc_node_scheme: "sha256_v1"
+      })
+
+    assert bound.calc_node_digest == @digest
   end
 
   test "the database refuses a digest of the wrong size" do
-    assert {:error, _} = Ash.create(Node, node_attrs(%{calc_digest: <<1, 2, 3>>}))
+    assert {:error, _} = Ash.create(CalcNode, calc_node_attrs(%{calc_digest: <<1, 2, 3>>}))
   end
 
-  test "the database refuses a complete node without a result, and a result without completion" do
-    assert {:error, _} = Ash.create(Node, node_attrs(%{status: :complete}))
+  test "the database refuses a complete calculation node without a result, and a result without completion" do
+    assert {:error, _} = Ash.create(CalcNode, calc_node_attrs(%{status: :complete}))
 
     assert {:error, _} =
-             Ash.create(Node, node_attrs(%{result_digest: @digest, result_scheme: "sha256_v1"}))
+             Ash.create(
+               CalcNode,
+               calc_node_attrs(%{result_digest: @digest, result_scheme: "sha256_v1"})
+             )
 
     assert {:ok, _} =
              Ash.create(
-               Node,
-               node_attrs(%{
+               CalcNode,
+               calc_node_attrs(%{
                  status: :complete,
                  result_digest: @digest,
                  result_scheme: "sha256_v1",
@@ -57,8 +67,8 @@ defmodule Veridian.StoreTest do
              )
   end
 
-  test "one node per calc_id" do
-    Ash.create!(Node, node_attrs())
-    assert {:error, _} = Ash.create(Node, node_attrs())
+  test "one calculation node per calc_id" do
+    Ash.create!(CalcNode, calc_node_attrs())
+    assert {:error, _} = Ash.create(CalcNode, calc_node_attrs())
   end
 end

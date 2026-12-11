@@ -5,7 +5,7 @@
 --   console (D-038).
 -- Includes: front-end obligations (server-pushed views, generated forms,
 --   audited exports), the console's views of schedules, runs, progress,
---   failed nodes and compute capacity, and its operational actions.
+--   failed calculation nodes and compute capacity, and its operational actions.
 -- Excludes:
 --   - Report sign-off, alerts and trends (13).
 --   - Trader dashboards (14).
@@ -35,7 +35,7 @@ contract WebFrontEnd {
 
     @invariant ServerPushedViews
         -- Views are rendered and kept current by the server (LiveView): a
-        -- state change in the ledger reaches every open view showing it,
+        -- state change in the calculation store reaches every open view showing it,
         -- without polling.
 
     @invariant EntitledContentOnly
@@ -130,8 +130,8 @@ surface ScheduleOverview {
 }
 
 -- One run: status, deadline, publication, review flag, and progress broken
--- down by perimeter, book and risk class (nodes done, running, waiting,
--- failed), with drill-down to failed nodes.
+-- down by perimeter, book and risk class (calculation nodes done, running, waiting,
+-- failed), with drill-down to failed calculation nodes.
 surface RunMonitor {
     facing operator: batch/BatchOperator
     context run: batch/BatchRun
@@ -161,20 +161,20 @@ surface RunMonitor {
         demands WebFrontEnd
 }
 
--- Why a node failed: inputs, attempts, reason, and the worker that ran it.
-surface FailedNodeDetail {
+-- Why a calculation node failed: inputs, attempts, reason, and the worker that ran it.
+surface FailedCalculationNodeDetail {
     facing operator: batch/BatchOperator
-    context node: graph/CalculationNode where status = failed
+    context calculation_node: graph/CalculationNode where status = failed
 
     exposes:
-        node.calc_id
-        node.model.function_name
-        node.model.version
-        node.as_of
-        node.inputs
-        node.attempts
-        node.failure_reason
-        node.failed_at
+        calculation_node.calc_id
+        calculation_node.model.function_name
+        calculation_node.model.version
+        calculation_node.as_of
+        calculation_node.inputs
+        calculation_node.attempts
+        calculation_node.failure_reason
+        calculation_node.failed_at
 
     contracts:
         demands WebFrontEnd
@@ -187,7 +187,7 @@ surface DispatchQueue {
     context ticket: workers/JobTicket where phase != finished
 
     exposes:
-        ticket.node.calc_id
+        ticket.calculation_node.calc_id
         ticket.purpose
         ticket.priority
         ticket.enqueued_at

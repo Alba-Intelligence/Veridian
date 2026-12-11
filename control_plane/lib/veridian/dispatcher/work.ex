@@ -1,6 +1,6 @@
 defmodule Veridian.Dispatcher.Work do
   @moduledoc """
-  Part of `Veridian.Dispatcher`: assignment of bundles to workers, worker reports, commit of bundles and answers from the ledger.
+  Part of `Veridian.Dispatcher`: assignment of bundles to workers, worker reports, commit of bundles and answers from the calculation store.
   """
 
   alias Veridian.Dispatch
@@ -41,7 +41,7 @@ defmodule Veridian.Dispatcher.Work do
   def build_jobs(core, ids) do
     Enum.map(ids, fn id ->
       t = Map.fetch!(core.tickets, id)
-      %{ticket_id: id, calc_id: t.node, purpose: t.purpose, payload: t.payload}
+      %{ticket_id: id, calc_id: t.calc_node, purpose: t.purpose, payload: t.payload}
     end)
   end
 
@@ -74,7 +74,7 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  # A result or a rejection is adopted at once; the ledger waits for the commit.
+  # A result or a rejection is adopted at once; the calculation store waits for the commit.
   @doc false
   def report_event(s, worker, {:ok, core}) do
     s = Veridian.Dispatcher.adopt(s, core)
@@ -124,8 +124,8 @@ defmodule Veridian.Dispatcher.Work do
       else: Veridian.Dispatcher.Failures.forget(s, key)
   end
 
-  # The bundle's outcomes go to the ledger in one transaction. The state is
-  # adopted only after the ledger has answered, so a failed write changes nothing
+  # The bundle's outcomes go to the calculation store in one transaction. The state is
+  # adopted only after the calculation store has answered, so a failed write changes nothing
   # but the next keys drawn for it, which its retry re-sends (`known`, D-104).
   @doc false
   def commit(s, worker, known \\ nil) do
@@ -139,14 +139,14 @@ defmodule Veridian.Dispatcher.Work do
               for t <- tickets,
                   t.key != nil,
                   t.outcome == :rejected,
-                  do: {t.node, t.rejection_reason}
+                  do: {t.calc_node, t.rejection_reason}
             end
 
             {details, s} = Attempts.details(s, key, worker, entries)
             commit_write(s, worker, core, tickets, next, details)
 
           {:error, _} ->
-            Failures.ledger_failed(s, {:commit, worker}, known)
+            Failures.calc_store_failed(s, {:commit, worker}, known)
         end
 
       {:error, _} ->
@@ -158,7 +158,7 @@ defmodule Veridian.Dispatcher.Work do
     items = Enum.map(tickets, &Fence.commit_item(&1, next[&1.id]))
     opts = [requeue: true, details: details]
 
-    case Failures.ledger_call(s, :commit_bundle, [items, opts]) do
+    case Failures.calc_store_call(s, :commit_bundle, [items, opts]) do
       {:ok, answers} when is_list(answers) and length(answers) == length(tickets) ->
         stale? = Enum.any?(answers, &Fence.stale?/1)
 
@@ -173,7 +173,7 @@ defmodule Veridian.Dispatcher.Work do
       _failed ->
         s
         |> Attempts.keep({:commit, worker}, details)
-        |> Failures.ledger_failed({:commit, worker}, next)
+        |> Failures.calc_store_failed({:commit, worker}, next)
     end
   end
 
@@ -206,11 +206,11 @@ defmodule Veridian.Dispatcher.Work do
 
   # Answers ----------------------------------------------------------------------
 
-  # Applies the ledger's answer to each ticket of a finished event, given as
+  # Applies the calculation store's answer to each ticket of a finished event, given as
   # `{ticket, next_key, answer}`. A requeue is a new ticket with the next key; a
-  # settled node is reported to `:on_settled`; a skipped item is alerted and never
+  # settled calculation node is reported to `:on_settled`; a skipped item is alerted and never
   # requeued. A replayed answer acts as the lost reply would have; a stale one is
-  # discarded and the dispatcher follows the ledger (D-104).
+  # discarded and the dispatcher follows the calculation store (D-104).
   @doc false
   def apply_answers(s, triples), do: Enum.reduce(triples, s, &answer_one/2)
 
@@ -219,12 +219,12 @@ defmodule Veridian.Dispatcher.Work do
     do: Veridian.Dispatcher.Enqueue.requeue_ticket(s, t, next)
 
   def answer_one({t, _next, answer}, s) when answer in [:settled, {:replayed, :settled}] do
-    s.on_settled.({t.node, :settled})
+    s.on_settled.({t.calc_node, :settled})
     s
   end
 
   def answer_one({t, _next, {:stale, _status}}, s), do: Fence.follow(s, t)
 
   def answer_one({t, _next, {:skipped, reason}}, s),
-    do: Failures.alert_event(s, {:ledger_refused, t.node, reason})
+    do: Failures.alert_event(s, {:calc_store_refused, t.calc_node, reason})
 end
