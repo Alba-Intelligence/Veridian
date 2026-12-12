@@ -38,10 +38,10 @@ Planned after the restructure lands; one small increment, cheap steps first.
 Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented on
 `worktree-ordinals-zero-based` and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
 bijection tests) are open; increment B covers the wire and persisted attempt numbers (D-121).
-Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wire ticket id is
+Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wire work item id is
 0-based (0 to 2^53-1, `worker-wire.md` section 1.1), in Julia (`Messages.jl`) and Elixir
-(`Wire`, `Dispatcher.Enqueue.queue_ticket/6`, `Host.Pool` worker refs `host/0`), with the golden
-vectors `julia/VeridianWorker/test/fixtures/ticket_vectors.json` read by both test suites.
+(`Wire`, `Dispatcher.Enqueue.queue_work_item/6`, `Host.Pool` worker refs `host/0`), with the golden
+vectors `julia/VeridianWorker/test/fixtures/work_item_vectors.json` read by both test suites.
 B2 (persisted attempt numbers) done (`worktree-ordinals-b2`, commit 2be26d8).
 B3, status: implemented on `worktree-ordinals-b3`, awaits the gate, tests not run in
 this session: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
@@ -75,18 +75,18 @@ First check which ordinals really cross the wire (the Julia scan so far covered
 
 ## Vocabulary rename of core concepts (D-123, user 2026-12-11)
 
-Status: ordinals A and B done; R1 (ledger to calculation store) done and gated
-(658 tests, spec check, Dialyzer, traces regenerated, Ash snapshot check clean;
-mapping in `rename-r1-table.md`). Remaining: R2 node to calculation node (must not
-touch Erlang `node`, `Node.`, peer nodes, nor `Veridian.Store.Node` without a
-table decision), R3 work queue together with ticket to work item (vocabulary
-group 1), R4 result store and the worker glossary entry. Each stage: table first,
-one agent, independent audit, full gates, Veridian port.
+Status: ordinals A and B done; R1 (ledger to calculation store) and R2 (node to
+calculation node) done and merged (`rename-r1-table.md`, `rename-r2-table.md`; R2
+chunk C, the docs prose pass, is still open). R3 (ticket to work item, the dispatcher's
+queue to work queue; `rename-r3-table.md`) applied in chunks A (Elixir, Julia, wire),
+B1 (models, nix), B2 (specs, tools), C (docs); gates and audit pending. Remaining: R4
+result store and the worker glossary entry. Each stage: table first, one agent,
+independent audit, full gates, Veridian port.
 
 Rename as one increment, like vocabulary steps 1 and 2 (table, one Haiku agent,
 independent audit against the table, gates, traces regenerated, never hand-edited):
 node to calculation node (`calc_node`, `calcNode`); the dispatcher's queue to work
-queue (dispatch queue until "ticket" becomes "work item", vocabulary group 1);
+work queue (done in R3 with "ticket" to "work item", vocabulary group 1);
 calculation store to calculation store (specs 02b/02c/07d, models `dispatch_calc_store`,
 `calc_store_fence`, `calc_store.ex`, adapters, tests, file and module names, mutant names);
 result files named result store; worker defined in the glossary with host and
@@ -190,7 +190,7 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   alerted, not retried (02b and 02c say it is written at once); no node stores
   `computed_by`, and no `ReproducibilityBreachDetected` or environment comparison
   exists (02b, 02c); nothing reads `dispatched_at`, so the 07d timeout branch for
-  a node with no ticket is absent; the specs give the recomputation start events
+  a node with no work item is absent; the specs give the recomputation start events
   no key, while the code fences them by `remat_key` (spec to be updated).
 - 4: done. Julia VeridianWorker with `{:packet, 4}` and JSON wire encoding (D-096,
   `docs/design/worker-wire.md`); tested by the gates `veridian-test`,
@@ -265,17 +265,17 @@ Increments (the dispatcher is in `control_plane/lib/veridian/dispatcher.ex`):
   - Arrow results after approval (f);
 
 Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
-- (a) Done (D-098): only the attributed ticket is counted. Still to confirm: with
-  nothing started, a process exit counts an attempt against the next ticket due and a host loss
+- (a) Done (D-098): only the attributed work item is counted. Still to confirm: with
+  nothing started, a process exit counts an attempt against the next work item due and a host loss
   counts no attempt.
-- (b) Done (D-098): requeue every computing node without a ticket, uncounted.
+- (b) Done (D-098): requeue every computing node without a work item, uncounted.
   Open: the production recipe (rebuild the spec and priority from the planner,
   with 3b). `Worker.Group` is wired into the Application under `start_group: true` (D-103).
 - (c) Confirmed: `start_timeout` 60 s, `compute_timeout` 600 s.
 - (d) Answered (user, 2026-12-08, D-104): the start is persisted when the node
   starts (`dispatched_at`, `recompute_started_at`), one write per node, against
   D-044's per-bundle writes. Default: recovery clears it and assumes no start.
-- (e) Resolved by D-097: the user approved the 07d/02b spec text (queue-room rule).
+- (e) Resolved by D-097: the user approved the 07d/02b spec text (work-queue-room rule).
 - (f) Increment 4 default (D-096): interim result format is canonical-bytes
   files until Arrow.jl is approved, a departure from D-001. Default pending
   the user's answer.
@@ -283,7 +283,7 @@ Open questions for the user (a, b, c, e, g, h answered 2026-12-03, D-098):
   not retried; OOM, interrupt and I/O errors exit 70 and are counted. Default
   pending the user's answer.
 - (h) Increment 4 default (D-096): the job recipe (model, as_of, inputs,
-  prerequisites) comes from the caller and is held in memory in the ticket
+  prerequisites) comes from the caller and is held in memory in the work item
   payload; persistence is left to the planner, 02d and 3b. Default pending the
   user's answer.
 - Dependency upgrades: approved (D-100).
@@ -313,7 +313,7 @@ Done:
 - Replay through the real Dispatcher: `control_plane/test/veridian/dispatch_calc_store_replay_test.exs`
   and the adapter `control_plane/test/support/dispatch_calc_store_adapter.ex`.
 - Architecture test `control_plane/test/veridian/architecture/call_graph_test.exs`.
-- Held-back queue: `QueueRoomFreed` and `HeldBackCalculationNodeDispatched`.
+- Held-back queue: `WorkQueueRoomFreed` and `HeldBackCalculationNodeDispatched`.
 - Stop reason `timeout`, per 07d.
 
 Open:
@@ -326,7 +326,7 @@ Open:
   Partly closed by 3b (review, 2026-12-08): the calculation store keeps the requeue and
   recovery queues the node with its stored key, but only with a `:recipe`. The
   application passes none, so recovered nodes wait in `needs_recipe`, computing
-  with no ticket, until enqueued again, and nothing in `lib/` does that. Needs the
+  with no work item, until enqueued again, and nothing in `lib/` does that. Needs the
   planner's recipe.
 - A node answered `{:retrying, _}` by enqueue (D-105) is held in memory: if the
   write had not committed and the control plane restarts, the node stays pending
@@ -337,7 +337,7 @@ Open:
   restart recovery.
 - StreamData message-order test (done): `control_plane/test/veridian/dispatcher_order_property_test.exs`
   with the shared `test/support/timer_contract.ex`; it catches the mutant "start
-  timer armed while a ticket runs" (checked by a temporary edit, then reverted).
+  timer armed while a work item runs" (checked by a temporary edit, then reverted).
 - `allium check` warnings: see "Review the Allium diagnostics" below.
 
 ## Arrow results (D-100, after increment 5)
@@ -394,7 +394,20 @@ from our own models (host_supply, dispatch_calc_store, calc_store_fence, calc_gr
   controls and witnesses, the trace replay (ITF)?
 - Licensing, maintenance state, install route through devenv (downloads need
   the user's approval).
-Not started; needs the user's go-ahead for any download.
+Status 2026-12-12 (D-125, `veil-spike.md`): started with the user's go-ahead. Done:
+gate profile (78% of `veridian-spec-check` is `quint run`), the Veil toolchain
+builds through `veridian-lean-build`, and a pilot on `shared_inputs` `safety` (87,657
+states exhaustive, 13 s once compiled, against 61 s simulated). Survey done (`veil-spike.md`): of five models only `shared_inputs` runs as is;
+`host_supply` and `bundled_dispatch` are refused (assignments reading other state
+through a definition), `calc_graph_fixed` is too large for an exhaustive search
+(29 min, 9.8 GB, stopped), `pnl_explain` fails in Lean elaboration. To do, in order:
+(1) decide whether to restructure `host_supply` and `bundled_dispatch` for Veil
+(a model change that the specs and traces follow) or keep them on the simulator;
+(2) decide which properties are proven so their simulation is skipped;
+(3) cheaper levers on the simulator in parallel: a fixed seed or a small sample
+count for negative controls (they stop at the first violation), a fast tier before
+commits, a content-hash cache; (4) a gate stage `veridian-veil-check`, run before
+merges, not on every commit (first compile of a changed spec is about 8 minutes).
 
 ## Work package 6 (host_supply replay) done; open points (2026-12-10)
 
@@ -405,7 +418,7 @@ Not started; needs the user's go-ahead for any download.
   at once, with no place gating, until WP8 (HostAllocation): then the Agent
   must wait for a place and these lists must become empty.
 - Mutants not observable through Monitor and Agent (accept_gone_heartbeat,
-  no_self_fence and the ticket and allocation mutants) are listed with reasons in
+  no_self_fence and the work item and allocation mutants) are listed with reasons in
   the test; they need the dispatcher and allocation records (WP8, WP9).
 - Question for the user: should the order-fence path (a gone host's beat answered
   with a fence order) and a previous-run host's ready also rejoin, as a
@@ -463,7 +476,7 @@ rerun.
 
 - The plan asks for casts only on the worker link, but `send_bundle` to a remote
   Port is still a call with a 5 s timeout. A late delivery after the timeout can
-  run tickets already reverted, and a partitioned host blocks the Dispatcher 5 s
+  run work items already reverted, and a partitioned host blocks the Dispatcher 5 s
   per worker. Settle with host-down on disconnect (D-111 (4)), in WP2 and WP5.
 - The pid table keeps entries of workers that have gone.
 - The peer test's cookie is visible in `ps`; an epmd already running is not forced
@@ -515,7 +528,7 @@ quality rules or shared layers overlap.
 | 16 | `status.unwitnessedTransition` | declared transition that no rule produces |
 | 11 | `status.unreachableValue` | status value that no `ensures` ever assigns |
 | 8 | `status.noExit` | status with no way out: a final state not said, or a missing rule |
-| 4 | `reference.unknownName` | all `core/JobTickets.none(...)` in 07d: false positives, see below |
+| 4 | `reference.unknownName` | all `core/WorkItems.none(...)` in 07d: false positives, see below |
 | 4 | `surface.unusedBinding` | actor or context bound and not used |
 | 3 | `rule.unreachableTrigger` | rule whose trigger nothing provides or emits |
 | 1 | `entity.unused` | entity referenced nowhere in its spec |

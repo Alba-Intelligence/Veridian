@@ -8,9 +8,9 @@ defmodule Veridian.Test.DispatchAdapter do
   `inflight` are kept here and changed only by `workerFinishes` and `procDies`
   (and `wHeld` by `takeBundle`). The graph is fake too: attempts, commits and
   the terminal state of each calculation node. The real `%Veridian.Dispatch{}` gives the
-  ticket phases and the worker lifecycles.
+  work item phases and the worker lifecycles.
 
-  Each calculation node has at most one ticket at a time. Calculation node n is enqueued with priority
+  Each calculation node has at most one work item at a time. Calculation node n is enqueued with priority
   -n, so the code's highest-priority-first order is the model's lowest-id-first.
   """
 
@@ -68,7 +68,7 @@ defmodule Veridian.Test.DispatchAdapter do
   end
 
   # The control plane receives "started". The code ignores it for a stopped
-  # worker, a ticket not assigned to it, or while another ticket is started.
+  # worker, a work item not assigned to it, or while another work item is started.
   def apply_action!(s, "receiveStarted", %{w: w, n: n}) do
     if not MapSet.member?(s.start_msgs, {w, n}),
       do: raise("receiveStarted(#{w}, #{n}) with no start message in flight")
@@ -86,9 +86,9 @@ defmodule Veridian.Test.DispatchAdapter do
     %{s | d: d, start_msgs: MapSet.delete(s.start_msgs, {w, n})}
   end
 
-  # The running ticket is past compute_timeout: the worker is stopped (D-093).
+  # The running work item is past compute_timeout: the worker is stopped (D-093).
   def apply_action!(s, "computeTimeout", %{w: w, n: n}) do
-    t = ticket_of(s.d, n)
+    t = work_item_of(s.d, n)
 
     if not (live?(s, w) and t != nil and t.phase == :assigned and t.worker == w and t.started),
       do: raise("computeTimeout(#{w}, #{n}) is not enabled")
@@ -96,9 +96,9 @@ defmodule Veridian.Test.DispatchAdapter do
     stop_for(s, w, Dispatch.compute_timeout(s.d, w, t.id))
   end
 
-  # Nothing started within start_timeout: the ticket due next is the attributed ticket.
+  # Nothing started within start_timeout: the work item due next is the attributed work item.
   def apply_action!(s, "startTimeout", %{w: w, n: n}) do
-    assigned = assigned_tickets(s.d, w)
+    assigned = assigned_work_items(s.d, w)
     calc_nodes = Enum.map(assigned, & &1.calc_node)
 
     if not (live?(s, w) and s.d.workers[w].lifecycle == :busy and n in calc_nodes and
@@ -111,7 +111,7 @@ defmodule Veridian.Test.DispatchAdapter do
   def apply_action!(s, "takeBundle", %{w: w}) do
     case Dispatch.take_bundle(s.d, w) do
       {:ok, d, ids} ->
-        calc_nodes = Enum.map(ids, &d.tickets[&1].calc_node)
+        calc_nodes = Enum.map(ids, &d.work_items[&1].calc_node)
 
         %{
           s
@@ -140,7 +140,7 @@ defmodule Veridian.Test.DispatchAdapter do
     }
   end
 
-  # A result from a worker declared lost, or for a ticket it no longer holds, is
+  # A result from a worker declared lost, or for a work item it no longer holds, is
   # ignored by the code; the model then only drops the message from the wire.
   def apply_action!(s, "receive", %{w: w, n: n}) do
     if not MapSet.member?(s.inflight, {w, n}),
@@ -151,7 +151,7 @@ defmodule Veridian.Test.DispatchAdapter do
       do: raise("receive(#{w}, #{n}) before the start message of an earlier calculation node")
 
     id =
-      case ticket_of(s.d, n) do
+      case work_item_of(s.d, n) do
         nil -> nil
         t -> t.id
       end
@@ -167,13 +167,13 @@ defmodule Veridian.Test.DispatchAdapter do
 
   def apply_action!(s, "commitBundle", %{w: w}) do
     case Dispatch.commit_bundle(s.d, w) do
-      {:ok, d, tickets} ->
+      {:ok, d, work_items} ->
         graph =
-          Enum.reduce(tickets, s.graph, fn t, g ->
+          Enum.reduce(work_items, s.graph, fn t, g ->
             Map.update!(g, t.calc_node, &%{&1 | status: :complete, commits: &1.commits + 1})
           end)
 
-        ever = Enum.reduce(tickets, s.ever, &MapSet.put(&2, &1.calc_node))
+        ever = Enum.reduce(work_items, s.ever, &MapSet.put(&2, &1.calc_node))
         %{s | d: d, graph: graph, ever: ever}
 
       {:error, reason} ->
@@ -182,7 +182,7 @@ defmodule Veridian.Test.DispatchAdapter do
   end
 
   # The process exits and the control plane learns of it at once (WorkerExited).
-  # The fake worker side is cleared; the core counts an attempt against the attributed ticket.
+  # The fake worker side is cleared; the core counts an attempt against the attributed work item.
   def apply_action!(s, "procDies", %{w: w}) do
     if not (s.alive[w] and live?(s, w)), do: raise("procDies(#{w}) is not enabled")
 
@@ -202,7 +202,7 @@ defmodule Veridian.Test.DispatchAdapter do
     gone(s, w, "lost", :lost)
   end
 
-  # A counted ticket: one counted attempt and one attributed stop for its calculation node (ghost `attributedStops`).
+  # A counted work item: one counted attempt and one attributed stop for its calculation node (ghost `attributedStops`).
   defp lose(s, n) do
     s = %{s | attributedStops: Map.update!(s.attributedStops, n, &(&1 + 1))}
     g = %{s.graph[n] | attempts: s.graph[n].attempts + 1, worker: ""}
@@ -216,12 +216,12 @@ defmodule Veridian.Test.DispatchAdapter do
     end
   end
 
-  # A process exit or a host loss: the core counts an attempt against the attributed ticket only and requeues
-  # the worker's other assigned and reported tickets in place, uncounted (D-094).
+  # A process exit or a host loss: the core counts an attempt against the attributed work item only and requeues
+  # the worker's other assigned and reported work items in place, uncounted (D-094).
   # Those calculation nodes lose their worker in the graph, as the model's calcNodeWorker does.
   defp gone(s, w, reason, mode) do
     held =
-      for {_id, t} <- s.d.tickets,
+      for {_id, t} <- s.d.work_items,
           t.worker == w and t.phase in [:assigned, :reported],
           do: t.calc_node
 
@@ -239,8 +239,8 @@ defmodule Veridian.Test.DispatchAdapter do
     end
   end
 
-  # A timeout stops the worker. The attributed ticket is counted; the worker's other
-  # tickets go back to the queue with their attempts unchanged (D-094).
+  # A timeout stops the worker. The attributed work item is counted; the worker's other
+  # work items go back to the work queue with their attempts unchanged (D-094).
   defp stop_for(s, w, result) do
     {:ok, d, attributed, requeued} =
       case result do
@@ -250,7 +250,7 @@ defmodule Veridian.Test.DispatchAdapter do
 
     graph =
       Enum.reduce(requeued, s.graph, fn id, g ->
-        Map.update!(g, s.d.tickets[id].calc_node, &%{&1 | worker: ""})
+        Map.update!(g, s.d.work_items[id].calc_node, &%{&1 | worker: ""})
       end)
 
     lose(%{s | d: d, graph: graph}, attributed.calc_node)
@@ -258,21 +258,21 @@ defmodule Veridian.Test.DispatchAdapter do
 
   defp live?(s, w), do: s.d.workers[w].lifecycle != :stopped
 
-  defp assigned_tickets(d, w) do
-    d.tickets
+  defp assigned_work_items(d, w) do
+    d.work_items
     |> Map.values()
     |> Enum.filter(&(&1.worker == w and &1.phase == :assigned))
   end
 
   defp id_of(d, n) do
-    case ticket_of(d, n) do
+    case work_item_of(d, n) do
       nil -> nil
       t -> t.id
     end
   end
 
   defp started?(s, n) do
-    case ticket_of(s.d, n) do
+    case work_item_of(s.d, n) do
       nil -> false
       t -> t.started
     end
@@ -289,7 +289,7 @@ defmodule Veridian.Test.DispatchAdapter do
   @doc "Every action with arguments, for traces without action names."
   @spec candidates() :: [{String.t(), map()}]
   def candidates do
-    # A timeout and a host loss that count the same running ticket leave the same
+    # A timeout and a host loss that count the same running work item leave the same
     # state, so the inference cannot tell them apart: the timeouts come first, so a
     # timeout is named as one (the state is the same whichever name is given).
     timeouts =
@@ -352,16 +352,16 @@ defmodule Veridian.Test.DispatchAdapter do
     ])
   end
 
-  # A calculation node is either in the code's queue, held, or reported (its ticket's phase),
-  # or it has no ticket and its graph status says complete or failed.
+  # A calculation node is either in the code's work queue, held, or reported (its work item's phase),
+  # or it has no work item and its graph status says complete or failed.
   defp calc_node_st(s, n) do
-    case ticket_of(s.d, n) do
-      nil -> s.graph[n].status || :no_ticket
+    case work_item_of(s.d, n) do
+      nil -> s.graph[n].status || :no_work_item
       t -> t.phase
     end
   end
 
-  defp ticket_of(d, n) do
-    Enum.find_value(d.tickets, fn {_id, t} -> if t.calc_node == n, do: t end)
+  defp work_item_of(d, n) do
+    Enum.find_value(d.work_items, fn {_id, t} -> if t.calc_node == n, do: t end)
   end
 end

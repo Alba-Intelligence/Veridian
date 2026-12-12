@@ -51,14 +51,14 @@ rule ReleaseRetiredAllocation {
         allocation.ended_at = now
 }
 
--- Elasticity signal: sustained queue pressure asks for a host, sustained idle
+-- Elasticity signal: sustained work queue pressure asks for a host, sustained idle
 -- capacity releases one. At most one request is outstanding at a time.
 rule ScaleOut {
-    when: hosts/QueuePressureObserved(supervisor, queued, capacity)
+    when: hosts/WorkQueuePressureObserved(supervisor, queued, capacity)
     requires: queued > capacity * core/config.scale_out_factor
     requires: serving_hosts() < core/config.max_hosts
     requires: not exists hosts/HostAllocation{state: submitted, array_size: 1}
-    ensures: HostRequested(reason: "queue pressure")
+    ensures: HostRequested(reason: "work queue pressure")
 }
 
 rule SubmitAllocation {
@@ -114,7 +114,7 @@ rule AllocationGranted {
         allocation.walltime_ends_at = walltime_ends_at
 }
 
--- Refused or cancelled by the grid: operations are told; the queue keeps
+-- Refused or cancelled by the grid: operations are told; the work queue keeps
 -- its backpressure and the next pressure signal may ask again.
 rule AllocationRefused {
     -- model: host_supply.refuse

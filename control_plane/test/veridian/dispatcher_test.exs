@@ -5,12 +5,12 @@ defmodule Veridian.DispatcherTest do
 
   alias Veridian.{Dispatcher, CalcStore}
   alias Veridian.DispatcherTest.FlakyCalcStore
-  alias Veridian.Test.{FakeTransport, ManualClock, TicketVectors}
+  alias Veridian.Test.{FakeTransport, ManualClock, WorkItemVectors}
 
   @as_of ~U[2026-11-20 00:00:00.000000Z]
 
   describe "register, ready and auto assignment" do
-    test "a ready worker takes queued tickets; an empty queue gives nothing" do
+    test "a ready worker takes queued work items; an empty work queue gives nothing" do
       %{d: d, transport: t} = start_dispatcher(mode: :auto, bundle_size: 2)
       [a, b, c] = pending_calc_nodes(1, 3)
 
@@ -38,22 +38,22 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "enqueue" do
-    test "the first ticket has the first id (0), the next one the id after it" do
+    test "the first work item has the first id (0), the next one the id after it" do
       %{d: d} = start_dispatcher(mode: :auto)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
-      first = TicketVectors.first()
+      first = WorkItemVectors.first()
 
-      assert Dispatcher.snapshot(d).core.tickets |> Map.keys() |> Enum.sort() == [
+      assert Dispatcher.snapshot(d).core.work_items |> Map.keys() |> Enum.sort() == [
                first,
                first + 1
              ]
     end
 
-    test "dispatches the calculation nodes with room, queues their tickets, answers the rest" do
+    test "dispatches the calculation nodes with room, queues their work items, answers the rest" do
       {:ok, _} = FlakyCalcStore.start_link()
-      %{d: d} = start_dispatcher(calc_store: FlakyCalcStore, queue_capacity: 3)
+      %{d: d} = start_dispatcher(calc_store: FlakyCalcStore, work_queue_capacity: 3)
       [a, b, c, e] = pending_calc_nodes(1, 4)
       assert {:ok, _} = CalcStore.dispatch(b)
 
@@ -105,7 +105,10 @@ defmodule Veridian.DispatcherTest do
   describe "held back for capacity" do
     test "a failed write still answers and keeps each calculation node by what became of it" do
       {:ok, _} = FlakyCalcStore.start_link()
-      %{d: d} = start_dispatcher(calc_store: FlakyCalcStore, queue_capacity: 1, bundle_size: 1)
+
+      %{d: d} =
+        start_dispatcher(calc_store: FlakyCalcStore, work_queue_capacity: 1, bundle_size: 1)
+
       [a, b] = pending_calc_nodes(1, 2)
 
       FlakyCalcStore.fail_next(:dispatch_each, 1)
@@ -117,7 +120,7 @@ defmodule Veridian.DispatcherTest do
     end
 
     test "a refused first dispatch is kept, not lost: pending in the calculation store, answered :held_back" do
-      %{d: d} = start_dispatcher(queue_capacity: 1, bundle_size: 1)
+      %{d: d} = start_dispatcher(work_queue_capacity: 1, bundle_size: 1)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert {:ok, [:held_back]} = Dispatcher.enqueue(d, [{b, 3}])
@@ -126,11 +129,11 @@ defmodule Veridian.DispatcherTest do
       assert [%{calc_id: ^b, priority: 3, spec: nil}] = snap.held_back
       assert queued_calc_nodes(snap) == [a]
       assert db_calc_node(b).status == :pending and db_calc_node(b).attempts == 0
-      refute Enum.any?(snap.core.tickets, fn {_, t} -> t.calc_node == b end)
+      refute Enum.any?(snap.core.work_items, fn {_, t} -> t.calc_node == b end)
     end
 
     test "held items take the room an assignment frees, highest priority first, then oldest" do
-      %{d: d, transport: t} = start_dispatcher(queue_capacity: 1, bundle_size: 1)
+      %{d: d, transport: t} = start_dispatcher(work_queue_capacity: 1, bundle_size: 1)
       [a, b, c, e] = pending_calc_nodes(1, 4)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
 
@@ -171,7 +174,7 @@ defmodule Veridian.DispatcherTest do
       %{d: d, clock: c} =
         start_dispatcher(
           calc_store: FlakyCalcStore,
-          queue_capacity: 1,
+          work_queue_capacity: 1,
           bundle_size: 1,
           start_timeout_ms: 60_000
         )
@@ -205,7 +208,7 @@ defmodule Veridian.DispatcherTest do
     end
 
     test "a retry is requeued past the capacity and is never held back" do
-      %{d: d} = start_dispatcher(queue_capacity: 1, bundle_size: 1)
+      %{d: d} = start_dispatcher(work_queue_capacity: 1, bundle_size: 1)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert {:ok, [:held_back]} = Dispatcher.enqueue(d, [{b, 0}])
@@ -227,14 +230,14 @@ defmodule Veridian.DispatcherTest do
   end
 
   describe "enqueue with a spec" do
-    test "a 3-tuple item keeps its spec as the ticket payload, sent and requeued with it" do
-      %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, queue_capacity: 10)
+    test "a 3-tuple item keeps its spec as the work item payload, sent and requeued with it" do
+      %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, work_queue_capacity: 10)
       [a, b] = pending_calc_nodes(1, 2)
       spec = %{model: :model_a, as_of: @as_of, inputs: [], prerequisites: []}
 
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0, spec}, {b, 0, spec}])
       snap = Dispatcher.snapshot(d)
-      assert Enum.all?(snap.core.tickets, fn {_, tk} -> tk.payload == spec end)
+      assert Enum.all?(snap.core.work_items, fn {_, tk} -> tk.payload == spec end)
 
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
@@ -243,11 +246,11 @@ defmodule Veridian.DispatcherTest do
       assert [{:w1, jobs}] = FakeTransport.sent(t)
       assert Enum.all?(jobs, &(&1.payload == spec))
 
-      # The start timeout counts an attempt against the attributed ticket and requeues the rest: the requeued
-      # tickets keep the spec.
+      # The start timeout counts an attempt against the attributed work item and requeues the rest: the requeued
+      # work items keep the spec.
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
-      queued = for {_, tk} <- snap.core.tickets, tk.phase == :queued, do: tk
+      queued = for {_, tk} <- snap.core.work_items, tk.phase == :queued, do: tk
       assert queued != []
       assert Enum.all?(queued, &(&1.payload == spec))
     end
@@ -257,7 +260,7 @@ defmodule Veridian.DispatcherTest do
       [a] = pending_calc_nodes(1, 1)
 
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
-      assert [%{payload: nil}] = Map.values(Dispatcher.snapshot(d).core.tickets)
+      assert [%{payload: nil}] = Map.values(Dispatcher.snapshot(d).core.work_items)
     end
   end
 

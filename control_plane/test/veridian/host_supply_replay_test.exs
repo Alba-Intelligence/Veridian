@@ -24,17 +24,17 @@ defmodule Veridian.HostSupplyReplayTest do
 
   alias Veridian.Test.{HostSupplyAdapter, Traces}
 
-  # Model actions the adapter does not perform (WP8 and the dispatcher): tickets,
+  # Model actions the adapter does not perform (WP8 and the dispatcher): work items,
   # allocations and places, per-host node loss (all replay hosts share one node),
   # a ready from an earlier run (the code readies once, at join).
-  @not_replayable ~w(assignTicket cpSeesDisconnect grant hostDown jobEnds leave
+  @not_replayable ~w(assignWorkItem cpSeesDisconnect grant hostDown jobEnds leave
                      readyStale refuse releaseRetired report retire submit)
 
-  # Mutants whose violated rule is on state the replay does not compare (tickets
+  # Mutants whose violated rule is on state the replay does not compare (work items
   # or allocation places). Their violating runs must replay without divergence.
   @not_observable %{
-    "duplicate_restart_ticket" => "tickets: oneOpenTicket, the dispatcher (WP8)",
-    "restart_keeps_assign" => "tickets: noTicketOnDeadId, the dispatcher (WP8)",
+    "duplicate_restart_work_item" => "work_items: oneOpenWorkItem, the dispatcher (WP8)",
+    "restart_keeps_assign" => "work_items: noWorkItemOnDeadId, the dispatcher (WP8)",
     "release_on_zero_live" => "allocation release: releasedOnlyWhenJobEnded (WP8)",
     "room_ignores_retired" => "allocation places: withinArray (WP8)",
     "accept_gone_heartbeat" =>

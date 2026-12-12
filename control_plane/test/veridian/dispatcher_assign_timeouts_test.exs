@@ -19,7 +19,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
 
       assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
       assert [{:w1, jobs}] = FakeTransport.sent(t)
-      assert Enum.map(jobs, & &1.ticket_id) == [ta, tb]
+      assert Enum.map(jobs, & &1.work_item_id) == [ta, tb]
       assert Enum.map(jobs, & &1.calc_id) == [a, b]
       assert Enum.all?(jobs, &(&1.purpose == :computation and is_nil(&1.payload)))
 
@@ -27,7 +27,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert [{1_000, _, {:dispatch_timer, :start, :w1, ^tok}}] = ManualClock.pending(c)
     end
 
-    test "a send failure stops the worker without counting anything; tickets stay queued" do
+    test "a send failure stops the worker without counting anything; work items stay queued" do
       %{d: d, transport: t, clock: c} = start_dispatcher()
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [_, _]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -46,7 +46,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
       assert MapSet.new(queued_calc_nodes(snap)) == MapSet.new([a, b])
-      assert Enum.all?(snap.core.tickets, fn {_, tk} -> tk.phase == :queued end)
+      assert Enum.all?(snap.core.work_items, fn {_, tk} -> tk.phase == :queued end)
 
       assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
@@ -54,7 +54,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
   end
 
   describe "auto mode offers" do
-    test "enqueue offers the queued tickets to idle workers in worker-ref order" do
+    test "enqueue offers the queued work items to idle workers in worker-ref order" do
       %{d: d, transport: t} = start_dispatcher(mode: :auto, bundle_size: 2)
       assert :ok = Dispatcher.register_worker(d, :w2, :build)
       assert :ok = Dispatcher.worker_ready(d, :w2)
@@ -74,41 +74,41 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
   end
 
   describe "start timeout" do
-    test "counts an attempt only against the attributed ticket, requeues the rest, and stops the worker at capacity" do
-      %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, queue_capacity: 2)
+    test "counts an attempt only against the attributed work item, requeues the rest, and stops the worker at capacity" do
+      %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 2, work_queue_capacity: 2)
       [a, b, x, y] = pending_calc_nodes(1, 4)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
       assert :ok = Dispatcher.worker_ready(d, :w1)
       _ = Dispatcher.snapshot(d)
       assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
-      # The queue is back at capacity.
+      # The work queue is back at capacity.
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{x, 0}, {y, 0}])
 
       ManualClock.advance(c, 1_000)
       snap = Dispatcher.snapshot(d)
 
-      # Attributed ticket a: counted, computing again on its second attempt.
+      # Attributed work item a: counted, computing again on its second attempt.
       assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
-      # Unattributed ticket b: not counted, still computing on attempt 1.
+      # Unattributed work item b: not counted, still computing on attempt 1.
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
 
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}]
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
 
-      refute Map.has_key?(snap.core.tickets, ta)
-      assert snap.core.tickets[tb].phase == :queued and snap.core.tickets[tb].calc_node == b
+      refute Map.has_key?(snap.core.work_items, ta)
+      assert snap.core.work_items[tb].phase == :queued and snap.core.work_items[tb].calc_node == b
 
-      # x, y, b and a new ticket for a: the retry ignores the capacity of 2.
-      queued = for {id, tk} <- snap.core.tickets, tk.phase == :queued, do: {id, tk.calc_node}
+      # x, y, b and a new work item for a: the retry ignores the capacity of 2.
+      queued = for {id, tk} <- snap.core.work_items, tk.phase == :queued, do: {id, tk.calc_node}
       assert length(queued) == 4
       assert Enum.count(queued, fn {_, n} -> n == a end) == 1
       assert Enum.count(queued, fn {_, n} -> n == b end) == 1
       assert MapSet.new(Enum.map(queued, &elem(&1, 1))) == MapSet.new([a, b, x, y])
     end
 
-    test "at the last attempt the attributed calculation node fails and gets no new ticket" do
+    test "at the last attempt the attributed calculation node fails and gets no new work item" do
       %{d: d, transport: t, clock: c} = start_dispatcher(bundle_size: 1)
       [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -132,7 +132,7 @@ defmodule Veridian.DispatcherAssignTimeoutsTest do
       assert db_calc_node(a).status == :failed and db_calc_node(a).attempts == 2
       assert FakeTransport.stopped(t) == [{:w1, "start timeout"}, {:w2, "start timeout"}]
 
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert queued_ids(snap) == []
     end
   end

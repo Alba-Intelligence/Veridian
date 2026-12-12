@@ -41,7 +41,7 @@ defmodule Veridian.DispatcherRecoveryTest do
       %{d: d} = start_dispatcher(calc_store: FlakyCalcStore, recover: true)
 
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert snap.needs_recipe == %{a => :computation, b => :computation}
 
       # The enqueue is answered without the calculation store: the calculation node is already computing.
@@ -76,22 +76,22 @@ defmodule Veridian.DispatcherRecoveryTest do
       assert db_calc_node(failed).status == :failed
     end
 
-    test "ticket ids after a restart are greater than the ids before it" do
+    test "work item ids after a restart are greater than the ids before it" do
       [a] = pending_calc_nodes(120, 1)
       %{d: d1} = start_dispatcher()
       assert {:ok, [:ok]} = Dispatcher.enqueue(d1, [{a, 0}])
-      before = Map.keys(Dispatcher.snapshot(d1).core.tickets)
+      before = Map.keys(Dispatcher.snapshot(d1).core.work_items)
       GenServer.stop(d1)
 
       %{d: d2} = start_dispatcher(recover: true, recipe: recipe())
-      [recovered] = Map.keys(Dispatcher.snapshot(d2).core.tickets)
+      [recovered] = Map.keys(Dispatcher.snapshot(d2).core.work_items)
       assert recovered > Enum.max(before)
 
       [b] = pending_calc_nodes(121, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d2, [{b, 0}])
 
       fresh =
-        Dispatcher.snapshot(d2).core.tickets |> Map.keys() |> Enum.reject(&(&1 == recovered))
+        Dispatcher.snapshot(d2).core.work_items |> Map.keys() |> Enum.reject(&(&1 == recovered))
 
       assert [newest] = fresh
       assert newest > recovered
@@ -112,7 +112,10 @@ defmodule Veridian.DispatcherRecoveryTest do
         )
 
       snap = Dispatcher.snapshot(d)
-      priorities = for {_id, tk} <- snap.core.tickets, into: %{}, do: {tk.calc_node, tk.priority}
+
+      priorities =
+        for {_id, tk} <- snap.core.work_items, into: %{}, do: {tk.calc_node, tk.priority}
+
       assert priorities == %{hi => 5, lo => 1}
 
       assert :ok = Dispatcher.register_worker(d, :w1, :build)
@@ -146,7 +149,7 @@ defmodule Veridian.DispatcherRecoveryTest do
       %{d: d} = start_dispatcher(calc_store: FlakyCalcStore)
 
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert snap.needs_recipe == %{}
       assert FlakyCalcStore.calls(:recovery_set) == []
     end
@@ -159,9 +162,9 @@ defmodule Veridian.DispatcherRecoveryTest do
         start_dispatcher(calc_store: FlakyCalcStore, recover: true, recipe: recipe())
 
       snap = Dispatcher.snapshot(d)
-      assert [ticket] = Map.values(snap.core.tickets)
-      assert ticket.purpose == :recomputation and ticket.calc_node == a
-      assert ticket.payload == valid_spec()
+      assert [work_item] = Map.values(snap.core.work_items)
+      assert work_item.purpose == :recomputation and work_item.calc_node == a
+      assert work_item.payload == valid_spec()
       assert db_calc_node(a).remat_in_flight == 1
 
       assert :ok = Dispatcher.register_worker(d, :w1, :build)

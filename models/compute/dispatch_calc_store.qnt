@@ -2,25 +2,25 @@
 //
 // Dispatch of spec 07d against the calculation store of spec 02b, as two
 // halves: the CALCULATION STORE (one state per calculation node, its dispatch count, the calculation nodes held
-// back for capacity) and the DISPATCHER (the bounded queue of tickets, workers,
+// back for capacity) and the DISPATCHER (the bounded work queue of work items, workers,
 // bundles, timeouts). bundled_dispatch.qnt keeps both in one calculation node state; here
-// they are separate variables, and computingHasTicket joins them.
+// they are separate variables, and computingHasWorkItem joins them.
 //
 // Vocabulary: "count" is the dispatch sense only: an attempt is counted against a
-// ticket when a stop counts it (the capital sense is another term). The attributed
-// ticket is the one a stop is attributed to; every other held ticket is an
-// unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
+// work item when a stop counts it (the capital sense is another term). The attributed
+// work item is the one a stop is attributed to; every other held work item is an
+// unattributed work item, requeued uncounted. attributedStops is a ghost: the counted
 // stops per calculation node.
 //
 // Each action is one event of the code, as in dispatcher.ex: taking a bundle
 // also releases held-back calculation nodes into the room it leaves; the last report of a
-// bundle also commits it; a count that is retried also requeues the ticket.
+// bundle also commits it; a count that is retried also requeues the work item.
 //
-// What is modelled: the queue with capacity (D-095: a first dispatch is held
-// back when the queue is full, a retry is never held back), bundles of up to
-// BUNDLE tickets, the start and the report of each ticket, a process exit and a
-// host loss (each counts an attempt only against its attributed ticket, D-094), timeouts that count the
-// attributed ticket only, a timeout whose calculation store write fails and is retried against the
+// What is modelled: the work queue with capacity (D-095: a first dispatch is held
+// back when the work queue is full, a retry is never held back), bundles of up to
+// BUNDLE work items, the start and the report of each work item, a process exit and a
+// host loss (each counts an attempt only against its attributed work item, D-094), timeouts that count the
+// attributed work item only, a timeout whose calculation store write fails and is retried against the
 // epoch it was decided at, a bundle the transport could not send, and one
 // control-plane restart (cpRestart): the dispatcher's memory is gone, the calculation store
 // is kept, and every computing calculation node is queued again uncounted.
@@ -47,40 +47,40 @@ module dispatch_calc_store_model {
   pure val WORKERS: Set[WorkerId] = workersOf
   pure val BUNDLE = 2                // config.bundle_size
   pure val MAX_ATTEMPTS = 2          // dispatches a calculation node may take before it fails
-  pure val QUEUE_CAP = 1             // config.queue_capacity
+  pure val WORK_QUEUE_CAP = 1             // config.work_queue_capacity
   // Capacity checked before the calculation store turns computing (off in mutant no_room).
-  val QUEUE_GUARD = MUTANT != "no_room"
+  val WORK_QUEUE_GUARD = MUTANT != "no_room"
   // Progress clears a pending timeout retry (off in mutant no_guard).
   val GUARD = MUTANT != "no_guard"
   // A failed send counts attempts (on in mutant send_counts only).
   val SEND_COUNTS = MUTANT == "send_counts"
   // Taking a bundle releases held-back calculation nodes (off in mutant no_held_back).
   val DISPATCH_HELD_BACK = MUTANT != "no_held_back"
-  // A process exit or host loss counts an attempt against every held ticket (on in mutant count_all only).
+  // A process exit or host loss counts an attempt against every held work item (on in mutant count_all only).
   val COUNT_ALL = MUTANT == "count_all"
   // A control-plane restart requeues the computing calculation nodes (off in mutant no_recover).
   val RECOVER = MUTANT != "no_recover"
 
   type CalcStoreSt = | LPending | LComputing | LComplete | LFailed
-  type Phase = | NoTicket | Queued | Assigned | Reported
+  type Phase = | NoWorkItem | Queued | Assigned | Reported
   type Timer = | TNone | TStart | TCompute
 
   // Calculation store.
   var calc_store: int -> CalcStoreSt
   var attempts: int -> int           // dispatches of the calculation node (DispatchCalculationNode)
-  var attributedStops: int -> int             // ghost: counts for a crash or timeout of its ticket
+  var attributedStops: int -> int             // ghost: counts for a crash or timeout of its work item
   // Dispatcher.
   var phase: int -> Phase
-  var holder: int -> str             // worker holding the ticket, "" when none
+  var holder: int -> str             // worker holding the work item, "" when none
   var heldBack: Set[int]             // first dispatch refused for capacity, waiting for room
   var life: str -> Life
-  var timer: str -> Timer            // TStart: armed, nothing started; TCompute: armed, a ticket started
-  var running: str -> bool           // a ticket of the bundle has started and not reported
+  var timer: str -> Timer            // TStart: armed, nothing started; TCompute: armed, a work item started
+  var running: str -> bool           // a work item of the bundle has started and not reported
   var epoch: str -> int              // ghost: accepted starts and reports of the worker
   var retry: str -> int              // -1 none, else the epoch of a timeout whose write failed
   var staleCount: bool              // ghost: a timeout counted after the worker progressed
   var refused: bool                  // ghost: some first dispatch was held back for capacity
-  var overCounted: bool              // ghost: a stop counted a ticket that is not its attributed ticket
+  var overCounted: bool              // ghost: a stop counted a work item that is not its attributed work item
   var restarts: int                  // control-plane restarts so far (at most one)
 
   // ------------------------------------------------------------
@@ -89,7 +89,7 @@ module dispatch_calc_store_model {
 
   def queuedCount: int = CALC_NODES.filter(n => phase.get(n) == Queued).size()
 
-  def room: bool = queuedCount < QUEUE_CAP
+  def room: bool = queuedCount < WORK_QUEUE_CAP
 
   def assigned(w: str): Set[int] =
     CALC_NODES.filter(n => phase.get(n) == Assigned and holder.get(n) == w)
@@ -99,12 +99,12 @@ module dispatch_calc_store_model {
 
   def held(w: str): Set[int] = assigned(w).union(reported(w))
 
-  // The lowest assigned ticket: the one the worker runs next, or is running (the
-  // attributed ticket of a timeout, and of a process exit).
+  // The lowest assigned work item: the one the worker runs next, or is running (the
+  // attributed work item of a timeout, and of a process exit).
   def attributedOf(w: str): Set[int] =
     CALC_NODES.filter(n => assigned(w).contains(n) and assigned(w).forall(m => n <= m))
 
-  // The lowest BUNDLE queued tickets: what an idle worker takes.
+  // The lowest BUNDLE queued work items: what an idle worker takes.
   def nextBundle: Set[int] =
     CALC_NODES.filter(n => phase.get(n) == Queued and
       CALC_NODES.filter(m => m < n and phase.get(m) == Queued).size() < BUNDLE)
@@ -117,7 +117,7 @@ module dispatch_calc_store_model {
     calc_store' = CALC_NODES.mapBy(n => LPending),
     attempts' = CALC_NODES.mapBy(n => 0),
     attributedStops' = CALC_NODES.mapBy(n => 0),
-    phase' = CALC_NODES.mapBy(n => NoTicket),
+    phase' = CALC_NODES.mapBy(n => NoWorkItem),
     holder' = CALC_NODES.mapBy(n => ""),
     heldBack' = Set(),
     life' = WORKERS.mapBy(w => Idle),
@@ -133,28 +133,28 @@ module dispatch_calc_store_model {
 
   // A first dispatch, with room and no older calculation node held back for capacity
   // (HeldBackCalculationNodeDispatched comes first). Without the capacity guard (mutant
-  // no_room) the calculation store turns computing and the queue refuses the ticket: the
-  // calculation node computes with no ticket.
+  // no_room) the calculation store turns computing and the work queue refuses the work item: the
+  // calculation node computes with no work item.
   // spec: 07d-job-dispatch#EnqueueJob, 02b-calculation-node-execution#DispatchCalculationNode
   action enqueue(n: int): bool = all {
     calc_store.get(n) == LPending,
     attempts.get(n) == 0,
     heldBack.size() == 0,
-    room or not(QUEUE_GUARD),
+    room or not(WORK_QUEUE_GUARD),
     calc_store' = calc_store.set(n, LComputing),
     attempts' = attempts.set(n, attempts.get(n) + 1),
-    phase' = phase.set(n, if (room) Queued else NoTicket),
+    phase' = phase.set(n, if (room) Queued else NoWorkItem),
     attributedStops' = attributedStops, holder' = holder, heldBack' = heldBack, life' = life,
     timer' = timer, running' = running, epoch' = epoch, retry' = retry,
     staleCount' = staleCount, refused' = refused, overCounted' = overCounted,
     restarts' = restarts,
   }
 
-  // The queue is full: the first dispatch is answered queue_full and keeps no
-  // ticket; the calculation node waits in heldBack for room. Only with the capacity guard.
+  // The work queue is full: the first dispatch is answered work_queue_full and keeps no
+  // work item; the calculation node waits in heldBack for room. Only with the capacity guard.
   // spec: 07d-job-dispatch#EnqueueJob, 02b-calculation-node-execution#DispatchCalculationNode
   action refuseFresh(n: int): bool = all {
-    QUEUE_GUARD,
+    WORK_QUEUE_GUARD,
     calc_store.get(n) == LPending,
     attempts.get(n) == 0,
     not(room),
@@ -167,14 +167,14 @@ module dispatch_calc_store_model {
     overCounted' = overCounted, restarts' = restarts,
   }
 
-  // An idle worker takes the next bundle. The tickets it takes leave the queue,
+  // An idle worker takes the next bundle. The work items it takes leave the work queue,
   // and the room they leave releases the oldest held-back calculation nodes that now fit
-  // (HeldBackCalculationNodeDispatched, QueueRoomFreed).
+  // (HeldBackCalculationNodeDispatched, WorkQueueRoomFreed).
   // spec: 07d-job-dispatch#AssignJob, 02b-calculation-node-execution#HeldBackCalculationNodeDispatched
-  // spec: 07d-job-dispatch#QueueRoomFreed
+  // spec: 07d-job-dispatch#WorkQueueRoomFreed
   action takeBundle(w: str): bool = {
     val taken = nextBundle
-    val slots = QUEUE_CAP - (queuedCount - taken.size())
+    val slots = WORK_QUEUE_CAP - (queuedCount - taken.size())
     val released = heldBack.filter(n =>
       DISPATCH_HELD_BACK and heldBack.filter(m => m < n).size() < slots)
     all {
@@ -198,8 +198,8 @@ module dispatch_calc_store_model {
   }
 
   // The transport cannot send the bundle: nothing ran, so nothing is counted;
-  // the tickets stay queued and the worker stops. With SEND_COUNTS (mutant
-  // only) the send counts an attempt to each ticket it tried to send.
+  // the work items stay queued and the worker stops. With SEND_COUNTS (mutant
+  // only) the send counts an attempt to each work item it tried to send.
   // spec: 07d-job-dispatch#BundleNotDelivered
   action takeBundleSendFails(w: str): bool = all {
     life.get(w) == Idle,
@@ -214,7 +214,7 @@ module dispatch_calc_store_model {
     restarts' = restarts,
   }
 
-  // The worker says its ticket has started; the compute timeout runs from here.
+  // The worker says its work item has started; the compute timeout runs from here.
   // Progress clears a pending timeout retry (code: forget_timeouts).
   // spec: 07d-job-dispatch#JobStarted
   action started(w: str): bool = all {
@@ -231,9 +231,9 @@ module dispatch_calc_store_model {
     restarts' = restarts,
   }
 
-  // The running (lowest assigned) ticket reports its result. When it is the
-  // last ticket of the bundle, the bundle is committed in the same event: every
-  // reported ticket completes and the worker is free. Otherwise the next ticket
+  // The running (lowest assigned) work item reports its result. When it is the
+  // last work item of the bundle, the bundle is committed in the same event: every
+  // reported work item completes and the worker is free. Otherwise the next work item
   // is armed and waits to start. Progress clears a pending timeout retry.
   // spec: 07d-job-dispatch#JobSucceeds, 07d-job-dispatch#BundleCommitted
   // spec: 07d-job-dispatch#BundleFinished
@@ -246,7 +246,7 @@ module dispatch_calc_store_model {
       holder.get(n) == w,
       assigned(w).forall(m => n <= m),
       phase' = CALC_NODES.mapBy(m =>
-        if (last and batch.contains(m)) NoTicket
+        if (last and batch.contains(m)) NoWorkItem
         else if (m == n) Reported
         else phase.get(m)),
       calc_store' = CALC_NODES.mapBy(m => if (last and batch.contains(m)) LComplete else calc_store.get(m)),
@@ -262,10 +262,10 @@ module dispatch_calc_store_model {
     }
   }
 
-  // The worker stops. The tickets in `counted` are counted: each is requeued
+  // The worker stops. The work items in `counted` are counted: each is requeued
   // with one more attempt (the calculation store stays computing), or, at the attempt cap,
-  // failed. The others it holds return to the queue uncounted. `ruleAttributed` is
-  // the ticket the rule names: counting anything else over-counts (ghost). The
+  // failed. The others it holds return to the work queue uncounted. `ruleAttributed` is
+  // the work item the rule names: counting anything else over-counts (ghost). The
   // caller sets retry, staleCount and restarts.
   action stopAndCount(w: str, counted: Set[int], ruleAttributed: Set[int]): bool = all {
     life' = life.set(w, Stopped),
@@ -279,7 +279,7 @@ module dispatch_calc_store_model {
       else attempts.get(n)),
     attributedStops' = CALC_NODES.mapBy(n => if (counted.contains(n)) attributedStops.get(n) + 1 else attributedStops.get(n)),
     phase' = CALC_NODES.mapBy(n =>
-      if (counted.contains(n) and attempts.get(n) >= MAX_ATTEMPTS) NoTicket
+      if (counted.contains(n) and attempts.get(n) >= MAX_ATTEMPTS) NoWorkItem
       else if (held(w).contains(n)) Queued
       else phase.get(n)),
     holder' = CALC_NODES.mapBy(n => if (held(w).contains(n)) "" else holder.get(n)),
@@ -288,8 +288,8 @@ module dispatch_calc_store_model {
   }
 
   // A process exit: the worker process is gone and the control plane learns of
-  // it at once. The attributed ticket is the running ticket or, when nothing started, the
-  // ticket due next (the lowest assigned); the other held tickets are requeued
+  // it at once. The attributed work item is the running work item or, when nothing started, the
+  // work item due next (the lowest assigned); the other held work items are requeued
   // uncounted (D-094).
   // spec: 07d-job-dispatch#WorkerExitReported
   action workerExits(w: str): bool = {
@@ -302,10 +302,10 @@ module dispatch_calc_store_model {
     }
   }
 
-  // A host loss: the heartbeat timed out. The attributed ticket is the running ticket only;
+  // A host loss: the heartbeat timed out. The attributed work item is the running work item only;
   // with nothing started and no timeout write pending nobody is counted, and every
-  // held ticket is requeued. A pending timeout write is completed (D-104): its
-  // attributed ticket is counted.
+  // held work item is requeued. A pending timeout write is completed (D-104): its
+  // attributed work item is counted.
   // spec: 07d-job-dispatch#WorkerDies
   action hostLost(w: str): bool = {
     val rule = attributedOf(w).filter(n => running.get(w) or retry.get(w) == epoch.get(w))
@@ -318,8 +318,8 @@ module dispatch_calc_store_model {
     }
   }
 
-  // The running ticket is past its timeout, or nothing started in time: the
-  // worker is stopped and only the attributed ticket is counted; unattributed tickets are uncounted
+  // The running work item is past its timeout, or nothing started in time: the
+  // worker is stopped and only the attributed work item is counted; unattributed work items are uncounted
   // (D-094).
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout, 07d-job-dispatch#ComputationTimeoutKillsWorker
   // spec: 07d-job-dispatch#WorkerStartTimesOut
@@ -359,18 +359,18 @@ module dispatch_calc_store_model {
   }
 
   // The control plane restarts, as one event before any message is taken: the
-  // dispatcher's memory is gone (no ticket, no held-back calculation node, no worker timer,
-  // no retry, no running ticket; every worker is a new process and idle), and the
+  // dispatcher's memory is gone (no work item, no held-back calculation node, no worker timer,
+  // no retry, no running work item; every worker is a new process and idle), and the
   // calculation store is kept. Held-back calculation nodes stay pending: the planner offers them again.
   // With RECOVER every computing calculation node is queued again, uncounted: the calculation store and
   // the attempts are unchanged, and no start is assumed. Recovery bypasses the
   // capacity check, as a retry does. Without RECOVER (mutant no_recover) the
-  // computing calculation nodes have no ticket.
+  // computing calculation nodes have no work item.
   // spec: 07d-job-dispatch#ControlPlaneRecovered
   action cpRestart = all {
     restarts < 1,
     phase' = CALC_NODES.mapBy(n =>
-      if (RECOVER and calc_store.get(n) == LComputing) Queued else NoTicket),
+      if (RECOVER and calc_store.get(n) == LComputing) Queued else NoWorkItem),
     holder' = CALC_NODES.mapBy(n => ""),
     heldBack' = Set(),
     life' = WORKERS.mapBy(w => Idle),
@@ -430,11 +430,11 @@ module dispatch_calc_store_model {
   // Properties
   // ------------------------------------------------------------
 
-  // A calculation node is computing exactly when it has a ticket: the calculation store and the queue
+  // A calculation node is computing exactly when it has a work item: the calculation store and the work queue
   // agree (the capacity check is made before the calculation store turns computing).
   // spec: 07d-job-dispatch#EnqueueJob, 02b-calculation-node-execution#DispatchCalculationNode
-  val computingHasTicket = CALC_NODES.forall(n =>
-    (calc_store.get(n) == LComputing) == (phase.get(n) != NoTicket))
+  val computingHasWorkItem = CALC_NODES.forall(n =>
+    (calc_store.get(n) == LComputing) == (phase.get(n) != NoWorkItem))
 
   // A held-back calculation node is pending with no dispatch yet.
   val heldBackPending = heldBack.forall(n =>
@@ -444,27 +444,27 @@ module dispatch_calc_store_model {
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
   val noStaleCount = not(staleCount)
 
-  // A lost or exited worker counts an attempt only against its attributed ticket; its other tickets are
+  // A lost or exited worker counts an attempt only against its attributed work item; its other work items are
   // requeued uncounted.
   // spec: 07d-job-dispatch#WorkerDies
   val countsOnlyAttributed = not(overCounted)
 
   // A worker's timer is armed, or a timeout retry is pending, exactly while it
-  // is busy with tickets it has not finished. Which ticket runs is checked by the
+  // is busy with work items it has not finished. Which work item runs is checked by the
   // Dispatcher message-order property test.
   // spec: 07d-job-dispatch#WorkerStartTimesOut, 07d-job-dispatch#JobStarted
   val timerMatchesState = WORKERS.forall(w =>
     (timer.get(w) != TNone or retry.get(w) >= 0) == (life.get(w) == Busy and assigned(w).size() > 0))
 
   // Attempts move only with a dispatch (and a count for the one dispatch in
-  // flight): a send that fails, or an unattributed ticket of a timeout, is not counted.
+  // flight): a send that fails, or an unattributed work item of a timeout, is not counted.
   // spec: 07d-job-dispatch#BundleNotDelivered
   val attemptsMatchCounts = CALC_NODES.forall(n =>
     attempts.get(n) == attributedStops.get(n) +
       (if (calc_store.get(n) == LComputing or calc_store.get(n) == LComplete) 1 else 0))
 
   val safety = and {
-    computingHasTicket, heldBackPending, noStaleCount, countsOnlyAttributed,
+    computingHasWorkItem, heldBackPending, noStaleCount, countsOnlyAttributed,
     timerMatchesState, attemptsMatchCounts,
   }
 
@@ -496,7 +496,7 @@ module dispatch_calc_store_model {
       .then(reportSuccess("w2", 1))
       .expect(calc_store.get(firstId) == LComplete and calc_store.get(1) == LComplete and safety)
 
-  // Scenario: a process exit with a running ticket counts that ticket only. Calculation node
+  // Scenario: a process exit with a running work item counts that work item only. Calculation node
   // 0 was timed out and requeued; both calculation nodes then sit in one bundle of w2; calculation node 0
   // runs and w2 exits: calculation node 0 is counted (at its cap, so it fails), calculation node 1 is
   // requeued uncounted.
@@ -512,8 +512,8 @@ module dispatch_calc_store_model {
       .expect(calc_store.get(firstId) == LFailed and phase.get(1) == Queued
               and attempts.get(1) == 1 and attributedStops.get(1) == 0 and safety)
 
-  // Scenario: a host loss with nothing started counts no attempt; the one ticket
-  // of the bundle goes back to the queue with its attempt intact.
+  // Scenario: a host loss with nothing started counts no attempt; the one work item
+  // of the bundle goes back to the work queue with its attempt intact.
   run hostLostNothingStartedTest =
     init
       .then(enqueue(0))
@@ -523,7 +523,7 @@ module dispatch_calc_store_model {
               and attempts.get(firstId) == 1 and attributedStops.get(firstId) == 0 and safety)
 
   // Scenario: a crash is counted and requeued, then the control plane restarts.
-  // The restart queues the computing calculation node again without a count: the attempt
+  // The restart work queues the computing calculation node again without a count: the attempt
   // count is the one the crash left.
   run crashThenRestartTest =
     init
@@ -537,7 +537,7 @@ module dispatch_calc_store_model {
               and attempts.get(firstId) == 2 and attributedStops.get(firstId) == 1 and safety)
 
   // D-104: a timeout's calculation store write failed and is pending; the host is lost
-  // before the retry. The pending write is completed, so its attributed ticket is counted.
+  // before the retry. The pending write is completed, so its attributed work item is counted.
   run hostLostAfterFailedTimeoutWriteTest =
     init
       .then(enqueue(0))

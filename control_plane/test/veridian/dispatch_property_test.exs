@@ -33,7 +33,7 @@ defmodule Veridian.DispatchPropertyTest do
     ])
   end
 
-  # Applies one operation; returns the new state and the ticket ids the call handed back.
+  # Applies one operation; returns the new state and the work item ids the call handed back.
   defp apply_op(d, {:start, w}), do: keep(d, Dispatch.worker_started(d, w, :build))
   defp apply_op(d, {:ready, w}), do: keep(d, Dispatch.worker_ready(d, w))
 
@@ -56,9 +56,9 @@ defmodule Veridian.DispatchPropertyTest do
 
   defp apply_op(d, {:started, w, id}), do: keep(d, Dispatch.report_started(d, w, id))
 
-  # A timeout removes exactly one ticket: the attributed ticket. The others are requeued
-  # in place, so they stay in the state. A started ticket is a compute timeout;
-  # otherwise the worker is waiting to start its first ticket.
+  # A timeout removes exactly one work item: the attributed work item. The others are requeued
+  # in place, so they stay in the state. A started work item is a compute timeout;
+  # otherwise the worker is waiting to start its first work item.
   defp apply_op(d, {:timeout, w}) do
     result =
       case started_of(d, w) do
@@ -68,7 +68,7 @@ defmodule Veridian.DispatchPropertyTest do
 
     case result do
       {:ok, d2, attributed, _requeued} ->
-        assert map_size(d2.tickets) == map_size(d.tickets) - 1
+        assert map_size(d2.work_items) == map_size(d.work_items) - 1
         {d2, [attributed.id]}
 
       {:error, _} ->
@@ -78,22 +78,22 @@ defmodule Veridian.DispatchPropertyTest do
 
   defp apply_op(d, {:commit, w}) do
     case Dispatch.commit_bundle(d, w) do
-      {:ok, d2, tickets} -> {d2, Enum.map(tickets, & &1.id)}
+      {:ok, d2, work_items} -> {d2, Enum.map(work_items, & &1.id)}
       {:error, _} -> {d, []}
     end
   end
 
   defp apply_op(d, {:gone, w}) do
     case Dispatch.worker_gone(d, w, "lost", :lost) do
-      {:ok, d2, tickets} -> {d2, Enum.map(tickets, & &1.id)}
+      {:ok, d2, work_items} -> {d2, Enum.map(work_items, & &1.id)}
       {:error, _} -> {d, []}
     end
   end
 
-  # The started ticket of w, or nil: the ticket a compute timeout names.
+  # The started work item of w, or nil: the work item a compute timeout names.
   defp started_of(d, w) do
     case Enum.find(
-           Map.values(d.tickets),
+           Map.values(d.work_items),
            &(&1.worker == w and &1.phase == :assigned and &1.started)
          ) do
       nil -> nil
@@ -107,31 +107,31 @@ defmodule Veridian.DispatchPropertyTest do
 
   defp assert_invariants(d) do
     for w <- Map.keys(d.workers) do
-      assigned = Enum.count(d.tickets, fn {_, t} -> t.phase == :assigned and t.worker == w end)
-      assert assigned <= d.bundle_size, "#{w} holds #{assigned} assigned tickets"
+      assigned = Enum.count(d.work_items, fn {_, t} -> t.phase == :assigned and t.worker == w end)
+      assert assigned <= d.bundle_size, "#{w} holds #{assigned} assigned work items"
     end
 
-    for {_, t} <- d.tickets, t.phase in [:assigned, :reported] do
+    for {_, t} <- d.work_items, t.phase in [:assigned, :reported] do
       assert match?(%{lifecycle: :busy}, Map.get(d.workers, t.worker)),
-             "ticket #{inspect(t.id)} is #{t.phase} but its worker is not busy"
+             "work item #{inspect(t.id)} is #{t.phase} but its worker is not busy"
     end
   end
 
   property "random operation sequences keep the dispatch invariants" do
     check all(ops <- StreamData.list_of(op_gen(), max_length: 80)) do
-      initial = Dispatch.new(bundle_size: 2, queue_capacity: 4, max_jobs_per_worker: 3)
+      initial = Dispatch.new(bundle_size: 2, work_queue_capacity: 4, max_jobs_per_worker: 3)
 
       Enum.reduce(ops, {initial, MapSet.new()}, fn op, {d, returned} ->
         {d2, ids} = apply_op(d, op)
 
         Enum.each(ids, fn id ->
           refute MapSet.member?(returned, id),
-                 "ticket #{inspect(id)} returned twice without being re-enqueued"
+                 "work item #{inspect(id)} returned twice without being re-enqueued"
 
-          refute Map.has_key?(d2.tickets, id)
+          refute Map.has_key?(d2.work_items, id)
         end)
 
-        re_enqueued = for {id, _} <- d2.tickets, not Map.has_key?(d.tickets, id), do: id
+        re_enqueued = for {id, _} <- d2.work_items, not Map.has_key?(d.work_items, id), do: id
 
         returned =
           returned

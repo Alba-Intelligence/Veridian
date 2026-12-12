@@ -32,7 +32,7 @@ entity ResultPayload {
     -- When the worker started the current dispatch (D-094); null while it
     -- queues, waits in its bundle or is reported. Persisted (D-104).
     recompute_started_at: Timestamp?
-    -- Key of the current recomputation ticket (D-104), as dispatch_key is for a
+    -- Key of the current recomputation work item (D-104), as dispatch_key is for a
     -- computation (02b): a write about the recomputation takes effect only with it.
     remat_key: Integer?
 
@@ -105,9 +105,9 @@ rule RematerialisationSucceeds {
             payload.tier = hot
             payload.tier_since = now
             payload.result_ref = result_ref
-        -- Only the answering ticket's own attempt is closed: a late answer from
+        -- Only the answering work item's own attempt is closed: a late answer from
         -- a worker given up on (D-063) must not close the retry's attempt. The
-        -- dispatcher passes on no answer of a replaced ticket (07d
+        -- dispatcher passes on no answer of a replaced work item (07d
         -- BundleCommitted, D-104).
         for a in payload.calculation_node.attempt_log:
             if a.outcome = running and a.key = key:
@@ -128,7 +128,7 @@ rule RematerialisationSucceeds {
                     )
 }
 
--- The answer of a replaced ticket (D-104) is discarded, but its hash is still
+-- The answer of a replaced work item (D-104) is discarded, but its hash is still
 -- compared first: a mismatch is a breach like any other, and it ends the
 -- recomputation in flight (D-062). A match changes nothing. Not modelled.
 rule StaleRecomputationAnswerChecked {
@@ -153,7 +153,7 @@ rule RecomputationStartsOnWorker {
     when: RecomputationAssigned(payload, worker, key, environment)
     requires: payload.recomputing
     ensures:
-        -- A requeued ticket (07) is assigned again: its earlier attempt ends.
+        -- A requeued work item (07) is assigned again: its earlier attempt ends.
         for a in payload.calculation_node.attempt_log:
             if a.outcome = running:
                 a.outcome = crashed
@@ -196,7 +196,7 @@ rule RecomputationRunReported {
 -- purged is dropped.
 rule RecomputationCrashes {
     -- model: calc_graph.rematCrash calc_graph.purgedWaiterHasRemat
-    -- A lost worker crashes only its attributed ticket; its other tickets are queued again (07d WorkerDies).
+    -- A lost worker crashes only its attributed work item; its other work items are queued again (07d WorkerDies).
     when: RecomputationCrashed(worker, payload, key, next_key, reason, log_excerpt?)
     requires: payload.tier = purged
     requires: payload.recomputing
@@ -204,8 +204,8 @@ rule RecomputationCrashes {
     requires: key = payload.remat_key
     ensures:
         payload.remat_key = next_key
-        -- Only the attempt of the crashed ticket ends (worker is null for a
-        -- timeout with no ticket, whose key is the payload's own).
+        -- Only the attempt of the crashed work item ends (worker is null for a
+        -- timeout with no work item, whose key is the payload's own).
         for a in payload.calculation_node.attempt_log:
             if a.outcome = running and a.key = key:
                 a.outcome = crashed

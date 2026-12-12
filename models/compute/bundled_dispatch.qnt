@@ -3,13 +3,13 @@
 // Bundled dispatch of spec 07 (D-044, D-045) as a transition system.
 //
 // Vocabulary: "count" is the dispatch sense only: an attempt is counted against a
-// ticket when a stop counts it (the capital sense is another term). The attributed
-// ticket is the one a stop is attributed to; every other held ticket is an
-// unattributed ticket, requeued uncounted. attributedStops is a ghost: the counted
+// work item when a stop counts it (the capital sense is another term). The attributed
+// work item is the one a stop is attributed to; every other held work item is an
+// unattributed work item, requeued uncounted. attributedStops is a ghost: the counted
 // stops per calculation node.
 //
 // What is modelled: calculation nodes (one calculation per position), the control plane's
-// tickets and its view of each worker, the worker processes, "started" messages
+// work items and its view of each worker, the worker processes, "started" messages
 // and reports in flight, heartbeat-based loss declaration (including a false
 // timeout: the process is alive but declared lost), compute and start timeouts
 // (D-094), process death, and one calculation store transaction per bundle.
@@ -17,23 +17,23 @@
 // What is not modelled: priorities beyond "lowest id first", build
 // compatibility, memo hits, clocks (a timeout may fire at any moment),
 // backpressure, host presence, recycling.
-// A ticket is the same whatever its purpose (D-071): a recomputation ticket
+// A work item is the same whatever its purpose (D-071): a recomputation work item
 // (a purged payload to rebuild, 02c) is held, reported, committed and lost like
-// a computation ticket; only the event the graph receives at the end differs, and
+// a computation work item; only the event the graph receives at the end differs, and
 // that is outside this model.
 //
 // Three instances at the bottom. `dispatch` is the behaviour of spec 07: when
-// a worker is declared lost, its held tickets and its reported but uncommitted
-// tickets return to the queue (D-056). Only the counted ticket loses an attempt:
-// on a host loss, the running ticket (none if nothing started, then nobody); on
-// a process exit, the running ticket or, when nothing started, the lowest
-// assigned ticket, the next due to start. Every other held ticket is requeued
-// uncounted. When a worker is stopped for a timeout, only the ticket that timed
+// a worker is declared lost, its held work items and its reported but uncommitted
+// work items return to the work queue (D-056). Only the counted work item loses an attempt:
+// on a host loss, the running work item (none if nothing started, then nobody); on
+// a process exit, the running work item or, when nothing started, the lowest
+// assigned work item, the next due to start. Every other held work item is requeued
+// uncounted. When a worker is stopped for a timeout, only the work item that timed
 // out is counted (D-094). The other two are NOT behaviour of the system: they are
-// negative controls. `dispatch_mutant_no_reap` leaves reported tickets behind, so
+// negative controls. `dispatch_mutant_no_reap` leaves reported work items behind, so
 // that the gate can show that `noOrphanedReport` still detects the stranded-report
 // bug the first version of the spec had. `dispatch_mutant_count_all` counts
-// every held ticket on any stop and must break `unattributedUncounted`.
+// every held work item on any stop and must break `unattributedUncounted`.
 
 module bundled_dispatch {
   import entities.* from "../entities"
@@ -56,7 +56,7 @@ module bundled_dispatch {
   var cpLive: str -> bool           // false once the host is declared lost
   var commits: int -> int           // calculation store commits per calculation node
   var everComplete: Set[int]
-  var cpStarted: int -> bool        // the worker reported the ticket started
+  var cpStarted: int -> bool        // the worker reported the work item started
   var attributedStops: int -> int            // ghost: losses the calculation node is counted with
 
   // Worker side and the wire.
@@ -84,17 +84,17 @@ module bundled_dispatch {
     WORKERS.filter(w => not(procAlive.get(w))).size() +
     WORKERS.filter(w => not(cpLive.get(w))).size()
 
-  // Calculation nodes returned to the queue when w is declared lost.
+  // Calculation nodes returned to the work queue when w is declared lost.
   def hit(w: str, n: int): bool =
     calcNodeWorker.get(n) == w and
     (calcNodeSt.get(n) == Assigned or (REAP_UNCOMMITTED and calcNodeSt.get(n) == Reported))
 
-  // The ticket a worker is running: started and still assigned. At most one.
+  // The work item a worker is running: started and still assigned. At most one.
   def runningOf(w: str): Set[int] =
     CALC_NODES.filter(n => calcNodeSt.get(n) == Assigned and calcNodeWorker.get(n) == w and cpStarted.get(n))
 
-  // The ticket a stop counts an attempt against (D-094). A host loss counts an attempt against the running ticket,
-  // if any. A process exit with nothing started counts an attempt against the next ticket due to
+  // The work item a stop counts an attempt against (D-094). A host loss counts an attempt against the running work item,
+  // if any. A process exit with nothing started counts an attempt against the next work item due to
   // start, the lowest assigned id: a start timeout would have counted it, and
   // counting it keeps an exit with nothing started from looping for ever.
   def attributedOf(w: str, exited: bool): Set[int] =
@@ -103,7 +103,7 @@ module bundled_dispatch {
     else
       runningOf(w)
 
-  // The tickets a stop counts. The mutant that counts an attempt against every held ticket makes
+  // The work items a stop counts. The mutant that counts an attempt against every held work item makes
   // this the whole hit set.
   def countedOf(w: str, exited: bool): Set[int] =
     if (COUNT_ONLY_ATTRIBUTED) attributedOf(w, exited) else CALC_NODES.filter(n => hit(w, n))
@@ -163,7 +163,7 @@ module bundled_dispatch {
   }
 
   // The control plane receives "started". Ignored from a worker declared lost,
-  // for a ticket it no longer holds, or while another ticket counts as running.
+  // for a work item it no longer holds, or while another work item counts as running.
   // spec: 07d-job-dispatch#JobStarted, 07-julia-workers#OrderedReports
   action receiveStarted(w: str, n: int): bool = all {
     startMsgs.contains((w, n)),
@@ -196,7 +196,7 @@ module bundled_dispatch {
   }
 
   // The control plane receives a result. A result from a worker declared lost,
-  // or for a ticket it no longer holds, is ignored (LivenessFromHeartbeat).
+  // or for a work item it no longer holds, is ignored (LivenessFromHeartbeat).
   // spec: 07d-job-dispatch#JobSucceeds, 07b-compute-hosts#LivenessFromHeartbeat
   // spec: 07-julia-workers#OrderedReports
   action receive(w: str, n: int): bool = {
@@ -215,7 +215,7 @@ module bundled_dispatch {
     }
   }
 
-  // BatchedCalcStoreWrite: once every ticket of the bundle is reported, the
+  // BatchedCalcStoreWrite: once every work item of the bundle is reported, the
   // completions are recorded in one transaction; the worker is then free.
   // spec: 07-julia-workers#BatchedCalcStoreWrite, 07d-job-dispatch#BundleFinished
   // spec: 07d-job-dispatch#BundleCommitted
@@ -237,8 +237,8 @@ module bundled_dispatch {
   }
 
   // The worker process exits (crash, out-of-memory kill) and the control plane
-  // learns of it at once (WorkerExited): the exit counts an attempt against the attributed ticket and
-  // requeues the other held tickets uncounted. Results already sent stay in flight.
+  // learns of it at once (WorkerExited): the exit counts an attempt against the attributed work item and
+  // requeues the other held work items uncounted. Results already sent stay in flight.
   // spec: 07d-job-dispatch#WorkerExitReported
   action procDies(w: str): bool = {
     val attributed = attributedOf(w, true)
@@ -252,7 +252,7 @@ module bundled_dispatch {
   }
 
   // Heartbeat timeout: the worker is declared lost. A loss counts an attempt against the running
-  // ticket only, or nobody if nothing started; the other held tickets are
+  // work item only, or nobody if nothing started; the other held work items are
   // requeued uncounted. Enabled whether or not the process is really alive
   // (false timeout).
   // spec: 07b-compute-hosts#HostSilent, 07b-compute-hosts#HostLost
@@ -267,10 +267,10 @@ module bundled_dispatch {
     }
   }
 
-  // The effect of stopping a worker: the counted tickets lose an attempt and
-  // return to the queue, or fail at their last attempt; every other ticket the
+  // The effect of stopping a worker: the counted work items lose an attempt and
+  // return to the work queue, or fail at their last attempt; every other work item the
   // worker holds (assigned or, with the reap, reported) returns uncounted. The
-  // attributed ticket is the ticket the rule names, for the ghost `attributedStops`. `dead` says the
+  // attributed work item is the work item the rule names, for the ghost `attributedStops`. `dead` says the
   // process has exited; a stop by timeout leaves the process as it is.
   action stopWith(w: str, attributed: Set[int], counted: Set[int], dead: bool): bool = all {
     cpLive' = cpLive.set(w, false),
@@ -293,15 +293,15 @@ module bundled_dispatch {
     inflight' = inflight, startMsgs' = startMsgs,
   }
 
-  // A timeout stops the worker (D-093). The ticket that timed out, c, is counted;
-  // every other ticket it hits returns to the queue uncounted (D-094).
+  // A timeout stops the worker (D-093). The work item that timed out, c, is counted;
+  // every other work item it hits returns to the work queue uncounted (D-094).
   action stopFor(w: str, c: int): bool = {
     val attributed = Set(c)
     val counted = if (COUNT_ONLY_ATTRIBUTED) attributed else CALC_NODES.filter(n => hit(w, n))
     stopWith(w, attributed, counted, false)
   }
 
-  // The running ticket is past compute_timeout.
+  // The running work item is past compute_timeout.
   // spec: 07d-job-dispatch#ComputationTimeoutKillsWorker
   // spec: 07d-job-dispatch#RecomputationTimeoutKillsWorker
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
@@ -314,7 +314,7 @@ module bundled_dispatch {
     stopFor(w, c),
   }
 
-  // Nothing started within start_timeout: the ticket due next is counted.
+  // Nothing started within start_timeout: the work item due next is counted.
   // spec: 07d-job-dispatch#WorkerStartTimesOut
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
   action startTimeout(w: str, c: int): bool = all {
@@ -378,7 +378,7 @@ module bundled_dispatch {
   // spec: 07-julia-workers#BatchedCalcStoreWrite
   val committedOnce = CALC_NODES.forall(n => commits.get(n) <= 1)
 
-  // A ticket is only held by a worker the control plane considers alive.
+  // A work item is only held by a worker the control plane considers alive.
   val assignedToLive = CALC_NODES.forall(n =>
     if (calcNodeSt.get(n) == Assigned) cpLive.get(calcNodeWorker.get(n)) else true)
 
@@ -395,9 +395,9 @@ module bundled_dispatch {
     oneRunning,
   }
 
-  // A calculation node is counted only when it is the attributed ticket of a stop: the running ticket
+  // A calculation node is counted only when it is the attributed work item of a stop: the running work item
   // of a timeout (D-094), of a host loss, or of an exit (attributedOf). `attributedStops`
-  // counts an attempt against the attributed ticket by the rule; `attempts` moves by the counts applied.
+  // counts an attempt against the attributed work item by the rule; `attempts` moves by the counts applied.
   // spec: 07d-job-dispatch#WorkerStoppedForTimeout
   val unattributedUncounted = CALC_NODES.forall(n => attempts.get(n) == attributedStops.get(n))
 
@@ -415,7 +415,7 @@ module bundled_dispatch {
   // ------------------------------------------------------------
 
   // D-056: a worker is lost holding one reported and one assigned calculation node; both
-  // return to the queue and another worker completes them. Random runs rarely
+  // return to the work queue and another worker completes them. Random runs rarely
   // reach this (faults tend to come before any report), so it is stated here.
   // It must fail in the mutant without the reap.
   run lossWithReportTest =
@@ -440,7 +440,7 @@ module bundled_dispatch {
       .expect(safety and noOrphanedReport)
 
   // D-094: the second calculation node hangs after the first is reported. Only the second is
-  // counted; both return to the queue and another worker completes them.
+  // counted; both return to the work queue and another worker completes them.
   run timeoutWithReportTest =
     init
       .then(takeBundle("w1"))
@@ -471,8 +471,8 @@ module bundled_dispatch {
       .then(startTimeout("w1", 0))
       .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued)
 
-  // A process exit with a running ticket counts that ticket only; the next
-  // ticket of the bundle is requeued uncounted.
+  // A process exit with a running work item counts that work item only; the next
+  // work item of the bundle is requeued uncounted.
   run exitRunningTest =
     init
       .then(takeBundle("w1"))
@@ -482,7 +482,7 @@ module bundled_dispatch {
       .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(firstId) == Queued
               and calcNodeSt.get(1) == Queued and unattributedUncounted)
 
-  // A process exit with nothing started counts an attempt against the ticket due next (the lowest).
+  // A process exit with nothing started counts an attempt against the work item due next (the lowest).
   run exitNothingStartedTest =
     init
       .then(takeBundle("w1"))
@@ -490,7 +490,7 @@ module bundled_dispatch {
       .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued
               and unattributedUncounted)
 
-  // A host loss with a running ticket counts that ticket only.
+  // A host loss with a running work item counts that work item only.
   run lossRunningTest =
     init
       .then(takeBundle("w1"))
@@ -500,7 +500,7 @@ module bundled_dispatch {
       .expect(attempts.get(firstId) == 1 and attempts.get(1) == 0 and calcNodeSt.get(1) == Queued
               and unattributedUncounted)
 
-  // A host loss with nothing started counts no attempt: both tickets are requeued.
+  // A host loss with nothing started counts no attempt: both work items are requeued.
   run lossNothingStartedTest =
     init
       .then(takeBundle("w1"))

@@ -11,6 +11,12 @@ inputs:
   naersk:
     url: github:nix-community/naersk
 
+  # Quint at the revision whose lean/ directory builds against Veil (D-125); used by
+  # nix/veil.nix. Not a flake: only its source tree is needed.
+  quint-src:
+    url: github:quint-co/quint/18a709556058137f54f94033e0580757aa9138a8
+    flake: false
+
 # If you're using non-OSS software, you can set allow_unfree to true.
 allow_unfree: true
 

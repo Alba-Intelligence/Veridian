@@ -6,7 +6,7 @@ defmodule Veridian.Dispatcher.Attempts do
   the details of a keyed write never change a dispatch decision: a failing calculation store
   call or log tail is alerted and nothing else.
 
-    * `open_assigned/3` opens the keyed tickets of a bundle the worker was sent, in
+    * `open_assigned/3` opens the keyed work items of a bundle the worker was sent, in
       one calculation store call.
     * `details/4` gives a keyed write its `details:` option, the reason and the log
       excerpt of each rejected or crashed calculation node. It is captured on the first attempt
@@ -23,12 +23,12 @@ defmodule Veridian.Dispatcher.Attempts do
   @unknown "unknown"
 
   @doc false
-  # Opens the attempts of the keyed tickets `ids` of `worker` (a bundle just sent).
+  # Opens the attempts of the keyed work items `ids` of `worker` (a bundle just sent).
   @spec open_assigned(map(), term(), [integer()]) :: map()
   def open_assigned(s, worker, ids) do
     assignments =
       ids
-      |> Enum.map(&Map.fetch!(s.core.tickets, &1))
+      |> Enum.map(&Map.fetch!(s.core.work_items, &1))
       |> Enum.filter(&(&1.key != nil))
       |> Enum.map(&assignment(s, worker, &1))
 
@@ -125,23 +125,23 @@ defmodule Veridian.Dispatcher.Attempts do
 
   @doc false
   # Keeps log text the worker's Port sent: its tail before an exit (`:exit`), or a
-  # job's own excerpt before the rejection of `ticket_id`, kept under its calculation node.
+  # job's own excerpt before the rejection of `work_item_id`, kept under its calculation node.
   def keep_log(s, worker, :exit, text), do: put_in(s.logs[{worker, :exit}], text)
 
-  def keep_log(s, worker, ticket_id, text) do
-    case s.core.tickets do
-      %{^ticket_id => %{calc_node: calc_node}} -> put_in(s.logs[{worker, calc_node}], text)
+  def keep_log(s, worker, work_item_id, text) do
+    case s.core.work_items do
+      %{^work_item_id => %{calc_node: calc_node}} -> put_in(s.logs[{worker, calc_node}], text)
       _ -> s
     end
   end
 
   @doc false
-  # A rejected ticket with no key is never captured by a write, so its kept log
+  # A rejected work item with no key is never captured by a write, so its kept log
   # text is freed when the rejection is adopted (D-104). A keyed one keeps it for
   # its commit's details.
-  def rejected_unkeyed(s, worker, ticket_id, {:ok, _core}) do
-    case s.core.tickets do
-      %{^ticket_id => %{calc_node: calc_node, key: nil}} ->
+  def rejected_unkeyed(s, worker, work_item_id, {:ok, _core}) do
+    case s.core.work_items do
+      %{^work_item_id => %{calc_node: calc_node, key: nil}} ->
         %{s | logs: Map.delete(s.logs, {worker, calc_node})}
 
       _ ->
@@ -149,7 +149,7 @@ defmodule Veridian.Dispatcher.Attempts do
     end
   end
 
-  def rejected_unkeyed(s, _worker, _ticket_id, _reply), do: s
+  def rejected_unkeyed(s, _worker, _work_item_id, _reply), do: s
 
   @doc false
   # Drops what is left of a gone worker's log text.

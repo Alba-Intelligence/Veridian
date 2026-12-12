@@ -2,7 +2,7 @@ defmodule Veridian.CalcStore.Items do
   @moduledoc """
   Part of `Veridian.CalcStore`: the dispatch, commit and crash bundles, the graph step of each item in one transaction.
 
-  Keyed items (D-104) carry the fencing key of their ticket. A key is an integer
+  Keyed items (D-104) carry the fencing key of their work item. A key is an integer
   from `Veridian.CalcStore.new_keys/1`. A computation item is compared with the
   calculation node's `dispatch_key`, a recomputation item with its `remat_key`. A committed
   write stands: a retry with the same key answers `{:replayed, _}` and changes
@@ -76,7 +76,7 @@ defmodule Veridian.CalcStore.Items do
     Graph.remat_answer(g, c, same?)
   end
 
-  # The answer of a replaced recomputation ticket is discarded, but its hash is
+  # The answer of a replaced recomputation work item is discarded, but its hash is
   # compared first (D-104, 02c StaleRecomputationAnswerChecked): a mismatch is a
   # breach, and it ends the recomputation in flight.
   defp check_stale(g, c, r) do

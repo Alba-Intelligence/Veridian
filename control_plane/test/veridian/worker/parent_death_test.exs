@@ -136,7 +136,7 @@ defmodule Veridian.Worker.ParentDeathTest do
     model = "model_code/sha256_v1/" <> hex("test:spin")
 
     job =
-      ~s({"ticket":1,"purpose":"computation","calc_id":"#{calc}","model":"#{model}",) <>
+      ~s({"work_item":1,"purpose":"computation","calc_id":"#{calc}","model":"#{model}",) <>
         ~s("as_of":"2026-11-20T00:00:00.000000Z","inputs":[],"prerequisites":[]})
 
     ~s({"v":1,"type":"bundle","jobs":[#{job}]})

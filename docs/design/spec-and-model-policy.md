@@ -51,7 +51,7 @@ that person:
    audience that owns the decision, and the other audience's term is given once
    in a glossary line at the head of the file (`Vocabulary:`).
 5. **No private coinages.** A word invented for the project (a "bundle", a "thaw",
-   an "attributed ticket") is allowed only if no standard term fits; it is then defined in
+   an "attributed work item") is allowed only if no standard term fits; it is then defined in
    the file's `Vocabulary:` block, once, in the first lines. Abbreviations
    (`cp`, `tix`, `eph`, `att`) are not used for identifiers a reviewer reads.
 6. **Generic words are not domain names.** "hub", "layer", "tier", "node", "item"
@@ -223,11 +223,10 @@ Known gaps, tracked and not reasons to switch:
    simulation, not proof.
 2. File size caps (specs about 400 lines, models about 500) leave splits
    pending (`open-tasks.md`).
-3. The claimed payoffs of Allium that we have not exercised: tests generated
-   from specs (propagate) and drift detection against code (weed). Try both on
-   one real spec before relying on them. For regulatory figures the golden
-   vectors and EBA/BCBS extracts remain the stronger check than any spec
-   language.
+3. Tests derived from specs (propagate) and drift detection against code
+   (weed): exercised on spec 02b on 2026-12-12 and adopted, within limits
+   (section 10, D-126). For regulatory figures the golden vectors and EBA/BCBS
+   extracts remain the stronger check than any spec language.
 
 Revisit when: Apalache becomes packaged and fast enough to verify the system
 instance, or a protocol appears that the models cannot express, or propagate
@@ -261,3 +260,80 @@ and a failed timeout write disarms the timer, which the model did not have. Wher
 the code's atomicity is the design, the model is changed to match the code, and
 the decision entry says so. Where the code and the model disagree on something
 that is not design, section 2 applies: the user decides which side loses.
+
+## 10. Conformance of code to specs: weed and propagate (D-126)
+
+Section 7 ties the code to the models for the few modelled protocols. For every
+other rule of every spec, two Allium tools check the code against the spec.
+They were tried on spec 02b (calculation node execution, 298 lines, 43 test
+obligations, code in `calc_store*` and the dispatcher) on 2026-12-12. Both found
+things nobody had recorded, so both are part of the process.
+
+**weed (check mode)** compares a spec with its code in both directions. On 02b
+it reported 22 constructs checked, 6 aligned, 15 diverging and 1 unverifiable,
+none previously recorded as an open question. Examples: a spec rule that always
+mints a new key where the code deliberately replays the key held (spec bug, the
+D-104 behaviour); a spec timeout trigger that is a persisted deadline where the
+code uses an in-memory timer (spec bug on mechanism); fields the spec sets that
+the calculation node row does not have (`completed_at`, `computed_by`,
+`failure_reason`: code gap); a guard the code needs for fencing that the spec
+does not state (spec gap). Roughly half of the 15 are known increments not yet
+built (aspirational), which is also information.
+
+**propagate (reconcile mode)** turns `allium plan <spec> --format tsv` into a
+checklist and maps each obligation to the tests that already exist. On 02b: 43
+obligations, 18 covered, 10 partial, 15 not covered. Most uncovered ones were
+status-guard failures (a rule's `requires` clause violated), stale-key
+rejections, the cancel and planning-failure rules, and the data-class
+invariants. These are not found by model replay, because the models do not
+cover them.
+
+Rules:
+
+1. **When.** Run weed on a spec when an increment implements or changes rules of
+   it, and before the spec is described as implemented. Run the propagate
+   reconciliation at the same time. A rename stage is not a trigger.
+2. **Who.** A subagent that did not write the code or the spec does it, with a
+   read-only brief naming the spec, the code directories and the report format
+   (the weed output format, and a table obligation, verdict, test, kind). The
+   author never audits.
+3. **Reconcile, do not regenerate.** Existing hand-written tests are kept.
+   Tests are generated only for uncovered obligations, in the style of the
+   neighbouring tests, each with a comment `# obligation: <id>` so coverage can
+   be checked. A generated test that fails because the code differs from the
+   spec stays as the spec states it: it is a finding, not a test to adjust.
+4. **Classify.** Each divergence is classified as spec bug, code bug,
+   aspirational design or intentional gap. The user decides each one that is
+   design. A spec bug is fixed in the spec, a code bug in the code, an
+   aspirational gap becomes an `open question` in the spec, an intentional gap
+   is written into the spec. Each is recorded in `docs/dev-log/defects.md`
+   (`found by` weed or propagate).
+5. **Order with the models.** Where a rule carries a `-- model:` tag, the model
+   stays authoritative (section 2): a weed divergence on that rule is first
+   compared with the model, and the user decides as in section 2.
+
+Limits, stated plainly:
+
+- The reports are produced by a model reading code. Every finding is a
+  hypothesis until someone has read the lines; check each before acting.
+- Obligations are coarse: one per `requires` clause and per rule, so a covered
+  obligation is not a proven behaviour, and some are ill-formed (a defensive
+  clause for an unreachable state, a compound temporal claim, an invariant
+  defined in another spec).
+- `allium model` returned no entities for 02b, so the domain-model step of the
+  propagate skill was not used.
+- A shell search was refused by the permission classifier during the trial, so
+  the audits read files instead of searching; a code module outside the named
+  directories can be missed ("none found" means "not in the files read").
+- Cost on 02b, from the subagent reports: about 146,000 tokens and 2 minutes for
+  weed, about 227,000 tokens and 10 minutes for reconcile.
+- Test generation was tried on two obligations only
+  (`rule-failure.ComputationRejects.2` and `rule-failure.ComputationCrashes.1`),
+  written into `calc_store_fence_test.exs` by a subagent on 2026-12-12. In the
+  full gate (660 tests) both passed, so the code matches the spec on those two:
+  the generated tests found no defect, and they close two obligations. Two
+  tests are a small sample, and they were the easiest kind (a guard that returns
+  unchanged). The subagent could not run them itself (Postgres), and the user
+  ran the gate; plan for that. The same run had four unrelated `PortTest`
+  failures.
+- Neither tool replaces golden vectors for numbers, or replay for protocols.

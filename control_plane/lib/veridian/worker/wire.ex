@@ -5,7 +5,7 @@ defmodule Veridian.Worker.Wire do
   every function here works on a frame body, which is one JSON object.
 
   `encode_bundle/1` takes jobs as `Veridian.Dispatcher.Transport` jobs:
-  `%{ticket_id, calc_id, purpose, payload}`, where `purpose` is `:computation`
+  `%{work_item_id, calc_id, purpose, payload}`, where `purpose` is `:computation`
   or `:recomputation`, `calc_id` is an `Id` or its text, and `payload` is the
   job recipe `%{model, as_of, inputs, prerequisites}` (atom keys). `as_of` is a
   UTC `DateTime` or its 27-byte text. `inputs` items are `%{name, content_id,
@@ -21,7 +21,7 @@ defmodule Veridian.Worker.Wire do
   Encoding:
 
     * `{:invalid_bundle, :jobs}`: not a list of 1 to 1000 jobs
-    * `{:invalid_job, ticket_id, field}`: `field` is one of `:ticket`,
+    * `{:invalid_job, work_item_id, field}`: `field` is one of `:work_item`,
       `:purpose`, `:calc_id`, `:payload`, `:model`, `:as_of`, `:inputs`,
       `:prerequisites`
     * `:frame_too_large`: the body is over 1 MiB
@@ -45,7 +45,7 @@ defmodule Veridian.Worker.Wire do
 
   @version 1
   @max_frame 1_048_576
-  @max_ticket 9_007_199_254_740_991
+  @max_work_item 9_007_199_254_740_991
   @max_jobs 1000
   @max_list 4096
   @max_ref 4096
@@ -54,7 +54,7 @@ defmodule Veridian.Worker.Wire do
   @max_type 64
 
   @type job :: %{
-          required(:ticket_id) => term(),
+          required(:work_item_id) => term(),
           required(:calc_id) => term(),
           required(:purpose) => term(),
           required(:payload) => term()
@@ -69,17 +69,17 @@ defmodule Veridian.Worker.Wire do
           threads: pos_integer(),
           models: [String.t()]
         }
-  @type started :: %{type: :started, ticket: non_neg_integer()}
+  @type started :: %{type: :started, work_item: non_neg_integer()}
   @type succeeded :: %{
           type: :succeeded,
-          ticket: non_neg_integer(),
+          work_item: non_neg_integer(),
           result_ref: String.t(),
           result_hash: String.t(),
           compute_us: non_neg_integer()
         }
   @type rejected :: %{
           type: :rejected,
-          ticket: non_neg_integer(),
+          work_item: non_neg_integer(),
           reason: String.t(),
           log_excerpt: String.t()
         }
@@ -139,7 +139,7 @@ defmodule Veridian.Worker.Wire do
   def decode(_), do: {:error, :malformed}
 
   @doc """
-  Checks a job recipe (the ticket payload) with the rules `encode_bundle/1` applies
+  Checks a job recipe (the work item payload) with the rules `encode_bundle/1` applies
   to it: `model`, `as_of`, `inputs` and `prerequisites`, their bounds, and unique
   names. Pure; answers `:ok` or `{:error, {:invalid_spec, field}}`.
   """
@@ -172,24 +172,24 @@ defmodule Veridian.Worker.Wire do
     end
   end
 
-  defp encode_job(%{ticket_id: ticket} = job) do
-    with :ok <- check_ticket(ticket, ticket, :ticket),
-         {:ok, purpose} <- purpose_text(job[:purpose]) |> wrap(ticket, :purpose),
-         {:ok, calc} <- id_text(job[:calc_id], :calc) |> wrap(ticket, :calc_id),
-         {:ok, payload} <- payload_of(job[:payload]) |> wrap(ticket, :payload),
-         {:ok, model} <- id_text(payload[:model], :model_code) |> wrap(ticket, :model),
-         {:ok, as_of} <- as_of_text(payload[:as_of]) |> wrap(ticket, :as_of),
+  defp encode_job(%{work_item_id: work_item} = job) do
+    with :ok <- check_work_item(work_item, work_item, :work_item),
+         {:ok, purpose} <- purpose_text(job[:purpose]) |> wrap(work_item, :purpose),
+         {:ok, calc} <- id_text(job[:calc_id], :calc) |> wrap(work_item, :calc_id),
+         {:ok, payload} <- payload_of(job[:payload]) |> wrap(work_item, :payload),
+         {:ok, model} <- id_text(payload[:model], :model_code) |> wrap(work_item, :model),
+         {:ok, as_of} <- as_of_text(payload[:as_of]) |> wrap(work_item, :as_of),
          {:ok, inputs} <-
            encode_items(payload[:inputs], &input_wire/1)
            |> unique_names()
-           |> wrap(ticket, :inputs),
+           |> wrap(work_item, :inputs),
          {:ok, prereqs} <-
            encode_items(payload[:prerequisites], &prereq_wire/1)
            |> unique_names()
-           |> wrap(ticket, :prerequisites) do
+           |> wrap(work_item, :prerequisites) do
       {:ok,
        %{
-         "ticket" => ticket,
+         "work_item" => work_item,
          "purpose" => purpose,
          "calc_id" => calc,
          "model" => model,
@@ -200,19 +200,20 @@ defmodule Veridian.Worker.Wire do
     end
   end
 
-  defp encode_job(job), do: {:error, {:invalid_job, invalid_ticket(job), :ticket}}
+  defp encode_job(job), do: {:error, {:invalid_job, invalid_work_item(job), :work_item}}
 
-  defp invalid_ticket(%{ticket_id: t}), do: t
-  defp invalid_ticket(_), do: nil
+  defp invalid_work_item(%{work_item_id: t}), do: t
+  defp invalid_work_item(_), do: nil
 
-  defp wrap({:ok, value}, _ticket, _field), do: {:ok, value}
-  defp wrap(:error, ticket, field), do: {:error, {:invalid_job, ticket, field}}
+  defp wrap({:ok, value}, _work_item, _field), do: {:ok, value}
+  defp wrap(:error, work_item, field), do: {:error, {:invalid_job, work_item, field}}
 
-  # A ticket id is an identity: 0 is a valid id (the first one). Never test it for truth.
-  defp check_ticket(t, _ticket, _field) when is_integer(t) and t >= 0 and t <= @max_ticket,
-    do: :ok
+  # A work item id is an identity: 0 is a valid id (the first one). Never test it for truth.
+  defp check_work_item(t, _work_item, _field)
+       when is_integer(t) and t >= 0 and t <= @max_work_item,
+       do: :ok
 
-  defp check_ticket(_t, ticket, field), do: {:error, {:invalid_job, ticket, field}}
+  defp check_work_item(_t, work_item, field), do: {:error, {:invalid_job, work_item, field}}
 
   defp purpose_text(:computation), do: {:ok, "computation"}
   defp purpose_text(:recomputation), do: {:ok, "recomputation"}
@@ -342,28 +343,28 @@ defmodule Veridian.Worker.Wire do
      ]}
   end
 
-  defp spec_for(:started, _obj), do: {:ok, [ticket_entry()]}
+  defp spec_for(:started, _obj), do: {:ok, [work_item_entry()]}
 
   defp spec_for(:succeeded, _obj) do
     {:ok,
      [
-       ticket_entry(),
+       work_item_entry(),
        {"result_ref", :result_ref, &ref_value/1},
        {"result_hash", :result_hash, &id_text(&1, :result)},
-       {"compute_us", :compute_us, &int_value(&1, 0, @max_ticket)}
+       {"compute_us", :compute_us, &int_value(&1, 0, @max_work_item)}
      ]}
   end
 
   defp spec_for(:rejected, _obj) do
     {:ok,
      [
-       ticket_entry(),
+       work_item_entry(),
        {"reason", :reason, &text_value(&1, 0, 1024)},
        {"log_excerpt", :log_excerpt, &text_value(&1, 0, 8192)}
      ]}
   end
 
-  defp ticket_entry, do: {"ticket", :ticket, &int_value(&1, 0, @max_ticket)}
+  defp work_item_entry, do: {"work_item", :work_item, &int_value(&1, 0, @max_work_item)}
 
   defp models_value(v), do: list_value(v, &model_id/1)
 

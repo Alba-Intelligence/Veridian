@@ -5,7 +5,7 @@ defmodule Veridian.Worker.WireDecodeTest do
 
   alias Veridian.Worker.Wire
 
-  @max_ticket 9_007_199_254_740_991
+  @max_work_item 9_007_199_254_740_991
   @max_frame 1_048_576
 
   @calc "calc/sha256_v1/" <> String.duplicate("4f", 32)
@@ -23,7 +23,9 @@ defmodule Veridian.Worker.WireDecodeTest do
     test "malformed JSON is malformed" do
       assert Wire.decode("{") == {:error, :malformed}
       assert Wire.decode("not json") == {:error, :malformed}
-      assert Wire.decode(~s({"v":1,"type":"started","ticket":1} trailing)) == {:error, :malformed}
+
+      assert Wire.decode(~s({"v":1,"type":"started","work_item":1} trailing)) ==
+               {:error, :malformed}
     end
 
     test "non-object JSON is malformed" do
@@ -33,8 +35,8 @@ defmodule Veridian.Worker.WireDecodeTest do
     end
 
     test "a missing v or type is malformed" do
-      assert Wire.decode(~s({"type":"started","ticket":1})) == {:error, :malformed}
-      assert Wire.decode(~s({"v":1,"ticket":1})) == {:error, :malformed}
+      assert Wire.decode(~s({"type":"started","work_item":1})) == {:error, :malformed}
+      assert Wire.decode(~s({"v":1,"work_item":1})) == {:error, :malformed}
     end
 
     test "version other than 1 is refused, with the value" do
@@ -58,7 +60,8 @@ defmodule Veridian.Worker.WireDecodeTest do
     end
 
     test "a missing field is an invalid field" do
-      assert decode_map(%{"v" => 1, "type" => "started"}) == {:error, {:invalid_field, :ticket}}
+      assert decode_map(%{"v" => 1, "type" => "started"}) ==
+               {:error, {:invalid_field, :work_item}}
     end
 
     test "an extra field is a protocol error" do
@@ -148,15 +151,15 @@ defmodule Veridian.Worker.WireDecodeTest do
                decode_with(ready_msg(), %{"reduction_order" => String.duplicate("r", 33)})
     end
 
-    test "ticket: 0, 1 and 2^53-1 accepted, -1 and 2^53 refused" do
+    test "work_item: 0, 1 and 2^53-1 accepted, -1 and 2^53 refused" do
       for msg <- [started_msg(), succeeded_msg(), rejected_msg()] do
-        assert {:ok, %{ticket: 0}} = decode_with(msg, %{"ticket" => 0})
-        assert {:ok, _} = decode_with(msg, %{"ticket" => 1})
-        assert {:ok, _} = decode_with(msg, %{"ticket" => @max_ticket})
-        assert {:error, {:invalid_field, :ticket}} = decode_with(msg, %{"ticket" => -1})
+        assert {:ok, %{work_item: 0}} = decode_with(msg, %{"work_item" => 0})
+        assert {:ok, _} = decode_with(msg, %{"work_item" => 1})
+        assert {:ok, _} = decode_with(msg, %{"work_item" => @max_work_item})
+        assert {:error, {:invalid_field, :work_item}} = decode_with(msg, %{"work_item" => -1})
 
-        assert {:error, {:invalid_field, :ticket}} =
-                 decode_with(msg, %{"ticket" => @max_ticket + 1})
+        assert {:error, {:invalid_field, :work_item}} =
+                 decode_with(msg, %{"work_item" => @max_work_item + 1})
       end
     end
 
@@ -192,13 +195,13 @@ defmodule Veridian.Worker.WireDecodeTest do
       assert {:ok, %{compute_us: 0}} = decode_with(succeeded_msg(), %{"compute_us" => 0})
 
       assert {:ok, _} =
-               decode_with(succeeded_msg(), %{"compute_us" => @max_ticket})
+               decode_with(succeeded_msg(), %{"compute_us" => @max_work_item})
 
       assert {:error, {:invalid_field, :compute_us}} =
                decode_with(succeeded_msg(), %{"compute_us" => -1})
 
       assert {:error, {:invalid_field, :compute_us}} =
-               decode_with(succeeded_msg(), %{"compute_us" => @max_ticket + 1})
+               decode_with(succeeded_msg(), %{"compute_us" => @max_work_item + 1})
     end
 
     test "rejected.reason: 1024 bytes accepted, 1025 refused" do

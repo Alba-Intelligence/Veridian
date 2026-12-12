@@ -9,7 +9,7 @@
 defmodule SpecDiagrams.Labels do
   @moduledoc false
 
-  # `held: JobTicket with worker = this and phase = assigned` gives the states a
+  # `held: WorkItem with worker = this and phase = assigned` gives the states a
   # loop over `worker.held` walks. Conflicting definitions of one name are dropped.
   def relationships(specs) do
     pairs =

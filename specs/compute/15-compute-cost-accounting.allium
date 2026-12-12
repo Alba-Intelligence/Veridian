@@ -59,7 +59,7 @@ entity CostRateCard {
 
 -- What one attempt at a calculation node consumed, measured by the host supervisor.
 entity ResourceUsage {
-    ticket: workers/JobTicket
+    work_item: workers/WorkItem
     calculation_node: graph/CalculationNode
     host: hosts/ComputeHost
     measured_by: data/User
@@ -154,13 +154,13 @@ rule CreateRateCard {
 
 -- The host supervisor measures each finished attempt (07).
 rule RecordUsage {
-    when: UsageMeasured(supervisor, ticket, cpu_seconds, wall_seconds, peak_memory_mb, outcome)
-    requires: data/permitted(supervisor, "cost.measure", ticket.worker.host.node_name)
-    requires: not exists ResourceUsage{ticket: ticket, outcome: outcome}
+    when: UsageMeasured(supervisor, work_item, cpu_seconds, wall_seconds, peak_memory_mb, outcome)
+    requires: data/permitted(supervisor, "cost.measure", work_item.worker.host.node_name)
+    requires: not exists ResourceUsage{work_item: work_item, outcome: outcome}
     ensures: ResourceUsage.created(
-        ticket: ticket,
-        calculation_node: ticket.calculation_node,
-        host: ticket.worker.host,
+        work_item: work_item,
+        calculation_node: work_item.calculation_node,
+        host: work_item.worker.host,
         measured_by: supervisor,
         cpu_seconds: cpu_seconds,
         wall_seconds: wall_seconds,
@@ -313,7 +313,7 @@ surface UsageMetering {
     facing supervisor: hosts/WorkerSupervisor
 
     provides:
-        UsageMeasured(supervisor, ticket, cpu_seconds, wall_seconds, peak_memory_mb, outcome)
+        UsageMeasured(supervisor, work_item, cpu_seconds, wall_seconds, peak_memory_mb, outcome)
 }
 
 surface CostClose {

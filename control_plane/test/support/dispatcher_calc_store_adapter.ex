@@ -19,12 +19,12 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
     * `commitBundle` -> no call. The dispatcher commits in the same event as the
       report that completes the bundle (see `replay/3`).
 
-  Projection after every step: calculation node status from the ticket phase, else the
+  Projection after every step: calculation node status from the work item phase, else the
   calculation store; `attempts` is the calculation store's attempts less one, unless the calculation node failed
   (the calculation store counts an attempt against every dispatch, the model every count, and a failed calculation node's
   last dispatch was counted); `commits`, `everComplete` and `attributedStops` come from
-  `RecordingCalcStore`; `calcNodeWorker` is the ticket's worker, or for a calculation node without a
-  ticket the worker that took it last (a ghost, as in `DispatchAdapter`).
+  `RecordingCalcStore`; `calcNodeWorker` is the work item's worker, or for a calculation node without a
+  work item the worker that took it last (a ghost, as in `DispatchAdapter`).
 
   Excluded interleaving: the model lets `declareLost(w)` happen between the
   `receive` that completes a bundle and that bundle's `commitBundle(w)`. The
@@ -172,7 +172,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
         calc_store: calc_store,
         mode: :manual,
         bundle_size: @bundle,
-        queue_capacity: 10,
+        work_queue_capacity: 10,
         max_jobs_per_worker: 1_000_000,
         start_timeout_ms: 1_000,
         compute_timeout_ms: 5_000,
@@ -235,7 +235,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
     case Dispatcher.assign(s.d, w) do
       {:ok, ids} ->
         snap = Dispatcher.snapshot(s.d)
-        calc_nodes = Enum.map(ids, fn id -> node_int(snap.core.tickets[id].calc_node) end)
+        calc_nodes = Enum.map(ids, fn id -> node_int(snap.core.work_items[id].calc_node) end)
 
         %{
           s
@@ -265,12 +265,12 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
     if Enum.any?(s.inflight, fn {w2, p} -> w2 == w and p < n end),
       do: raise("receiveStarted(#{w}, #{n}) before the result of an earlier calculation node")
 
-    Dispatcher.report_started(s.d, w, ticket_id(s, n))
+    Dispatcher.report_started(s.d, w, work_item_id(s, n))
     %{s | start_msgs: MapSet.delete(s.start_msgs, {w, n})}
   end
 
   def apply_action!(s, "computeTimeout", %{w: w, n: n}) do
-    tid = ticket_id(s, n)
+    tid = work_item_id(s, n)
 
     fired =
       ManualClock.fire(s.clock, fn msg ->
@@ -283,12 +283,12 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
 
   def apply_action!(s, "startTimeout", %{w: w, n: n}) do
     assigned =
-      for {_id, t} <- Dispatcher.snapshot(s.d).core.tickets,
+      for {_id, t} <- Dispatcher.snapshot(s.d).core.work_items,
           t.worker == w and t.phase == :assigned,
           do: node_int(t.calc_node)
 
     if assigned == [] or n != Enum.min(assigned),
-      do: raise("startTimeout(#{w}, #{n}) is not the ticket due next")
+      do: raise("startTimeout(#{w}, #{n}) is not the work item due next")
 
     fired = ManualClock.fire(s.clock, fn msg -> match?({:dispatch_timer, :start, ^w, _}, msg) end)
     if fired != :ok, do: raise("startTimeout(#{w}, #{n}) has no start timer to fire")
@@ -302,7 +302,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter do
     if Enum.any?(s.start_msgs, fn {w2, p} -> w2 == w and p <= n end),
       do: raise("receive(#{w}, #{n}) before the start message of an earlier calculation node")
 
-    Dispatcher.report_success(s.d, w, ticket_id(s, n), "r#{n}", result(n))
+    Dispatcher.report_success(s.d, w, work_item_id(s, n), "r#{n}", result(n))
     %{s | inflight: MapSet.delete(s.inflight, {w, n})}
   end
 

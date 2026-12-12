@@ -20,8 +20,8 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter.FaultyCalcStore do
 
   def lookup(calc_id), do: CalcStore.lookup(calc_id)
 
-  def start_ticket(calc_id, purpose, key, at),
-    do: CalcStore.start_ticket(calc_id, purpose, key, at)
+  def start_work_item(calc_id, purpose, key, at),
+    do: CalcStore.start_work_item(calc_id, purpose, key, at)
 
   def clear_start(calc_id, purpose, key), do: CalcStore.clear_start(calc_id, purpose, key)
   def clear_recovered_starts, do: CalcStore.clear_recovered_starts()

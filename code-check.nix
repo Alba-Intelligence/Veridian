@@ -128,7 +128,7 @@ in
     ls models/calculation/calc_graph*.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/calc_graph.models.sha256"
     # Dispatch (D-044, D-056, D-092): random runs of the bundled model, and one
-    # violating run of the mutant that drops the reaping of reported tickets.
+    # violating run of the mutant that drops the reaping of reported work items.
     # Quint exits non-zero on the violation, by design; that exit is tolerated
     # only when the trace file was written.
     dout="$out/bundled_dispatch"
@@ -192,11 +192,11 @@ in
         *) echo "$log" >&2; echo "FAILED: no verdict on $prop in $name" >&2; exit 1 ;;
       esac
     }
-    lmut no_room computingHasTicket 11
+    lmut no_room computingHasWorkItem 11
     lmut no_guard noStaleCount 12
     lmut send_counts attemptsMatchCounts 13
     lmut count_all countsOnlyAttributed 14
-    lmut no_recover computingHasTicket 15
+    lmut no_recover computingHasWorkItem 15
     ntmp="$(mktemp -d)"
     quint run models/compute/dispatch_calc_store.qnt --main=dispatch_calc_store_mutant_no_held_back --step=deepStep \
       --max-steps=40 --max-samples=200 --n-traces=20 --seed=20261202 \
@@ -273,8 +273,8 @@ in
     hmut no_self_fence selfFenceFirst
     hmut timeout_equal_cp selfFenceFirst
     hmut release_on_zero_live releasedOnlyWhenJobEnded
-    hmut duplicate_restart_ticket oneOpenTicket
-    hmut restart_keeps_assign noTicketOnDeadId 3
+    hmut duplicate_restart_work_item oneOpenWorkItem
+    hmut restart_keeps_assign noWorkItemOnDeadId 3
     hmut room_ignores_retired withinArray
     hmut thaw_no_fence noExecOnGoneAfterDue 10
     # Scenario runs (the model's own witnesses): one trace per run of host_supply_tests.

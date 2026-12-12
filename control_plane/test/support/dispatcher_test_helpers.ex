@@ -36,7 +36,7 @@ defmodule Veridian.DispatcherTest.Helpers do
       transport: FakeTransport.transport(transport),
       mode: :manual,
       bundle_size: 2,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 1_000,
       retry_backoff_ms: 1_000,
       retry_backoff_max_ms: 8_000,
@@ -49,7 +49,7 @@ defmodule Veridian.DispatcherTest.Helpers do
   end
 
   def queued_calc_nodes(snap) do
-    for {_id, t} <- snap.core.tickets, t.phase == :queued, do: t.calc_node
+    for {_id, t} <- snap.core.work_items, t.phase == :queued, do: t.calc_node
   end
 
   def valid_spec do
@@ -63,7 +63,7 @@ defmodule Veridian.DispatcherTest.Helpers do
 
   # Test-only: the public enqueue/2 queues computations only. A recomputation is put into
   # the dispatch core directly, as the calculation store's rematerialisation would hand it over.
-  # The ticket carries the recomputation's key, as the calculation store keeps it (D-104).
+  # The work item carries the recomputation's key, as the calculation store keeps it (D-104).
   def inject_recomputation(d, calc, payload) do
     key = Map.get(CalcStore.lookup(calc), :remat_key)
 
@@ -109,15 +109,15 @@ defmodule Veridian.DispatcherTest.Helpers do
     %{d: d, transport: t, clock: c, calc: a}
   end
 
-  def queued_tickets(snap) do
-    for {_id, t} <- snap.core.tickets, t.phase == :queued, do: t
+  def queued_work_items(snap) do
+    for {_id, t} <- snap.core.work_items, t.phase == :queued, do: t
   end
 
   def result_for(calc_id),
     do: Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "result:" <> calc_id.digest))
 
   def queued_ids(snap) do
-    for {id, t} <- snap.core.tickets, t.phase == :queued, do: id
+    for {id, t} <- snap.core.work_items, t.phase == :queued, do: id
   end
 
   # Calculation nodes `from..` bound and dispatched: computing, one attempt each.

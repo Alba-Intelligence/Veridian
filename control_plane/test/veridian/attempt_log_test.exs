@@ -1,7 +1,7 @@
 defmodule Veridian.AttemptLogTest do
   @moduledoc """
   The ComputationAttempt log (D-104; specs 02b, 02c, 02d). Opening an attempt
-  when a ticket is assigned, closing it inside the keyed commit and crash
+  when a work item is assigned, closing it inside the keyed commit and crash
   transactions, and the bounded log excerpt. Unkeyed writes change no attempt.
   """
   use Veridian.DataCase, async: false
@@ -32,7 +32,7 @@ defmodule Veridian.AttemptLogTest do
     steps
   end
 
-  defp ticket(c, purpose, key, worker) do
+  defp work_item(c, purpose, key, worker) do
     %{calc_id: c, purpose: purpose, key: key, worker: worker, environment: @env, started_at: @t0}
   end
 
@@ -50,7 +50,7 @@ defmodule Veridian.AttemptLogTest do
     c = calc(:a)
     [k0] = CalcStore.new_keys(1)
     {:ok, [:ok]} = CalcStore.dispatch_each([{c, k0}])
-    {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k0, "h1/1")])
+    {:ok, [:opened]} = Attempts.open([work_item(c, :computation, k0, "h1/1")])
     {:ok, [:ok]} = CalcStore.commit_bundle([{:succeeded, c, result(:a), k0}])
     {:ok, :ok} = CalcStore.step_done(steps[:a])
     {:ok, :ok} = CalcStore.cool(c)
@@ -59,13 +59,13 @@ defmodule Veridian.AttemptLogTest do
     {c, k0, Ash.get!(Veridian.Store.CalcNode, c.digest).remat_key}
   end
 
-  # A computing calculation node with a current ticket `k1`, and its opened attempt.
+  # A computing calculation node with a current work item `k1`, and its opened attempt.
   defp computing_calc_node(worker \\ "h1/1") do
     bind_calc_nodes([:a])
     c = calc(:a)
     [k1] = CalcStore.new_keys(1)
     {:ok, [:ok]} = CalcStore.dispatch_each([{c, k1}])
-    {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k1, worker)])
+    {:ok, [:opened]} = Attempts.open([work_item(c, :computation, k1, worker)])
     {c, k1}
   end
 
@@ -94,13 +94,13 @@ defmodule Veridian.AttemptLogTest do
   end
 
   describe "opening attempts" do
-    test "a current computation ticket opens one running attempt" do
+    test "a current computation work item opens one running attempt" do
       bind_calc_nodes([:a])
       c = calc(:a)
       [k1] = CalcStore.new_keys(1)
       {:ok, [:ok]} = CalcStore.dispatch_each([{c, k1}])
 
-      assert {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
+      assert {:ok, [:opened]} = Attempts.open([work_item(c, :computation, k1, "h1/1")])
 
       assert [a] = attempts(c)
       assert a.sequence == 0
@@ -117,18 +117,18 @@ defmodule Veridian.AttemptLogTest do
       assert a.reduction_order == "fixed-1"
     end
 
-    test "the same ticket on the same worker again is a replay and inserts nothing" do
+    test "the same work item on the same worker again is a replay and inserts nothing" do
       {c, k1} = computing_calc_node("h1/1")
 
-      assert {:ok, [:replayed]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
+      assert {:ok, [:replayed]} = Attempts.open([work_item(c, :computation, k1, "h1/1")])
 
       assert [%{outcome: :running, sequence: 0}] = attempts(c)
     end
 
-    test "a new worker for the same ticket closes the earlier attempt as requeued" do
+    test "a new worker for the same work item closes the earlier attempt as requeued" do
       {c, k1} = computing_calc_node("h1/1")
 
-      assert {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k1, "h1/2")])
+      assert {:ok, [:opened]} = Attempts.open([work_item(c, :computation, k1, "h1/2")])
 
       assert [first, second] = attempts(c)
       assert first.outcome == :crashed
@@ -139,23 +139,23 @@ defmodule Veridian.AttemptLogTest do
       assert second.outcome == :running
     end
 
-    test "a ticket whose key is not current opens nothing" do
+    test "a work item whose key is not current opens nothing" do
       bind_calc_nodes([:a])
       c = calc(:a)
       [k0, k1] = CalcStore.new_keys(2)
       {:ok, [:ok]} = CalcStore.dispatch_each([{c, k1}])
 
-      assert {:ok, [:stale]} = Attempts.open([ticket(c, :computation, k0, "h1/1")])
+      assert {:ok, [:stale]} = Attempts.open([work_item(c, :computation, k0, "h1/1")])
       assert attempts(c) == []
     end
 
-    test "a recomputation ticket opens when its remat_key is current, and not otherwise" do
+    test "a recomputation work item opens when its remat_key is current, and not otherwise" do
       {c, old_key, rk} = recomputing_calc_node()
 
-      assert {:ok, [:stale]} = Attempts.open([ticket(c, :recomputation, old_key, "h2/1")])
+      assert {:ok, [:stale]} = Attempts.open([work_item(c, :recomputation, old_key, "h2/1")])
       assert [%{purpose: :computation, outcome: :succeeded}] = attempts(c)
 
-      assert {:ok, [:opened]} = Attempts.open([ticket(c, :recomputation, rk, "h2/1")])
+      assert {:ok, [:opened]} = Attempts.open([work_item(c, :recomputation, rk, "h2/1")])
       assert [first, second] = attempts(c)
       assert first.purpose == :computation
       assert second.purpose == :recomputation
@@ -163,7 +163,7 @@ defmodule Veridian.AttemptLogTest do
       assert second.outcome == :running
     end
 
-    test "several tickets open in one call" do
+    test "several work items open in one call" do
       bind_calc_nodes([:a, :b])
       [ca, cb] = [calc(:a), calc(:b)]
       [ka, kb] = CalcStore.new_keys(2)
@@ -171,8 +171,8 @@ defmodule Veridian.AttemptLogTest do
 
       assert {:ok, [:opened, :opened]} =
                Attempts.open([
-                 ticket(ca, :computation, ka, "h1/1"),
-                 ticket(cb, :computation, kb, "h1/2")
+                 work_item(ca, :computation, ka, "h1/1"),
+                 work_item(cb, :computation, kb, "h1/2")
                ])
 
       assert [%{outcome: :running}] = attempts(ca)
@@ -187,8 +187,8 @@ defmodule Veridian.AttemptLogTest do
 
       assert {:error, :unknown_calc_node} =
                Attempts.open([
-                 ticket(c, :computation, k1, "h1/1"),
-                 ticket(calc(:missing), :computation, 99, "h1/2")
+                 work_item(c, :computation, k1, "h1/1"),
+                 work_item(calc(:missing), :computation, 99, "h1/2")
                ])
 
       assert attempts(c) == []
@@ -199,8 +199,8 @@ defmodule Veridian.AttemptLogTest do
 
       assert {:error, :duplicate_calc_node} =
                Attempts.open([
-                 ticket(c, :computation, k1, "h1/2"),
-                 ticket(c, :computation, k1, "h1/3")
+                 work_item(c, :computation, k1, "h1/2"),
+                 work_item(c, :computation, k1, "h1/3")
                ])
 
       assert [%{worker: "h1/1", outcome: :running}] = attempts(c)
@@ -213,8 +213,8 @@ defmodule Veridian.AttemptLogTest do
       {:ok, [:ok]} = CalcStore.dispatch_each([{c, k1}])
       before = CalcStore.snapshot()
 
-      {:ok, [:opened]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
-      {:ok, [:replayed]} = Attempts.open([ticket(c, :computation, k1, "h1/1")])
+      {:ok, [:opened]} = Attempts.open([work_item(c, :computation, k1, "h1/1")])
+      {:ok, [:replayed]} = Attempts.open([work_item(c, :computation, k1, "h1/1")])
 
       assert CalcStore.snapshot() == before
     end
@@ -322,7 +322,7 @@ defmodule Veridian.AttemptLogTest do
 
     test "a matching recomputation closes its attempt as succeeded" do
       {c, _k0, rk} = recomputing_calc_node()
-      {:ok, [:opened]} = Attempts.open([ticket(c, :recomputation, rk, "h2/1")])
+      {:ok, [:opened]} = Attempts.open([work_item(c, :recomputation, rk, "h2/1")])
 
       assert {:ok, [:ok]} = CalcStore.commit_bundle([{:recomputed, c, result(:a), rk}])
 
@@ -332,7 +332,7 @@ defmodule Veridian.AttemptLogTest do
 
     test "a different recomputation hash closes its attempt as mismatched with the observed hash" do
       {c, _k0, rk} = recomputing_calc_node()
-      {:ok, [:opened]} = Attempts.open([ticket(c, :recomputation, rk, "h2/1")])
+      {:ok, [:opened]} = Attempts.open([work_item(c, :recomputation, rk, "h2/1")])
 
       assert {:ok, [:ok]} = CalcStore.commit_bundle([{:recomputed, c, result(:other), rk}])
 
@@ -342,7 +342,7 @@ defmodule Veridian.AttemptLogTest do
 
     test "a lost recomputation closes its attempt as crashed" do
       {c, _k0, rk} = recomputing_calc_node()
-      {:ok, [:opened]} = Attempts.open([ticket(c, :recomputation, rk, "h2/1")])
+      {:ok, [:opened]} = Attempts.open([work_item(c, :recomputation, rk, "h2/1")])
       [rk2] = CalcStore.new_keys(1)
 
       assert {:ok, [_]} =

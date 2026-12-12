@@ -44,7 +44,7 @@ scenario_register. host_supply, dispatch_calc_store and calc_store_fence build t
 universes with a builder in a `pure val`, so the invariant would be a tautology
 there and is not added.
 
-"None" is a named negative constant: `NO_HOST`, `NO_ALLOC`, `NO_TICKET`, `NO_CALC_NODE`,
+"None" is a named negative constant: `NO_HOST`, `NO_ALLOC`, `NO_WORK_ITEM`, `NO_CALC_NODE`,
 `NO_KEY` (all -1, entities.qnt) and `NO_RESULT` (calc_graph, -1). Zero is never
 "none". A first id is tested through `firstId`, `isFirst(id)` or `lastOf(count)`.
 Counts, attempts, epochs, times and fault-selector rolls are not ids; a line that
@@ -60,7 +60,7 @@ untagged: `.to(` outside `entities.qnt`; literal int `Set` for a registered
 universe, typed or not; `.get(0)`; tuple key `((0, ...))`; Map key `Map(0 ->`,
 `, 0 ->` or a line starting `0 ->`; record field `name: 0|1`; comparison
 `id ==|!=|>=|<=|<|> 0|1` and the mirrored `0|1 op id`. Id-like names: `n h w calcNode
-host alloc ticket t req r release version id key rel tid rid`, plus any camelCase
+host alloc workItem wi t req r release version id key rel tid rid`, plus any camelCase
 name ending in `Id` or `Key`. A grep error (status 2) fails the gate; no match
 (status 1) is normal. Its self-test has one negative control per rule class, each
 of which must be rejected with status 1, and a clean line with a comment and a tag
@@ -77,11 +77,11 @@ content (input versions, result hashes), not ids, and keep their values.
 `DAYS` in pnl_explain is calendar time and keeps its literal range.
 
 `bundled_dispatch.qnt` models bundled dispatch of spec 07 (D-044, D-045):
-tickets, workers, results in flight, heartbeat loss declaration (including a
+work items, workers, results in flight, heartbeat loss declaration (including a
 false timeout), process death and one calculation store transaction per bundle. A stop
-counts an attempt only against its attributed ticket (D-094): on a host loss the running ticket, and nobody
-when nothing started; on a process exit the running ticket, or when nothing
-started the ticket due next. Every other held ticket is requeued uncounted. A
+counts an attempt only against its attributed work item (D-094): on a host loss the running work item, and nobody
+when nothing started; on a process exit the running work item, or when nothing
+started the work item due next. Every other held work item is requeued uncounted. A
 process exit is announced to the control plane at once (`procDies` is
 WorkerExited); a heartbeat loss (`declareLost`) can still follow a live process.
 Fault budget: a process exit spends two faults (the dead process and the lost
@@ -99,28 +99,28 @@ size, cache eviction, host loss (open questions in spec 02e).
 
 `dispatch_calc_store.qnt` splits the dispatch of spec 07d from the calculation store
 of spec 02b: the calculation store (calculation node state, dispatch count, calculation nodes held back for
-capacity) and the dispatcher (bounded queue, workers, bundles, timeouts).
+capacity) and the dispatcher (bounded work queue, workers, bundles, timeouts).
 Instance `dispatch_calc_store` is the behaviour; `dispatch_calc_store_mutant_no_room`,
 `_no_guard`, `_send_counts`, `_no_held_back` and `_count_all` are negative
-controls. A process exit (`workerExits`) counts an attempt only against its attributed ticket (the running
-ticket, or the ticket due next when nothing started); a host loss (`hostLost`)
-counts an attempt against the running ticket only, and nobody when nothing started. Every other
-held ticket is requeued uncounted (`countsOnlyAttributed`, mutant `count_all`).
+controls. A process exit (`workerExits`) counts an attempt only against its attributed work item (the running
+work item, or the work item due next when nothing started); a host loss (`hostLost`)
+counts an attempt against the running work item only, and nobody when nothing started. Every other
+held work item is requeued uncounted (`countsOnlyAttributed`, mutant `count_all`).
 Size: 3
-calculation nodes, 2 workers, bundle of 2, queue capacity 1, 2 dispatches per calculation node. Not
+calculation nodes, 2 workers, bundle of 2, work queue capacity 1, 2 dispatches per calculation node. Not
 modelled: time, priorities, builds, memo hits, recycling, purged payloads. The
 witnesses use `--step=deepStep` (rarer faults): with `step`, random runs lose
 both workers before the graph settles. Each action is one event of the code: taking a bundle
 also releases the held-back calculation nodes that now fit (HeldBackCalculationNodeDispatched); the
-last report of a bundle also commits it; a count requeues the ticket in the
+last report of a bundle also commits it; a count requeues the work item in the
 same step; a timeout retry is cleared by progress (code: forget_timeouts).
 Not modelled: a failed release write (the code retries it; a unit test covers
 it). A control-plane restart (`cpRestart`, one per run) is one atomic event:
-every ticket, held-back calculation node, worker timer and retry is dropped, every worker is
+every work item, held-back calculation node, worker timer and retry is dropped, every worker is
 a new idle process, and the calculation store is kept. With `RECOVER` every computing calculation node
 is queued again, uncounted: attempts unchanged, no start assumed, capacity
 bypassed (as for a retry). Mutant `no_recover` leaves the computing calculation nodes with no
-ticket (`computingHasTicket`). Bug g, a crash committed in the calculation store whose
+work item (`computingHasWorkItem`). Bug g, a crash committed in the calculation store whose
 requeue was lost, is now reachable as crash-then-cpRestart (`crashThenRestartTest`);
 the double count after a lost commit reply is modelled in `calc_store_fence.qnt`. A
 restart also re-offers held-back calculation nodes, so it is a second release route:
@@ -131,16 +131,16 @@ alone is also violated by runs that never hold a calculation node back.
 
 `calc_store_fence.qnt` models idempotent calculation store writes (D-104, specs 02b, 07d): a
 write may commit while its reply is lost, and the dispatcher retries it. Each
-ticket has a fencing key, unique for ever; the calculation node keeps its current one. A
+work item has a fencing key, unique for ever; the calculation node keeps its current one. A
 write with the current key applies; a retry of a committed write answers
 replayed and changes nothing; any other is stale, and the dispatcher follows the
 calculation store. Writes: release (first dispatch), the crash write of a process exit or a
-timeout (it carries the next ticket's key), the commit; each answered, committed
+timeout (it carries the next work item's key), the commit; each answered, committed
 with the reply lost, or not committed with the reply lost. Also: retry, the drop
 of a timeout retry by progress, one restart, and a worker that exits after its
-report while the commit is in doubt (`reportedWorkerExits`, D-106: the ticket
+report while the commit is in doubt (`reportedWorkerExits`, D-106: the work item
 follows the calculation store, no write). A process exit reuses a pending crash write of
-its ticket. Instance `calc_store_fence` is the
+its work item. Instance `calc_store_fence` is the
 behaviour; `calc_store_fence_mutant_no_fence` ignores the keys and must violate
 `countedOncePerKey` and fail `lostCrashReplyTest` and `lateSuccessTest`.
 Witnesses: `notReplayed`, `notStaleDiscarded`, `notAllSettled`. Size: 2 calculation nodes, 2
@@ -160,8 +160,8 @@ Instance `host_supply` is the behaviour. Each
 gate names: `accept_gone_heartbeat` (`goneNeverServes`, `oldRunNeverServes`),
 `no_self_fence` and `timeout_equal_cp` (`selfFenceFirst`),
 `release_on_zero_live` (`releasedOnlyWhenJobEnded`),
-`duplicate_restart_ticket` (`oneOpenTicket`), `restart_keeps_assign`
-(`noTicketOnDeadId`), `room_ignores_retired` (`withinArray`), `thaw_no_fence`
+`duplicate_restart_work_item` (`oneOpenWorkItem`), `restart_keeps_assign`
+(`noWorkItemOnDeadId`), `room_ignores_retired` (`withinArray`), `thaw_no_fence`
 (`noExecOnGoneAfterDue`). `retired_guard` (the retired guard on a self-fence,
 D-114 resume) is caught by the scenario `resumedRetiredStopsFirstTest`; random
 runs do not reach it. `presence_gated_fence`, `lost_frees_retiring` and
@@ -177,14 +177,14 @@ previous run that fences itself at the restart (its connection drops) never
 contacts the control plane again, so nothing declares it gone and its place
 stays taken; a restart can then leave an allocation with no free place until the
 grid ends the job. Size: 5 host ids,
-2 allocations (one host; an array of two), 2 tickets, one restart. Not modelled:
+2 allocations (one host; an array of two), 2 work items, one restart. Not modelled:
 more than one worker per host, bundles, priorities, memory, walltime, EOD
 alerts, delays (in-flight messages have no bound), counts and attempts (see
-`calc_store_fence.qnt`). Simplifications: the CP's ticket key is the calculation store key; a
+`calc_store_fence.qnt`). Simplifications: the CP's work item key is the calculation store key; a
 frozen host is fenced by its no-reply timer (its supervisor is not frozen); a
-fence order and a connection loss are obeyed by a running host only. Tickets are
-a set of `{t, h, k}` (h = -1 while queued), so a calculation node's open tickets are counted;
-a set cannot hold two tickets with the same key, so `duplicate_restart_ticket`
+fence order and a connection loss are obeyed by a running host only. Work items are
+a set of `{t, h, k}` (h = -1 while queued), so a calculation node's open work items are counted;
+a set cannot hold two work items with the same key, so `duplicate_restart_work_item`
 mints a fresh key. `noAcceptFromDead` restates the accept guard; the
 `accept_gone_heartbeat` control does not violate it, so it has no control.
 
@@ -211,19 +211,19 @@ presence, recycling.
 | `dispatch_mutant_no_reap` (negative control, not behaviour) | holds | **violated** | not checked |
 
 `safety` is: a worker never holds more than the bundle size, a completed calculation node
-stays complete, a calculation node is committed at most once, and an assigned ticket always
+stays complete, a calculation node is committed at most once, and an assigned work item always
 belongs to a worker not declared lost.
 
 **Finding, resolved (D-056).** The first version of spec 07 said a worker's
-death crashes only the tickets it still holds, while `BatchedCalcStoreWrite`
+death crashes only the work items it still holds, while `BatchedCalcStoreWrite`
 records a bundle's completions in one transaction after the last report. If the
 host was declared lost between the first report and the commit (a real death,
 or a false heartbeat timeout), the reported calculation nodes were neither held nor
 committed and stayed reported for ever. Shortest case found: bundle {0, 1};
 calculation node 1 reported; host declared lost before calculation node 0 is reported.
 
-Spec 07 now keeps a reported result on its ticket until the bundle commits, and
-a lost worker's reported-but-uncommitted tickets are crashed like the held ones
+Spec 07 now keeps a reported result on its work item until the bundle commits, and
+a lost worker's reported-but-uncommitted work items are crashed like the held ones
 (the graph retries; recomputation is cheap by memo, and a late result from the
 lost worker is ignored). `dispatch_mutant_no_reap` is the old behaviour kept as
 a negative control: the gate requires it to violate `noOrphanedReport`.
@@ -312,7 +312,7 @@ result, so their B steps meet in one calculation node. Covered: binding a ready 
 calculation node, memo hit, attach to an in-flight calculation node, purged payload, failed calculation node),
 dispatch, success, crash and retry, rejection, payload ageing and
 rematerialisation, ringfenced step failure, cancellation. Not covered: planning
-and expansion, bitemporal resolution, data classes, queue capacity, wall-clock
+and expansion, bitemporal resolution, data classes, work queue capacity, wall-clock
 time (a timeout is a crash, ageing is nondeterministic), the worker protocol
 (see `bundled_dispatch.qnt`). Every action is one atomic calculation store step: the unique
 calc_id and the conditional state change happen in one transaction, a

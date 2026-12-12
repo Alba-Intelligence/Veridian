@@ -30,7 +30,7 @@ defmodule Veridian.DispatchReplayTest do
     end
   end
 
-  # Scenario traces count too: random runs may never time out a started ticket.
+  # Scenario traces count too: random runs may never time out a started work item.
   test "the committed traces reach every action of the model" do
     named = Enum.flat_map(Traces.dispatch_traces(), &Replay.named(DispatchAdapter, &1))
     inferred = Enum.flat_map(Traces.dispatch_scenarios(), &Replay.inferred(DispatchAdapter, &1))
@@ -51,21 +51,21 @@ defmodule Veridian.DispatchReplayTest do
     assert length(Traces.dispatch_scenarios()) == 7, "run veridian-traces"
   end
 
-  # A process exit counts an attempt against the running ticket only: the unattributed ticket is requeued.
-  test "the scenario where a worker exits with a running ticket counts an attempt only against that ticket" do
+  # A process exit counts an attempt against the running work item only: the unattributed work item is requeued.
+  test "the scenario where a worker exits with a running work item counts an attempt only against that work item" do
     actions = Replay.inferred(DispatchAdapter, scenario!("exitRunningTest"))
     assert "procDies" in actions and "receiveStarted" in actions
   end
 
-  test "the scenario where a worker exits with nothing started counts an attempt against the ticket due next" do
+  test "the scenario where a worker exits with nothing started counts an attempt against the work item due next" do
     actions = Replay.inferred(DispatchAdapter, scenario!("exitNothingStartedTest"))
     assert "procDies" in actions
   end
 
-  # A host loss with a running ticket counts that ticket only.
+  # A host loss with a running work item counts that work item only.
   # The inference names a host loss and a compute timeout alike when they leave the
   # same state (see DispatchAdapter.candidates/0), so either name is the same run.
-  test "the scenario where a host is lost with a running ticket counts an attempt only against that ticket" do
+  test "the scenario where a host is lost with a running work item counts an attempt only against that work item" do
     actions = Replay.inferred(DispatchAdapter, scenario!("lossRunningTest"))
     assert "declareLost" in actions or "computeTimeout" in actions
     assert "receiveStarted" in actions
@@ -91,12 +91,12 @@ defmodule Veridian.DispatchReplayTest do
     assert "startTimeout" in actions
   end
 
-  test "the mutant trace (no reaping of reported tickets) diverges from the code" do
+  test "the mutant trace (no reaping of reported work items) diverges from the code" do
     [trace] = Traces.dispatch_mutant_traces()
     error = assert_raise ExUnit.AssertionError, fn -> Replay.named(DispatchAdapter, trace) end
     # It parts from the code where a worker stops, not for some other reason. The
     # four worker-stop actions all go through stopWith and hit, which requeues
-    # reported tickets only when REAP_UNCOMMITTED is true (the system), so the
+    # reported work items only when REAP_UNCOMMITTED is true (the system), so the
     # mutant's first divergence can be any of them (bundled_dispatch.qnt:90, :243).
     assert error.message =~ ~r/\((declareLost|computeTimeout|startTimeout|procDies)\)/
   end

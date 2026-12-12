@@ -29,7 +29,7 @@ defmodule Veridian.Test.HostSupplyAdapter do
   Compared after every step: `Veridian.Test.HostSupplyViews` (presence, loss
   class, process, last heartbeat and reply, time, unclaimed losses).
 
-  Not compared, and not replayed: tickets, counts, accepts and executions
+  Not compared, and not replayed: work items, counts, accepts and executions
   (the dispatcher, WP8), allocations and places (WP8). The actions that perform
   only those are `not_replayable/0`; a replay skips them, counted, and stops
   (cut) at the first one that changes what is compared.
@@ -53,13 +53,13 @@ defmodule Veridian.Test.HostSupplyAdapter do
 
   @replayable ~w(join ready heartbeat receiveHb receiveAck selfFenceNoReply
                  selfFenceOnLoss partition heal freeze thaw tick cpRestart graceEnds)
-  @not_replayable ~w(assignTicket cpSeesDisconnect grant hostDown jobEnds leave
+  @not_replayable ~w(assignWorkItem cpSeesDisconnect grant hostDown jobEnds leave
                      readyStale refuse releaseRetired report retire submit)
   @params %{
     "join" => [:h, :a],
     "receiveHb" => [:m],
     "receiveAck" => [:n],
-    "assignTicket" => [:t, :h],
+    "assignWorkItem" => [:t, :h],
     "tick" => [],
     "cpRestart" => [],
     "graceEnds" => []
@@ -68,7 +68,7 @@ defmodule Veridian.Test.HostSupplyAdapter do
   @doc "The actions the replay performs."
   def replayable, do: @replayable
 
-  @doc "The model actions the replay does not perform (tickets, allocations, per-host node loss)."
+  @doc "The model actions the replay does not perform (work items, allocations, per-host node loss)."
   def not_replayable, do: @not_replayable
 
   @doc """

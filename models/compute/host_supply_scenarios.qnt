@@ -33,18 +33,18 @@ run selfFenceRejoinsAtOnceTest =
 
 // A restart leaves the old host of the previous run, undeclared; its heartbeat, once
 // the link is back, declares it gone (previous_run) and fences it (D-115); the
-// ticket reruns elsewhere.
+// work item reruns elsewhere.
 run restartFencesHostTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
-    .then(assignTicket(0, 0))
+    .then(assignWorkItem(0, 0))
     .then(cpRestart).then(heal(0)).then(heartbeat(0))
     .then(receiveHb({ h: firstId, sent: 0 }))
     .expect(proc.get(firstId) == HFenced and ghost.fenced and proc.get(1) == HRunning and hAlloc.get(1) == 0
       and cpPres.get(1) == PJoining and safety)
     .then(ready(1))
-    .then(assignTicket(0, 1)).then(report(1, 0, 0))
+    .then(assignWorkItem(0, 1)).then(report(1, 0, 0))
     .expect(accepts.get(firstId) == 1 and status.get(firstId) == LComplete and safety)
 
 // A host that scaled in and left keeps its place as retired: nothing rejoins.
@@ -66,20 +66,20 @@ run retiringLostStaysDownTest =
     .expect(leftBecause.get(firstId) == "retired" and not(roomFor(firstId)) and safety)
 
 // A late report is refused: the paused host is declared lost while frozen (the tick
-// to 5), and on resuming it fences itself before any other step (D-114); the ticket
+// to 5), and on resuming it fences itself before any other step (D-114); the work item
 // is accepted once, from the new host.
 run lateReportRejectedTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
-    .then(assignTicket(0, 0)).then(freeze(0))
+    .then(assignWorkItem(0, 0)).then(freeze(0))
     .then(tick).then(tick).then(tick).then(tick).then(tick)
-    .expect(not(thawAllowed(firstId)) and tix.exists(x => x.t == firstId and x.h == NO_HOST and x.k == 2) and accepts.get(firstId) == 0 and safety)
+    .expect(not(thawAllowed(firstId)) and workItems.exists(x => x.t == firstId and x.h == NO_HOST and x.k == 2) and accepts.get(firstId) == 0 and safety)
     .then(thaw(0))
     .expect(proc.get(firstId) == HFenced and accepts.get(firstId) == 0 and proc.get(1) == HRunning
       and hAlloc.get(1) == 0 and safety)
     .then(ready(1))
-    .then(assignTicket(0, 1)).then(report(1, 0, 2))
+    .then(assignWorkItem(0, 1)).then(report(1, 0, 2))
     .expect(accepts.get(firstId) == 1 and status.get(firstId) == LComplete and safety)
 
 
@@ -132,12 +132,12 @@ run resumedDueStopsFirstTest =
     .expect(proc.get(firstId) == HFenced and safety)
 
 // D-114 (1): a lost host that resumes stops itself before any other step: its
-// ticket is already re-queued, so the worker it still holds must not run on.
+// work item is already re-queued, so the worker it still holds must not run on.
 run resumedLostStopsFirstTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
-    .then(assignTicket(0, 0)).then(freeze(0))
+    .then(assignWorkItem(0, 0)).then(freeze(0))
     .then(partition(0)).then(cpSeesDisconnect(0))
     .then(thaw(0))
     .expect(proc.get(firstId) == HFenced and not(execs.exists(e => e.h == firstId)) and safety)
@@ -148,7 +148,7 @@ run resumedRetiredStopsFirstTest =
   init
     .then(submit(0)).then(grant(0))
     .then(join(0, 0)).then(ready(0))
-    .then(assignTicket(0, 0)).then(retire(0))
+    .then(assignWorkItem(0, 0)).then(retire(0))
     .then(freeze(0)).then(partition(0)).then(cpSeesDisconnect(0))
     .then(thaw(0))
     .expect(proc.get(firstId) == HFenced and not(execs.exists(e => e.h == firstId)) and safety)

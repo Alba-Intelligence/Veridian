@@ -195,6 +195,47 @@ defmodule Veridian.CalcStoreFenceTest do
     end
   end
 
+  describe "failure rules (spec 02b)" do
+    # obligation: rule-failure.ComputationRejects.2
+    test "a rejection with a replaced key changes nothing" do
+      bind_calc_nodes([:a])
+      c = calc(:a)
+      [k1, k2] = CalcStore.new_keys(2)
+
+      assert {:ok, [:ok]} = CalcStore.dispatch_each([{c, k1}])
+      assert {:ok, [:ok]} = CalcStore.crash_bundle([{:computation, c, k1, k2}])
+      assert {:ok, [:ok]} = CalcStore.dispatch_each([{c, k2}])
+      attempts = row(c).attempts
+
+      assert {:ok, [{:stale, :computing}]} = CalcStore.commit_bundle([{:rejected, c, k1}])
+
+      row = row(c)
+      assert row.status == :computing
+      assert row.attempts == attempts
+      assert row.dispatch_key == k2
+    end
+
+    # obligation: rule-failure.ComputationCrashes.1
+    test "a crash with the current key on a complete calculation node changes nothing" do
+      bind_calc_nodes([:a])
+      c = calc(:a)
+      [k, k2] = CalcStore.new_keys(2)
+
+      assert {:ok, [:ok]} = CalcStore.dispatch_each([{c, k}])
+      assert {:ok, [:ok]} = CalcStore.commit_bundle([{:succeeded, c, result(:a), k}])
+      before = row(c)
+      assert before.status == :complete
+
+      assert {:ok, [reply]} = CalcStore.crash_bundle([{:computation, c, k, k2}])
+      refute reply == :requeue
+
+      row = row(c)
+      assert row.status == :complete
+      assert row.result_digest == before.result_digest
+      assert row.attempts == before.attempts
+    end
+  end
+
   describe "recomputation crash" do
     test "a replayed recomputation crash does not count a second attempt" do
       steps = bind_calc_nodes([:a])
@@ -225,7 +266,7 @@ defmodule Veridian.CalcStoreFenceTest do
 
   describe "stale recomputation answer (D-104)" do
     # A complete, purged calculation node whose recomputation is in flight. Returns the key of
-    # the replaced (stale) ticket.
+    # the replaced (stale) work item.
     defp recomputing_calc_node do
       steps = bind_calc_nodes([:a])
       c = calc(:a)

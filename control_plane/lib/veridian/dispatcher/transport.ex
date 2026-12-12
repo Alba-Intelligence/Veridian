@@ -11,7 +11,7 @@ defmodule Veridian.Dispatcher.Transport do
 
   @type handle :: term()
   @type worker_ref :: term()
-  @type job :: %{ticket_id: term(), calc_id: term(), purpose: atom(), payload: term()}
+  @type job :: %{work_item_id: term(), calc_id: term(), purpose: atom(), payload: term()}
   @type t :: {module(), handle()}
 
   @callback send_bundle(handle(), worker_ref(), [job()]) :: :ok | {:error, term()}

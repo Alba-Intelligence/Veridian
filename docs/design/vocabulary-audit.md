@@ -12,8 +12,8 @@ traces and the Elixir adapter, so each group below is a decision.
 | Term (file) | Misread as | Means here | Proposal |
 |---|---|---|---|
 | charge, charged, overCharged, REFUND_BYSTANDERS (dispatch models) | a fee, a billing error, money returned | one counted attempt against a retry budget | Done: "counted attempt" (`count`, `counted`, `overCounted`); `COUNT_ONLY_ATTRIBUTED` (the handoff table name; this row's earlier `UNCOUNTED_BYSTANDERS` was not used) |
-| culprit, blamed, bystander | blame language in an audit setting | the ticket a stop is attributed to; tickets not attributed | Done: "attributed ticket", "unattributed ticket" (`attributedStops` for the ghost counter) |
-| ticket | a trade ticket | one queued unit of work for one calculation | "work item" |
+| culprit, blamed, bystander | blame language in an audit setting | the work item a stop is attributed to; work items not attributed | Done: "attributed work item", "unattributed work item" (was "attributed ticket"; `attributedStops` for the ghost counter) |
+| work item (was ticket) | a trade ticket | one queued unit of work for one calculation | Done: "work item" |
 | node | a cluster machine (host_supply) or a lattice node | a calculation (graph vertex) | "calculation node" on first use; "host" for machines |
 | release (3 meanings) | let go | first-dispatch calculation store write; allocation give-back; configuration release | `dispatch_write`; "give back the allocation"; keep for configuration release |
 | allocation, EOD array | capital allocation | a compute reservation on the grid; an end-of-day batch array | "compute allocation (grid job)"; "end-of-day batch array" |
@@ -67,6 +67,6 @@ as a CPU core to devops; "ring" as a kernel ring (devops) or a bank ring-fence
 
 ## 5. Not vocabulary but found on the way
 
-- Done (glossary in vocabulary.md): `count`, `attributed ticket`, `unattributed ticket`. The attribution rule is itself undefined for a reviewer who is not a dispatcher author; needs a worked example in the `Vocabulary:` block.
+- Done (glossary in vocabulary.md): `count`, `attributed work item` (was `attributed ticket`), `unattributed work item`. The attribution rule is itself undefined for a reviewer who is not a dispatcher author; needs a worked example in the `Vocabulary:` block.
 - "bug g" in `dispatch_calc_store.qnt` header points to a list not in the files.
 - "purged payload" and "fan-in fallback" are used without definition.

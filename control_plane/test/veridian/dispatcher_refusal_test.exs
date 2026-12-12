@@ -4,9 +4,9 @@ defmodule Veridian.DispatcherRefusalTest do
   #      (:duplicate_calc_node, :unknown_calc_node, :malformed_item) is answered for the
   #      whole call, and a retry of it sends the calculation nodes one at a time.
   #   2. A lost host frees the log text kept for its workers, and a rejected
-  #      ticket with no key frees its own.
+  #      work item with no key frees its own.
   #   3. A start or compute timeout whose crash write may have committed, then a
-  #      lost worker: the ticket is requeued with the key the calculation store keeps (its
+  #      lost worker: the work item is requeued with the key the calculation store keeps (its
   #      crash write is re-sent with the same keys), never with a replaced key.
   use Veridian.DataCase, async: false
 
@@ -93,7 +93,7 @@ defmodule Veridian.DispatcherRefusalTest do
       calc_store: calc_store,
       mode: :manual,
       bundle_size: 1,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 60_000,
       compute_timeout_ms: 5_000,
       retry_backoff_ms: 1_000,
@@ -110,22 +110,22 @@ defmodule Veridian.DispatcherRefusalTest do
   defp calc_node_of(c), do: CalcStore.lookup(c)
   defp dispatch_key(c), do: Map.get(calc_node_of(c), :dispatch_key)
 
-  defp tickets_of(d, c) do
-    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.calc_node == c, do: t
+  defp work_items_of(d, c) do
+    for {_id, t} <- Dispatcher.snapshot(d).core.work_items, t.calc_node == c, do: t
   end
 
-  # Each computing calculation node has exactly one ticket, with the calculation node's current key.
-  defp assert_one_ticket_each(d, calcs) do
+  # Each computing calculation node has exactly one work item, with the calculation node's current key.
+  defp assert_one_work_item_each(d, calcs) do
     for c <- calcs do
       case calc_node_of(c) do
         %{status: :computing} = n ->
-          assert [t] = tickets_of(d, c),
-                 "calculation node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
+          assert [t] = work_items_of(d, c),
+                 "calculation node #{c.digest} computing with #{length(work_items_of(d, c))} work items"
 
           assert t.key == Map.get(n, :dispatch_key)
 
         _ ->
-          assert tickets_of(d, c) == []
+          assert work_items_of(d, c) == []
       end
     end
   end
@@ -163,11 +163,11 @@ defmodule Veridian.DispatcherRefusalTest do
       snap = Dispatcher.snapshot(d)
       assert snap.retries == %{} and snap.failures == %{}
       assert calc_node_of(a).status == :pending and calc_node_of(b).status == :pending
-      assert tickets_of(d, a) == [] and tickets_of(d, b) == []
+      assert work_items_of(d, a) == [] and work_items_of(d, b) == []
 
       # The valid calculation nodes are accepted by a later call, with fresh keys.
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
-      assert_one_ticket_each(d, [a, b])
+      assert_one_work_item_each(d, [a, b])
     end
 
     test "an unknown calculation node refuses the whole call" do
@@ -178,7 +178,7 @@ defmodule Veridian.DispatcherRefusalTest do
                Dispatcher.enqueue(d, [{a, 0}, {calc(900), 0}])
 
       assert calc_node_of(a).status == :pending
-      assert tickets_of(d, a) == []
+      assert work_items_of(d, a) == []
       assert Dispatcher.snapshot(d).retries == %{}
     end
 
@@ -190,7 +190,7 @@ defmodule Veridian.DispatcherRefusalTest do
       assert {:error, {:not_accepted, :malformed_item}} =
                Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
-      assert calc_node_of(a).status == :pending and tickets_of(d, a) == []
+      assert calc_node_of(a).status == :pending and work_items_of(d, a) == []
       assert Dispatcher.snapshot(d).retries == %{}
     end
 
@@ -206,9 +206,9 @@ defmodule Veridian.DispatcherRefusalTest do
       RefusingCalcStore.refuse(b, :unknown_calc_node)
       advance(d, c, 1_000)
 
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
       assert calc_node_of(b).status == :pending
-      assert tickets_of(d, b) == []
+      assert work_items_of(d, b) == []
       assert_received {:alert, {:calc_store_refused, ^b, :unknown_calc_node}}
       snap = Dispatcher.snapshot(d)
       assert snap.retries == %{} and snap.failures == %{}
@@ -216,8 +216,8 @@ defmodule Veridian.DispatcherRefusalTest do
   end
 
   describe "a refused release of held-back items (D-105)" do
-    test "a refused held item does not block the queue behind it" do
-      %{d: d} = start_dispatcher(RefusingCalcStore, queue_capacity: 1)
+    test "a refused held item does not block the work queue behind it" do
+      %{d: d} = start_dispatcher(RefusingCalcStore, work_queue_capacity: 1)
       [a, b, c_] = pending_calc_nodes(1, 3)
 
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -229,14 +229,14 @@ defmodule Veridian.DispatcherRefusalTest do
       assert {:ok, [_]} = Dispatcher.assign(d, :w1)
 
       assert calc_node_of(c_).status == :computing
-      assert_one_ticket_each(d, [a, c_])
+      assert_one_work_item_each(d, [a, c_])
       assert calc_node_of(b).status == :pending
       assert Dispatcher.snapshot(d).held_back == []
       assert_received {:alert, {:calc_store_refused, ^b, :malformed_item}}
     end
 
     test "a calculation node held twice is sent once in one release" do
-      %{d: d} = start_dispatcher(RefusingCalcStore, queue_capacity: 1)
+      %{d: d} = start_dispatcher(RefusingCalcStore, work_queue_capacity: 1)
       [a, b] = pending_calc_nodes(1, 2)
 
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -250,11 +250,11 @@ defmodule Veridian.DispatcherRefusalTest do
       snap = Dispatcher.snapshot(d)
       assert snap.held_back == [] and snap.retries == %{}
       assert calc_node_of(b).attempts == 1
-      assert_one_ticket_each(d, [b])
+      assert_one_work_item_each(d, [b])
     end
   end
 
-  describe "lost workers and rejected tickets free their log text (D-104)" do
+  describe "lost workers and rejected work items free their log text (D-104)" do
     test "a lost host frees the log text kept for its workers" do
       %{d: d} = start_dispatcher(LostReplyCalcStore)
       [a] = pending_calc_nodes(1, 1)
@@ -271,14 +271,14 @@ defmodule Veridian.DispatcherRefusalTest do
       refute Enum.any?(Map.keys(logs), fn {w, _} -> w == :w1 end)
     end
 
-    test "a rejected ticket with no key frees its kept log text" do
+    test "a rejected work item with no key frees its kept log text" do
       [a] = pending_calc_nodes(1, 1)
       {:ok, _} = CalcStore.dispatch(a)
       assert dispatch_key(a) == nil
 
       # Recovery queues the calculation node with no key; the rejection is reported.
       %{d: d} = start_dispatcher(RefusingCalcStore, recover: true, recipe: recipe())
-      assert [%{key: nil}] = tickets_of(d, a)
+      assert [%{key: nil}] = work_items_of(d, a)
       ready(d, :w1)
       assert {:ok, [ta]} = Dispatcher.assign(d, :w1)
       Dispatcher.report_started(d, :w1, ta)
@@ -295,7 +295,7 @@ defmodule Veridian.DispatcherRefusalTest do
   end
 
   describe "a lost worker with a timeout crash write still pending (D-104)" do
-    test "start timeout, lost reply, then the host is lost: the ticket keeps the calculation store's key" do
+    test "start timeout, lost reply, then the host is lost: the work item keeps the calculation store's key" do
       %{d: d, clock: c} = start_dispatcher(LostReplyCalcStore)
       [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -314,13 +314,13 @@ defmodule Veridian.DispatcherRefusalTest do
       Dispatcher.workers_lost(d, "host-1", [:w1], "host lost")
       _ = Dispatcher.snapshot(d)
 
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert calc_node_of(a).attempts == 2
       assert Dispatcher.snapshot(d).retries == %{}
 
-      # The requeued ticket is the one assigned, and it commits with K2.
+      # The requeued work item is the one assigned, and it commits with K2.
       ready(d, :w2)
       assert {:ok, [tb]} = Dispatcher.assign(d, :w2)
       Dispatcher.report_started(d, :w2, tb)
@@ -349,11 +349,11 @@ defmodule Veridian.DispatcherRefusalTest do
       assert %{status: :computing, attempts: 2} = calc_node_of(a)
       k2 = dispatch_key(a)
       assert k2 != k1
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
     end
 
-    test "compute timeout, lost reply, then the host is lost: one ticket with the calculation store's key" do
+    test "compute timeout, lost reply, then the host is lost: one work item with the calculation store's key" do
       %{d: d, clock: c} = start_dispatcher(LostReplyCalcStore)
       [a] = pending_calc_nodes(1, 1)
       {_ta, k1} = running(d, a, :w1)
@@ -367,8 +367,8 @@ defmodule Veridian.DispatcherRefusalTest do
       Dispatcher.workers_lost(d, "host-1", [:w1], "host lost")
       _ = Dispatcher.snapshot(d)
 
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert calc_node_of(a).attempts == 2
       assert Dispatcher.snapshot(d).retries == %{}

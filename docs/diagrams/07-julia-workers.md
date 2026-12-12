@@ -24,7 +24,7 @@ stateDiagram-v2
     stopped --> [*]
 ```
 
-## JobTicket.phase
+## WorkItem.phase
 
 ```mermaid
 stateDiagram-v2

@@ -26,7 +26,7 @@ ordering it relies on is the one `models/compute/bundled_dispatch.qnt` assumes
   frame is a protocol error (section 4).
 - Every message has `"v": 1` and a `"type"` string. Field names are lower
   snake case. Unknown extra fields are a protocol error (fields are closed).
-- Integers are JSON numbers without fraction or exponent. `ticket` is 0 to
+- Integers are JSON numbers without fraction or exponent. `work_item` is 0 to
   2^53-1 (section 1.1).
 - Timestamps: ISO 8601 UTC with exactly six fractional digits,
   `YYYY-MM-DDTHH:MM:SS.ffffffZ` (D-015: microseconds), exactly 27 bytes.
@@ -36,16 +36,16 @@ exits 0. EOF in the middle of a frame on either side is a protocol error.
 
 ### 1.1 Conventions
 
-- A ticket id is an identity, not a count. The Dispatcher assigns it once and
+- A work item id is an identity, not a count. The Dispatcher assigns it once and
   never reuses it. The first id is 0, and the valid range is 0 to 2^53-1
   (section 2.1). Zero is an ordinary id: it is never "none", and no field uses
-  0 to mean "no ticket". An absent ticket is a missing field or `null`, which
+  0 to mean "no work item". An absent work item is a missing field or `null`, which
   is refused.
 - No ordinal (a rank, sequence number or position) is sent on this wire. The
   messages carry ids and counts only. The order of the jobs in a bundle is the
   order of the `jobs` array: the worker runs them in that order (section 2.2).
 - Julia converts an ordinal in exactly one place: the Arrow decoder helper
-  (increment B3 of `open-tasks.md`, "0-based ordinals"). Ticket ids are not
+  (increment B3 of `open-tasks.md`, "0-based ordinals"). Work item ids are not
   converted: Julia carries them unchanged, as read.
 
 ## 2. Messages
@@ -58,7 +58,7 @@ Direction: C = control plane to worker; W = worker to control plane.
 |---|---|---|---|
 | `v` | integer | protocol version | must be `1` |
 | `type` | string | message kind | one of the names below |
-| `ticket` | integer | ticket id assigned by the Dispatcher; never reused; the first id is 0 (section 1.1) | 0 to 2^53-1 |
+| `work_item` | integer | work item id assigned by the Dispatcher; never reused; the first id is 0 (section 1.1) | 0 to 2^53-1 |
 | `calc_id` | string | calc_id Id text | `calc/sha256_v1/<64 hex>`, parsed by `Veridian.Id.parse`; exactly 79 bytes |
 | `result_hash` | string | result Id text of the canonical result | `result/sha256_v1/<64 hex>`; exactly 81 bytes |
 | `result_id` | string | result Id text of a prerequisite | `result/sha256_v1/<64 hex>`; exactly 81 bytes |
@@ -87,7 +87,7 @@ Job object:
 
 | Field | Type | Meaning | Bounds |
 |---|---|---|---|
-| `ticket` | integer | ticket of this job | common bounds |
+| `work_item` | integer | work item of this job | common bounds |
 | `purpose` | string | `"computation"` or `"recomputation"` | enum |
 | `calc_id` | string | calc_id of the node | common bounds |
 | `model` | string | code identifier of the model to run | `code_hash` bounds |
@@ -101,7 +101,7 @@ Input object: `name` (name bounds), `content_id` (content_id bounds), `ref`
 Prerequisite object: `name`, `result_id` (result_id bounds), `ref`.
 
 The job recipe (`model`, `as_of`, `inputs`, `prerequisites`) is the `spec`
-held in the ticket payload (section 7).
+held in the work item payload (section 7).
 
 ### 2.3 `stop` (C to W)
 
@@ -133,7 +133,7 @@ Must be the first frame the worker writes.
 
 | Field | Type | Meaning | Bounds |
 |---|---|---|---|
-| `ticket` | integer | the job now running | common bounds |
+| `work_item` | integer | the job now running | common bounds |
 
 Written before the inputs are loaded, so a job that crashes while loading
 inputs is known to have started.
@@ -144,7 +144,7 @@ Written only after the result file is complete on disk (section 5).
 
 | Field | Type | Meaning | Bounds |
 |---|---|---|---|
-| `ticket` | integer | the job that finished | common bounds |
+| `work_item` | integer | the job that finished | common bounds |
 | `result_ref` | string | file URI of the result file | `ref` bounds |
 | `result_hash` | string | result Id text of the canonical result | `result_hash` bounds |
 | `compute_us` | integer | model run time in microseconds, measured by the worker | 0 to 2^53-1 |
@@ -155,7 +155,7 @@ The model could not produce a result, and the failure is deterministic (section 
 
 | Field | Type | Meaning | Bounds |
 |---|---|---|---|
-| `ticket` | integer | the job rejected | common bounds |
+| `work_item` | integer | the job rejected | common bounds |
 | `reason` | string | short human reason, UTF-8 | at most 1024 bytes |
 | `log_excerpt` | string | tail of the worker's log for this job | at most 8192 bytes (spec 02d, per the plan) |
 
@@ -172,7 +172,7 @@ compact JSON object with the 4-byte length prefix.
   "type": "bundle",
   "jobs": [
     {
-      "ticket": 123,
+      "work_item": 123,
       "purpose": "computation",
       "calc_id": "calc/sha256_v1/4f1c9a0e7b2d3c5f8a1e6d0b9c4f7a2e5d8b1c3f6a9e0d4b7c2f5a8e1d3b6c90",
       "model": "model_code/sha256_v1/9d2e4b1a7c03f5e86b2a9d1c4e7f0a3b8c5d2e9f1a6b4c7d3e0f8a2b5c9d1e6f",
@@ -222,7 +222,7 @@ compact JSON object with the 4-byte length prefix.
 {
   "v": 1,
   "type": "started",
-  "ticket": 123
+  "work_item": 123
 }
 ```
 
@@ -232,7 +232,7 @@ compact JSON object with the 4-byte length prefix.
 {
   "v": 1,
   "type": "succeeded",
-  "ticket": 123,
+  "work_item": 123,
   "result_ref": "file:///var/lib/veridian/results/sha256_v1/0c7e51a2d9f4b6e83a1c5d7f9b2e4a6c8f0d1b3e5a7c9e2d4b6f8a0c1e3d5b7f",
   "result_hash": "result/sha256_v1/0c7e51a2d9f4b6e83a1c5d7f9b2e4a6c8f0d1b3e5a7c9e2d4b6f8a0c1e3d5b7f",
   "compute_us": 1840
@@ -245,7 +245,7 @@ compact JSON object with the 4-byte length prefix.
 {
   "v": 1,
   "type": "rejected",
-  "ticket": 124,
+  "work_item": 124,
   "reason": "unknown model model_code/sha256_v1/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
   "log_excerpt": "ERROR: no model registered for code identifier model_code/sha256_v1/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b\n"
 }
@@ -263,12 +263,12 @@ compact JSON object with the 4-byte length prefix.
 | Exit status seen after a terminal event was already reported | Port process | ignored | none |
 | Worker killed by SIGKILL because its parent died (PR_SET_PDEATHSIG, section 6) | none: the Port belongs to the dead parent, and a SIGKILL writes no exit status | none | none; no exit status 71 exists |
 | Exit status n (no stop sent, no error seen) | Port `exit_status` | stop the Port process | `worker_exited(..., "exit n")` |
-| Exit status 70 (crash, see section 6) | Port `exit_status` | as above | `worker_exited(..., "exit 70")`: a crash. Per D-095 and 07d `WorkerDies`, every ticket the worker held or had reported without commit is charged. Each is requeued while attempts remain, otherwise its node fails. Whether only the running ticket should be charged is open question (a). |
+| Exit status 70 (crash, see section 6) | Port `exit_status` | as above | `worker_exited(..., "exit 70")`: a crash. Per D-095 and 07d `WorkerDies`, every work item the worker held or had reported without commit is charged. Each is requeued while attempts remain, otherwise its node fails. Whether only the running work item should be charged is open question (a). |
 | Exit 0 without a `stop` sent | Port `exit_status` | an unexpected exit is a crash (as exit 70) | `worker_exited(..., "exit 0")` |
 | No `ready` within `worker_start_timeout` (2 minutes, 07-julia-workers.allium:268) | Port timer | kill the worker | `worker_exited(..., "start timeout")` (07 `WorkerFailsToStart`) |
 | `ready` with a `build` other than the expected one | control plane | kill the worker | `worker_exited(..., "build mismatch")` |
 | Dead port on send | PortTransport | returns `{:error, :closed}` to the Dispatcher | the Dispatcher handles it as a send failure (D-095) |
-| Send call does not answer within 5 s | PortTransport | returns `{:error, :timeout}` to the Dispatcher | a send failure (D-095): the worker is stopped, nothing is charged, the tickets stay queued |
+| Send call does not answer within 5 s | PortTransport | returns `{:error, :timeout}` to the Dispatcher | a send failure (D-095): the worker is stopped, nothing is charged, the work items stay queued |
 
 The `reason` strings are the ones the Dispatcher's `worker_exited/3` receives.
 Protocol errors are never retried on the same stream: the worker is gone.
@@ -302,7 +302,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 
 ## 6. Rejections, crashes and the job outcome
 
-- Any exception thrown by a model function is a `rejected` for that ticket,
+- Any exception thrown by a model function is a `rejected` for that work item,
   including an unregistered `model` code identifier. Rejections are
   deterministic: a fixed model gets a new code hash and so a new calc_id
   (D-096; open question (g)).
@@ -310,7 +310,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   (invalid inputs, 02b rule ComputationRejects).
 - `OutOfMemoryError`, `InterruptException`, and `SystemError` or `IOError` while
   loading inputs or writing the result: the worker exits 70 without a
-  `rejected`. This is a crash: every ticket it held or had reported without
+  `rejected`. This is a crash: every work item it held or had reported without
   commit is charged, as in section 4. Only I/O failures while loading or
   writing are crashes.
 - Parent death (D-099): on Linux, `bin/worker.jl` calls
@@ -331,7 +331,7 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   bundle; the bundle ends after its last job, and the worker waits for the next
   frame.
 
-## 7. Job recipe in the ticket payload
+## 7. Job recipe in the work item payload
 
 - `enqueue` takes `{calc_id, priority, spec}`, where `spec` is
   `%{model, as_of, inputs, prerequisites}` (the `bundle` job fields above).
@@ -339,9 +339,9 @@ still reported once; the Dispatcher ignores it for a stopped worker.
   `Veridian.Worker.Wire.validate_spec/1` (the same checks as the bundle encoding).
   That item is refused before the calculation store is called: it is not dispatched and its
   node is untouched.
-- The spec is stored in the ticket payload, in memory, in increment 4. It is
+- The spec is stored in the work item payload, in memory, in increment 4. It is
   persisted by increment 3b (`dispatched_at`, attempt log) or by Oban in
-  increment 6. `requeue_ticket` keeps the payload.
+  increment 6. `requeue_work_item` keeps the payload.
 - Current code: `Veridian.Dispatcher.enqueue/2` takes `[{calc_id, priority}]`
   (`control_plane/lib/veridian/dispatcher.ex:118-119`); the 3-tuple form is
   increment 4 work package 4. `Veridian.Dispatch.enqueue/7` already takes a
@@ -413,12 +413,12 @@ still reported once; the Dispatcher ignores it for a stopped worker.
 |---|---|---|
 | worker spawned | `Dispatcher.register_worker(server, worker, build)` (cast) | 07 `WorkerStarts` (07-julia-workers.allium:303) |
 | `ready` | `Dispatcher.worker_ready(server, worker)` (cast) | 07 `WorkerReady` (`07-julia-workers.allium:320`), 07d `JobChannel` `WorkerReady` (`07d-job-dispatch.allium:328`) |
-| `started` | `Dispatcher.report_started(server, worker, ticket)` (cast) | 07d `WorkerReportsStarted` (`07d-job-dispatch.allium:97`, `:329`) |
-| `succeeded` | `report_success(server, worker, ticket, result_ref, Id.parse!(result_hash))` (cast) | 07d `WorkerReportsSuccess` (`07d-job-dispatch.allium:114`, `:330`) |
-| `rejected` | `Dispatcher.report_rejection(server, worker, ticket, reason)` (cast) | 07d `WorkerReportsRejection` (`07d-job-dispatch.allium:134`, `:331`) |
+| `started` | `Dispatcher.report_started(server, worker, work_item)` (cast) | 07d `WorkerReportsStarted` (`07d-job-dispatch.allium:97`, `:329`) |
+| `succeeded` | `report_success(server, worker, work_item, result_ref, Id.parse!(result_hash))` (cast) | 07d `WorkerReportsSuccess` (`07d-job-dispatch.allium:114`, `:330`) |
+| `rejected` | `Dispatcher.report_rejection(server, worker, work_item, reason)` (cast) | 07d `WorkerReportsRejection` (`07d-job-dispatch.allium:134`, `:331`) |
 | start timeout | `Dispatcher.worker_exited(server, worker, "start timeout")` (cast) | 07 `WorkerFailsToStart` (`07-julia-workers.allium:326`) |
 | kill after stop or timeout | `PortTransport.stop_worker` (`stop` frame, then `kill -KILL`) | 07b `StoppedWorkerKilled` (`07b-compute-hosts.allium:56`) |
-| any other exit or protocol error | `Dispatcher.worker_exited(server, worker, reason)` (cast) | 07d (worker loss charges held tickets; D-095) |
+| any other exit or protocol error | `Dispatcher.worker_exited(server, worker, reason)` (cast) | 07d (worker loss charges held work items; D-095) |
 | any terminal event except a clean recycle | `Logger.error` with the stderr tail (`Port.log_tail/1`) | 07 `log_tail(worker)` (`07-julia-workers.allium:379`); not persisted before 3b |
 | heartbeat loss | `Dispatcher.worker_lost(server, worker)` (cast) | deferred to increment 5 (no frame in increment 4) |
 
@@ -433,7 +433,7 @@ document.
   increment 5).
 - Memory-limit kills: done in increment 5 (D-102, section 8 and the memory watch);
   cgroup limits wait for increment 6.
-- Restart recovery of tickets (open question (b) in `open-tasks.md`).
+- Restart recovery of work items (open question (b) in `open-tasks.md`).
 
 ## 12. Version policy
 
@@ -443,3 +443,7 @@ document.
   sides upgrade together in one release. A version mismatch at `ready` is
   refused (section 4), never negotiated.
 - The `v` field is checked before any other field is interpreted.
+- Rename R3 (D-123) renamed the key `ticket` to `work_item` in the four frames
+  without a new version: no worker is deployed, and an old worker is refused
+  loudly (an unknown or missing key is `invalid_job` or a worker exit), never
+  misread.

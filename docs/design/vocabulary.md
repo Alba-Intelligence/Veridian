@@ -60,23 +60,24 @@ and governance readers must be taught these.
 | BEAM | The Erlang virtual machine the control plane and hosts run on. |
 | bundle (`BUNDLE`, `bundle_size`) | Up to BUNDLE units of work handed to one worker together and committed to the calculation store in one transaction. Planned: "batch". |
 | **node** | A calculation (graph vertex). In `host_supply` the word "host" is used for machines. |
-| **ticket** | One queued unit of work for one calculation; the same whatever its purpose (D-071). Planned: "work item". |
-| recomputation ticket | A ticket that rebuilds a purged payload. |
+| **work item** (was "ticket") | One queued unit of work for one calculation; the same whatever its purpose (D-071). Done (D-123, R3). Its id is an identity, never an ordinal (D-121). |
+| recomputation work item | A work item that rebuilds a purged payload. |
+| **work queue** (was "queue") | The dispatcher's queue of pending work items, bounded by `work_queue_capacity`. Not the job runner's queues (Oban). Verbs stay: enqueue, requeue; a work item waiting in it is "queued". |
 | Queued, Assigned, Reported, Complete, Failed | Node states: waiting; handed to a worker; result received but not yet committed; committed; given up after MAX_ATTEMPTS. |
 | Idle, Busy, Stopped | Worker states. |
 | attempts, MAX_ATTEMPTS | Number of dispatches a node may take before it fails (retry budget). |
 | **count, counted** (was "charge, charged") | A stop that counts one attempt against a node's retry budget. Not money. Done: "counted attempt". |
-| **attributed ticket** (was "culprit") | The one ticket a stop is attributed to: the running one, or on an exit with nothing started the next one due. Done. |
-| **unattributed ticket** (was "bystander") | A held ticket that was not attributed, so no attempt is counted against it. Done. |
-| **reap** (`REAP_UNCOMMITTED`) | When a worker is lost, return reported-but-uncommitted tickets to the queue. Planned: "requeue". |
+| **attributed work item** (was "culprit") | The one work item a stop is attributed to: the running one, or on an exit with nothing started the next one due. Done. |
+| **unattributed work item** (was "bystander") | A held work item that was not attributed, so no attempt is counted against it. Done. |
+| **reap** (`REAP_UNCOMMITTED`) | When a worker is lost, return reported-but-uncommitted work items to the work queue. Planned: "requeue". |
 | declared lost | The control plane marks a worker dead on heartbeat timeout, even if its process lives (a false timeout). |
 | heartbeat, inflight | Periodic liveness message and its reply; messages sent but not yet received. |
 | held-back node | A node whose first dispatch was refused for capacity and waits for room. |
-| QUEUE_CAP, room, queue_full | Capacity of the dispatch queue; a free slot; the answer to a first dispatch with no slot. |
+| WORK_QUEUE_CAP, room, work_queue_full | Capacity of the work queue; a free slot; the answer to a first dispatch with no slot. |
 | start timer, compute timer | Limits for "nothing started" and "running too long"; either stops the worker. |
 | epoch | Version counter per worker against which a timeout retry is decided. |
 | cpRestart | The control plane restarts: its memory is gone, the calculation store is kept, computing nodes are requeued uncounted. |
-| fencing key | A unique never-reused number per ticket; a calculation store write with a stale key is refused. |
+| fencing key | A unique never-reused number per work item; a calculation store write with a stale key is refused. |
 | idempotent write | Repeating a write has the same effect as doing it once. |
 | reply lost | The calculation store committed a write but the dispatcher never received the answer. |
 | applied, replayed, stale | The calculation store's judgement of a write: took effect; already took effect; superseded. |
@@ -92,7 +93,7 @@ and governance readers must be taught these.
 | place | A host slot in an allocation; live plus retired places never exceed the array size. |
 | ANone, ASubmitted, AGranted, ARefused, AReleased | Allocation states. |
 | **release** (allocation) | Give the allocation back (scancel) once all places retired or the grid ended its job. |
-| PJoining, PServing, PRetiring, PGone | Host presence as the control plane sees it: joining; accepting tickets; scaling in; dropped. |
+| PJoining, PServing, PRetiring, PGone | Host presence as the control plane sees it: joining; accepting work items; scaling in; dropped. |
 | lost / retired | Left by failure / left by planned scale-in (`leftBecause`). |
 | **fence**, self-fence, fence order | A host stops serving on its own timer (self-fence) or on the control plane's order; prevents two hosts serving the same work. Planned wording: "stop order". |
 | **freeze, thaw** | A host is paused (GC pause) and later resumes. Planned: "resume". |

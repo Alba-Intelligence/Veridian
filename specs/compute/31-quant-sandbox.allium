@@ -29,7 +29,7 @@
 -- (01): unofficial everywhere, never in a report, a publication, a sign-off or
 -- an impact basis, and never mistaken for a production figure. Candidate code
 -- is not reviewed, so it runs under the strictest isolation Veridian has
--- (confirmed, D-091) and at the lowest queue priority.
+-- (confirmed, D-091) and at the lowest work queue priority.
 
 use "../data/01-bitemporal-data.allium" as data
 use "../calculation/02-calculation-graph.allium" as graph
@@ -343,10 +343,10 @@ surface ShareEntitlementWatch {
 
 -- Resolved (D-090): code enters by commit; production inputs by entitlement;
 -- results never official, ephemeral with a time to live, sharable read-only to
--- entitled colleagues; the way out is the normal release; lowest queue priority.
+-- entitled colleagues; the way out is the normal release; lowest work queue priority.
 -- Resolved (D-091): sandbox workers run under the production restrictions with
 -- no credentials; results live seven days; a share lasts at most 14 days.
-open question "Per-quant quotas (concurrent jobs, CPU-hours a day) and cost charging through 15: not chosen. Without a quota one quant can fill the lowest-priority queue."
+open question "Per-quant quotas (concurrent jobs, CPU-hours a day) and cost charging through 15: not chosen. Without a quota one quant can fill the lowest-priority work queue."
 open question "Separate sandbox compute hosts (07b): not chosen. Sandbox jobs run on the shared hosts at lowest priority under strict isolation."
 open question "How a commit is fetched: the repository access, the build host, and the largest commit or build allowed."
 open question "A result may reveal production inputs to the requester. Sharing is limited to colleagues entitled to the same inputs; should a sandbox result be marked with the highest data classification of its inputs for export and copy?"

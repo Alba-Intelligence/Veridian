@@ -6,7 +6,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
   `FakeTransport` and a calculation store that can fail one crash write (policy section 7,
   D-059). Test support, not production code. Needs a database (DataCase).
 
-  Set-up: 3 calculation nodes, 2 workers, bundle size 2, queue capacity 1, two dispatches per
+  Set-up: 3 calculation nodes, 2 workers, bundle size 2, work queue capacity 1, two dispatches per
   calculation node. The dispatcher is in `:manual` mode: nothing is offered without a call.
   Calculation node n has priority -n, so the code's highest-priority-first order is the
   model's lowest-id-first order.
@@ -14,7 +14,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
   Each model action is one event of the code, so no step is owed: the code
   releases held-back calculation nodes inside the assignment that frees room (`takeBundle`),
   commits a bundle inside the report that completes it (`reportSuccess`), and
-  requeues a counted ticket in the same calculation store transaction (`loseWorker`,
+  requeues a counted work item in the same calculation store transaction (`loseWorker`,
   `timeout`, `retryFires`).
 
   Mapping of the model's actions:
@@ -23,10 +23,10 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
     * `refuseFresh(n)` -> the same call, answer `:held_back`.
     * `takeBundle(w)` -> `Dispatcher.assign/2`.
     * `takeBundleSendFails(w)` -> `FakeTransport.fail_next_send/1`, then assign.
-    * `started(w)` -> `report_started` of the ticket the worker starts next.
+    * `started(w)` -> `report_started` of the work item the worker starts next.
     * `reportSuccess(w, n)` -> `report_success`.
-    * `workerExits(w)` -> `worker_exited` (the attributed ticket is the dispatcher's).
-    * `hostLost(w)` -> `worker_lost` (the attributed ticket is the dispatcher's).
+    * `workerExits(w)` -> `worker_exited` (the attributed work item is the dispatcher's).
+    * `hostLost(w)` -> `worker_lost` (the attributed work item is the dispatcher's).
     * `cpRestart` -> the dispatcher is stopped and a new one is started with
       `recover: true` over the same calculation store, with a recipe for every calculation node of the
       set-up; the workers register again. Recovery runs before any message.
@@ -39,7 +39,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
     * `calc_store` (pending, computing, complete, failed), `attempts` (calculation store dispatch
       count), `attributedStops` (crash answers `requeue` or `settled` per calculation node, recorded
       from the calculation store calls);
-    * `phase` and `holder` of each calculation node's ticket (`:no_ticket` when it has none);
+    * `phase` and `holder` of each calculation node's work item (`:no_work_item` when it has none);
     * `life` of each worker (`idle`, `busy`, `stopped`);
     * `heldBack` (the dispatcher's held-back calculation nodes);
     * `timer` (the timer armed for each worker: none, start, compute);
@@ -47,7 +47,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
 
   Not compared: `epoch`, `staleCount`, `running` and `refused` (ghosts of the
   model; the code has no epoch, its timers carry tokens that are not in the
-  model), ticket ids and result hashes, and the time at which a timer would fire.
+  model), work item ids and result hashes, and the time at which a timer would fire.
   """
 
   import ExUnit.Assertions, only: [flunk: 1]
@@ -159,7 +159,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
   defp apply_action!(s, "started", %{w: w}) do
     case Dispatch.next_to_start(Dispatcher.snapshot(s.d).core, w) do
       nil ->
-        raise "started(#{w}): no ticket of #{w} is due to start"
+        raise "started(#{w}): no work item of #{w} is due to start"
 
       id ->
         Dispatcher.report_started(s.d, w, id)
@@ -168,9 +168,9 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
   end
 
   defp apply_action!(s, "reportSuccess", %{w: w, n: n}) do
-    case ticket_id(s, n) do
+    case work_item_id(s, n) do
       nil ->
-        raise "reportSuccess(#{w}, #{n}): calculation node #{n} has no ticket"
+        raise "reportSuccess(#{w}, #{n}): calculation node #{n} has no work item"
 
       id ->
         Dispatcher.report_success(s.d, w, id, "r#{n}", result(n))
@@ -263,8 +263,8 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
     end
   end
 
-  defp ticket_id(s, n) do
-    case ticket_of(Dispatcher.snapshot(s.d), n) do
+  defp work_item_id(s, n) do
+    case work_item_of(Dispatcher.snapshot(s.d), n) do
       nil -> nil
       t -> t.id
     end
@@ -313,14 +313,14 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
   defp calc_store_atom(:failed), do: :l_failed
 
   defp phase_of(snap, n) do
-    case ticket_of(snap, n) do
-      nil -> :no_ticket
+    case work_item_of(snap, n) do
+      nil -> :no_work_item
       t -> t.phase
     end
   end
 
   defp holder_of(snap, n) do
-    case ticket_of(snap, n) do
+    case work_item_of(snap, n) do
       nil -> ""
       t -> t.worker || ""
     end
@@ -334,8 +334,8 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
     end
   end
 
-  defp ticket_of(snap, n) do
-    Enum.find_value(snap.core.tickets, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
+  defp work_item_of(snap, n) do
+    Enum.find_value(snap.core.work_items, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
   end
 
   # Start and stop ---------------------------------------------------------------
@@ -370,7 +370,7 @@ defmodule Veridian.Test.DispatchCalcStoreAdapter do
           calc_store: FaultyCalcStore,
           mode: :manual,
           bundle_size: @bundle,
-          queue_capacity: @cap,
+          work_queue_capacity: @cap,
           max_jobs_per_worker: 1_000_000,
           start_timeout_ms: 1_000,
           compute_timeout_ms: 5_000,

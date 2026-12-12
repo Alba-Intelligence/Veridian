@@ -124,7 +124,7 @@ defmodule Veridian.Test.JuliaE2E do
     end
   end
 
-  # The Dispatcher's core, one worker in it, and the tickets.
+  # The Dispatcher's core, one worker in it, and the work items.
   def core(d), do: Dispatcher.snapshot(d).core
 
   def lifecycle(d, ref) do
@@ -134,10 +134,10 @@ defmodule Veridian.Test.JuliaE2E do
     end
   end
 
-  def no_tickets?(d), do: map_size(core(d).tickets) == 0
+  def no_work_items?(d), do: map_size(core(d).work_items) == 0
 
-  def queued_tickets(d),
-    do: core(d).tickets |> Map.values() |> Enum.count(&(&1.phase == :queued))
+  def queued_work_items(d),
+    do: core(d).work_items |> Map.values() |> Enum.count(&(&1.phase == :queued))
 
   def os_alive?(os_pid), do: File.dir?("/proc/#{os_pid}")
 
@@ -159,7 +159,7 @@ defmodule Veridian.Test.JuliaE2E do
           [
             mode: :auto,
             bundle_size: 3,
-            queue_capacity: 10,
+            work_queue_capacity: 10,
             transport: {Veridian.Worker.PortTransport, handle()},
             validate_spec: &Veridian.Worker.Wire.validate_spec/1,
             on_settled: fn event -> send(test, {:settled, event}) end
@@ -228,7 +228,7 @@ defmodule Veridian.Test.JuliaE2E do
   @doc "The result refs the Port reported for a worker, from the mailbox (no waiting)."
   def reported_results(ref) do
     receive do
-      {:wire, {:report_success, ^ref, _ticket, result_ref, _hash}} ->
+      {:wire, {:report_success, ^ref, _work_item, result_ref, _hash}} ->
         [result_ref | reported_results(ref)]
     after
       0 -> []

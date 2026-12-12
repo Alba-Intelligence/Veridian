@@ -24,7 +24,7 @@ defmodule Veridian.Worker.WireTest do
     "type": "bundle",
     "jobs": [
       {
-        "ticket": 123,
+        "work_item": 123,
         "purpose": "computation",
         "calc_id": "calc/sha256_v1/4f1c9a0e7b2d3c5f8a1e6d0b9c4f7a2e5d8b1c3f6a9e0d4b7c2f5a8e1d3b6c90",
         "model": "model_code/sha256_v1/9d2e4b1a7c03f5e86b2a9d1c4e7f0a3b8c5d2e9f1a6b4c7d3e0f8a2b5c9d1e6f",
@@ -68,7 +68,7 @@ defmodule Veridian.Worker.WireTest do
   {
     "v": 1,
     "type": "started",
-    "ticket": 123
+    "work_item": 123
   }
   """
 
@@ -76,7 +76,7 @@ defmodule Veridian.Worker.WireTest do
   {
     "v": 1,
     "type": "succeeded",
-    "ticket": 123,
+    "work_item": 123,
     "result_ref": "file:///var/lib/veridian/results/sha256_v1/0c7e51a2d9f4b6e83a1c5d7f9b2e4a6c8f0d1b3e5a7c9e2d4b6f8a0c1e3d5b7f",
     "result_hash": "result/sha256_v1/0c7e51a2d9f4b6e83a1c5d7f9b2e4a6c8f0d1b3e5a7c9e2d4b6f8a0c1e3d5b7f",
     "compute_us": 1840
@@ -87,7 +87,7 @@ defmodule Veridian.Worker.WireTest do
   {
     "v": 1,
     "type": "rejected",
-    "ticket": 124,
+    "work_item": 124,
     "reason": "unknown model model_code/sha256_v1/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
     "log_excerpt": "ERROR: no model registered for code identifier model_code/sha256_v1/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b\n"
   }
@@ -136,7 +136,7 @@ defmodule Veridian.Worker.WireTest do
     end
 
     test "started" do
-      assert Wire.decode(@started_example) == {:ok, %{type: :started, ticket: 123}}
+      assert Wire.decode(@started_example) == {:ok, %{type: :started, work_item: 123}}
     end
 
     test "succeeded" do
@@ -144,7 +144,7 @@ defmodule Veridian.Worker.WireTest do
                {:ok,
                 %{
                   type: :succeeded,
-                  ticket: 123,
+                  work_item: 123,
                   result_ref:
                     "file:///var/lib/veridian/results/sha256_v1/0c7e51a2d9f4b6e83a1c5d7f9b2e4a6c8f0d1b3e5a7c9e2d4b6f8a0c1e3d5b7f",
                   result_hash:
@@ -156,7 +156,7 @@ defmodule Veridian.Worker.WireTest do
     test "rejected" do
       assert {:ok, msg} = Wire.decode(@rejected_example)
       assert msg.type == :rejected
-      assert msg.ticket == 124
+      assert msg.work_item == 124
 
       assert msg.reason ==
                "unknown model model_code/sha256_v1/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"

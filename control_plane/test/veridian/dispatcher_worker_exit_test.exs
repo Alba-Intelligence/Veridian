@@ -8,7 +8,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
   alias Veridian.Test.{FakeTransport, ManualClock}
 
   describe "worker exit" do
-    test "worker_exited counts an attempt only against the next ticket due when nothing runs; the reported one is requeued uncounted" do
+    test "worker_exited counts an attempt only against the next work item due when nothing runs; the reported one is requeued uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -17,8 +17,8 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
       assert {:ok, [ta, tb]} = Dispatcher.assign(d, :w1)
 
-      # ta is reported (an unattributed ticket, uncounted), tb is only assigned and nothing is
-      # running: tb is the ticket due next, so it is the one counted.
+      # ta is reported (an unattributed work item, uncounted), tb is only assigned and nothing is
+      # running: tb is the work item due next, so it is the one counted.
       Dispatcher.report_started(d, :w1, ta)
       _ = Dispatcher.snapshot(d)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
@@ -29,17 +29,18 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 2
-      # The unattributed ticket keeps its ticket and is queued; the counted ticket is replaced.
-      assert %{phase: :queued, calc_node: ^a} = Map.fetch!(snap.core.tickets, ta)
-      refute Map.has_key?(snap.core.tickets, tb)
-      queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.calc_node
+
+      # The unattributed work item keeps its work item and is queued; the counted work item is replaced.
+      assert %{phase: :queued, calc_node: ^a} = Map.fetch!(snap.core.work_items, ta)
+      refute Map.has_key?(snap.core.work_items, tb)
+      queued = for {_id, tk} <- snap.core.work_items, tk.phase == :queued, do: tk.calc_node
       assert Enum.sort(queued) == Enum.sort([a, b])
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
     end
 
-    test "a process exit counts an attempt against the running ticket only and requeues the others uncounted" do
+    test "a process exit counts an attempt against the running work item only and requeues the others uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -56,12 +57,12 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 2
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
-      refute Map.has_key?(snap.core.tickets, ta)
-      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      refute Map.has_key?(snap.core.work_items, ta)
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.work_items, tb)
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
-    test "a process exit with nothing started counts an attempt against the ticket due next and no other" do
+    test "a process exit with nothing started counts an attempt against the work item due next and no other" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -76,12 +77,12 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).attempts == 2
       assert db_calc_node(b).attempts == 1
-      refute Map.has_key?(snap.core.tickets, ta)
-      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
+      refute Map.has_key?(snap.core.work_items, ta)
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.work_items, tb)
       assert FakeTransport.stopped(t) == [{:w1, "killed"}]
     end
 
-    test "a calculation node at its last attempt fails with no ticket when its worker exits" do
+    test "a calculation node at its last attempt fails with no work item when its worker exits" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 1)
       [a] = pending_calc_nodes(1, 1)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
@@ -102,7 +103,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).status == :failed and db_calc_node(a).attempts == 2
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert FakeTransport.stopped(t) == [{:w1, "killed"}, {:w2, "killed"}]
     end
 
@@ -127,7 +128,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
-    test "a host loss with a running ticket counts that ticket only" do
+    test "a host loss with a running work item counts that work item only" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -144,8 +145,8 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).attempts == 2
       assert db_calc_node(b).attempts == 1
-      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.tickets, tb)
-      refute Map.has_key?(snap.core.tickets, ta)
+      assert %{phase: :queued, calc_node: ^b} = Map.fetch!(snap.core.work_items, tb)
+      refute Map.has_key?(snap.core.work_items, ta)
       assert FakeTransport.stopped(t) == [{:w1, "lost"}]
     end
 
@@ -194,7 +195,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       _ = Dispatcher.snapshot(d)
 
       snap1 = Dispatcher.snapshot(d)
-      assert snap1.core.tickets[ta].phase == :reported
+      assert snap1.core.work_items[ta].phase == :reported
       assert snap1.core.workers.w1.lifecycle == :busy
       assert db_calc_node(a).status == :computing
       assert snap1.failures == %{{:commit, :w1} => 1}
@@ -213,7 +214,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       snap3 = Dispatcher.snapshot(d)
       assert snap3.failures == %{}
       assert db_calc_node(a).status == :complete
-      assert snap3.core.tickets == %{}
+      assert snap3.core.work_items == %{}
       assert snap3.core.workers.w1.lifecycle == :idle
       assert length(FlakyCalcStore.calls(:commit_bundle)) == 3
     end
@@ -260,15 +261,15 @@ defmodule Veridian.DispatcherWorkerExitTest do
       ManualClock.advance(c, 2_000)
       _ = Dispatcher.snapshot(d)
       assert db_calc_node(a).status == :complete
-      assert Dispatcher.snapshot(d).core.tickets == %{}
+      assert Dispatcher.snapshot(d).core.work_items == %{}
       assert length(FlakyCalcStore.calls(:commit_bundle)) == 4
     end
   end
 
   describe "skipped answers and on_settled" do
-    # D-104: a calculation node already complete under the ticket's own key is a replay of a
+    # D-104: a calculation node already complete under the work item's own key is a replay of a
     # committed write, so it settles like one (it was alerted as skipped before).
-    test "a calculation node already settled under the ticket's key: adopted, settled, not requeued" do
+    test "a calculation node already settled under the work item's key: adopted, settled, not requeued" do
       me = self()
 
       %{d: d} =
@@ -294,7 +295,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert_received {:settled, {^a, :settled}}
       refute_received {:alert, _}
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert snap.core.workers.w1.lifecycle == :idle
       assert queued_ids(snap) == []
     end

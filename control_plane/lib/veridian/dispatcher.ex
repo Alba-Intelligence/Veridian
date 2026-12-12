@@ -7,28 +7,28 @@ defmodule Veridian.Dispatcher do
   ## Events
 
     * `register_worker/3` and `worker_ready/2`: a worker starts, then becomes idle.
-    * `enqueue/2`: computations are dispatched in the calculation store, then queued as tickets.
+    * `enqueue/2`: computations are dispatched in the calculation store, then queued as work items.
       A first dispatch with no room is held back (kept in `held_back`, in memory,
       lost on restart) and dispatched when an assignment frees room.
-    * `assign/2`: an idle worker takes a bundle of tickets.
-    * `report_started/3`: the worker has started a ticket. The start timer is
-      replaced by a compute timer for that ticket.
-    * `report_success/5` and `report_rejection/4`: a ticket is reported. When the
-      worker holds no assigned ticket any more, its bundle is committed.
+    * `assign/2`: an idle worker takes a bundle of work items.
+    * `report_started/3`: the worker has started a work item. The start timer is
+      replaced by a compute timer for that work item.
+    * `report_success/5` and `report_rejection/4`: a work item is reported. When the
+      worker holds no assigned work item any more, its bundle is committed.
     * `worker_exited/3` and `worker_lost/2`: the worker is gone. The attributed
-      (the running ticket; for an exit with nothing started, the ticket due next)
+      (the running work item; for an exit with nothing started, the work item due next)
       is counted and requeued, or failed at its last attempt. The other held
-      tickets are requeued with no count. A loss with nothing started counts
+      work items are requeued with no count. A loss with nothing started counts
       nobody and makes no calculation store call.
     * `{:dispatch_timer, :start, worker, token}`: a busy worker has started nothing
-      in time (WorkerStartTimesOut). The attributed ticket is counted, the worker is stopped.
-    * `{:dispatch_timer, :compute, worker, token, ticket_id}`: the running ticket is
-      past its compute timeout (ComputationTimeoutKillsWorker). The attributed ticket
+      in time (WorkerStartTimesOut). The attributed work item is counted, the worker is stopped.
+    * `{:dispatch_timer, :compute, worker, token, work_item_id}`: the running work item is
+      past its compute timeout (ComputationTimeoutKillsWorker). The attributed work_item
       is counted, the worker is stopped.
     * `{:retry, key, token}`: a calculation store event that failed is run again.
 
   In `:auto` mode every idle worker is offered work after `worker_ready/2`, after
-  `enqueue/2`, and after a commit or a timeout requeues tickets. In `:manual` mode
+  `enqueue/2`, and after a commit or a timeout requeues work items. In `:manual` mode
   nothing is offered without a call. Reports and their commit run in both modes.
 
   ## Order of operations
@@ -40,14 +40,14 @@ defmodule Veridian.Dispatcher do
   then current state, with exponential backoff, and `:alert` is called from the
   `alert_after`-th failure of that event.
 
-  A report is adopted at once, without the calculation store. If a started ticket is still
+  A report is adopted at once, without the calculation store. If a started work item is still
   assigned, its compute timer is kept. Else, if the worker still holds an assigned
-  ticket, the start timer is armed for the next one. Otherwise the timer is
+  work item, the start timer is armed for the next one. Otherwise the timer is
   cancelled and the bundle is committed, in one calculation store transaction. A commit
   that fails leaves the reported bundle in place; it is retried under the key
   `{:commit, worker}`.
 
-  A requeued ticket keeps the calculation node, priority, purpose and payload of the ticket it
+  A requeued work item keeps the calculation node, priority, purpose and payload of the work item it
   replaces, and gets a new id from the counter. `:on_settled` is called with
   `{calc_id, :settled}` for each settled answer, after the state is adopted.
 
@@ -64,24 +64,24 @@ defmodule Veridian.Dispatcher do
 
   ## Fencing keys (D-104)
 
-  Every ticket carries its calculation node's fencing key, and every calculation store write carries the
-  ticket's key (`Veridian.Dispatcher.Fence`). A new computation's key is drawn
-  from the calculation store before its dispatch write; a recomputation or a recovered ticket
-  uses the key the calculation store keeps for the calculation node. A crash write carries the ticket's
-  key and the next ticket's key, drawn before the write. A database timeout can
+  Every work item carries its calculation node's fencing key, and every calculation store write carries the
+  work item's key (`Veridian.Dispatcher.Fence`). A new computation's key is drawn
+  from the calculation store before its dispatch write; a recomputation or a recovered work_item
+  uses the key the calculation store keeps for the calculation node. A crash write carries the work item's
+  key and the next work item's key, drawn before the write. A database timeout can
   come after a write that committed, so a failed write is retried with the same
   keys: the calculation store answers `{:replayed, :requeue}` or `{:replayed, :settled}` and
   the dispatcher acts as the lost reply would have said, with no attempt counted again.
   A `{:stale, _}` answer is discarded; a stale commit stops its worker (reason
-  `"stale ticket"`), and the dispatcher follows the calculation store (07d
-  TicketFollowsCalcStore): a calculation node still computing gets a ticket with its current
+  `"stale work item"`), and the dispatcher follows the calculation store (07d
+  WorkItemFollowsCalcStore): a calculation node still computing gets a work item with its current
   key unless one is open. A failure to draw keys is a calculation store failure: nothing is
-  written and the event is retried. A ticket with no key (a calculation node recovered from
+  written and the event is retried. A work item with no key (a calculation node recovered from
   before D-104) is written unkeyed, as before, and has no fence.
 
   ## Attempt log (D-104; `Veridian.Dispatcher.Attempts`)
 
-  An assigned bundle opens an attempt for each keyed ticket, after the bundle is
+  An assigned bundle opens an attempt for each keyed work item, after the bundle is
   sent, in one calculation store call. A keyed commit or crash closes it, with the reason and
   the log tail of each rejected or crashed calculation node (`details:`). The details are
   captured on the write's first attempt and kept if it fails, so its retry sends
@@ -90,11 +90,11 @@ defmodule Veridian.Dispatcher do
 
   ## Recovery after a restart (open question b)
 
-  The state (queued and assigned tickets, held-back items, retries, armed timers)
+  The state (queued and assigned work items, held-back items, retries, armed timers)
   dies with the process; the calculation store keeps its calculation nodes. With `recover: true` the
   dispatcher reads `Veridian.CalcStore.recovery_set/0` before it handles any message
   (`handle_continue/2`). Each computing calculation node is queued again as a computation
-  ticket, and each calculation node with a recomputation in flight as a recomputation ticket,
+  work item, and each calculation node with a recomputation in flight as a recomputation work item,
   both with `retry: true`: no calculation store write, no attempt counted, capacity not
   applied. Each takes the key the calculation store keeps for it (one `lookup/1` per calculation node). The payload and the priority of each come from `recipe`
   (`(calc_id, purpose) -> {:ok, spec, priority} | :error`, `:error` by default; the
@@ -105,11 +105,11 @@ defmodule Veridian.Dispatcher do
   A calculation store failure during recovery crashes the process, so the supervisor restarts
   it (`Veridian.Worker.Group`).
 
-  Ticket ids are 0-based. `next_id` is the id the next ticket gets. With
+  Work item ids are 0-based. `next_id` is the id the next work item gets. With
   `recover: true` it starts at the wall clock in milliseconds times 1000, so ids of
   a new process are meant to be above those of the old one (assumed, not checked;
   see `init/1`); the value stays below 2^53, the wire's bound. With `recover: false`
-  the first ticket gets id 0, as the tests expect.
+  the first work item gets id 0, as the tests expect.
 
   ## Not covered yet
 
@@ -130,7 +130,7 @@ defmodule Veridian.Dispatcher do
           | {:exit, term()}
           | {:release, :held_back}
           | {:dispatch, {:enqueue, integer()}}
-          | {:follow, {:ticket, term()}}
+          | {:follow, {:work_item, term()}}
 
   defstruct [
     :core,
@@ -147,7 +147,7 @@ defmodule Veridian.Dispatcher do
     :on_settled,
     :validate_spec,
     :recipe,
-    # The id the next ticket gets (0-based; Dispatcher.Enqueue.queue_ticket/6 hands it out).
+    # The id the next work item gets (0-based; Dispatcher.Enqueue.queue_work_item/6 hands it out).
     next_id: 0,
     next_token: 0,
     # Items refused for capacity, in arrival order: %{calc_id, priority, spec}.
@@ -204,7 +204,7 @@ defmodule Veridian.Dispatcher do
 
   @doc """
   Enqueues `[{calc_id, priority}]` or `[{calc_id, priority, spec}]`, where `spec`
-  is the job recipe kept as the ticket payload. Answers one item per calculation node, in order:
+  is the job recipe kept as the work item payload. Answers one item per calculation node, in order:
   `:ok` (dispatched and queued), `:held_back` (no room: kept until an assignment
   frees room), `{:retrying, reason}` (the calculation store write failed and may or may not
   have committed: the dispatcher retries it, so the calculation node is taken on),
@@ -217,23 +217,23 @@ defmodule Veridian.Dispatcher do
   @doc "Lets idle worker `worker` take a bundle now."
   def assign(server, worker), do: GenServer.call(server, {:assign, worker})
 
-  @doc "Worker `worker` has started ticket `ticket_id`."
-  def report_started(server, worker, ticket_id),
-    do: GenServer.cast(server, {:report_started, worker, ticket_id})
+  @doc "Worker `worker` has started work item `work_item_id`."
+  def report_started(server, worker, work_item_id),
+    do: GenServer.cast(server, {:report_started, worker, work_item_id})
 
-  @doc "Worker `worker` reports a result for ticket `ticket_id`."
-  def report_success(server, worker, ticket_id, result_ref, result_hash),
-    do: GenServer.cast(server, {:report_success, worker, ticket_id, result_ref, result_hash})
+  @doc "Worker `worker` reports a result for work item `work_item_id`."
+  def report_success(server, worker, work_item_id, result_ref, result_hash),
+    do: GenServer.cast(server, {:report_success, worker, work_item_id, result_ref, result_hash})
 
-  @doc "Worker `worker` reports a rejection of ticket `ticket_id`."
-  def report_rejection(server, worker, ticket_id, reason),
-    do: GenServer.cast(server, {:report_rejection, worker, ticket_id, reason})
+  @doc "Worker `worker` reports a rejection of work item `work_item_id`."
+  def report_rejection(server, worker, work_item_id, reason),
+    do: GenServer.cast(server, {:report_rejection, worker, work_item_id, reason})
 
-  @doc "Log text for the attempt log: `:exit` before the worker's exit, or a ticket id before its rejection."
+  @doc "Log text for the attempt log: `:exit` before the worker's exit, or a work item id before its rejection."
   def worker_log(server, worker, scope, text),
     do: GenServer.cast(server, {:worker_log, worker, scope, text})
 
-  @doc "The worker process `worker` exited. One ticket is counted (see the moduledoc); the others are requeued."
+  @doc "The worker process `worker` exited. One work item is counted (see the moduledoc); the others are requeued."
   def worker_exited(server, worker, reason),
     do: GenServer.cast(server, {:worker_exited, worker, reason})
 
@@ -256,7 +256,9 @@ defmodule Veridian.Dispatcher do
 
   @impl true
   def init(opts) do
-    core = Dispatch.new(Keyword.take(opts, [:bundle_size, :queue_capacity, :max_jobs_per_worker]))
+    core =
+      Dispatch.new(Keyword.take(opts, [:bundle_size, :work_queue_capacity, :max_jobs_per_worker]))
+
     recover? = Keyword.get(opts, :recover, false)
 
     s = %__MODULE__{
@@ -373,19 +375,19 @@ defmodule Veridian.Dispatcher do
     end
   end
 
-  def handle_cast({:report_started, worker, ticket_id}, s),
-    do: {:noreply, Veridian.Dispatcher.Work.report_started_event(s, worker, ticket_id)}
+  def handle_cast({:report_started, worker, work_item_id}, s),
+    do: {:noreply, Veridian.Dispatcher.Work.report_started_event(s, worker, work_item_id)}
 
-  def handle_cast({:report_success, worker, ticket_id, ref, hash}, s) do
-    reply = Dispatch.report_success(s.core, worker, ticket_id, ref, hash)
-    s = Veridian.Dispatcher.Starts.reported(s, ticket_id, reply)
+  def handle_cast({:report_success, worker, work_item_id, ref, hash}, s) do
+    reply = Dispatch.report_success(s.core, worker, work_item_id, ref, hash)
+    s = Veridian.Dispatcher.Starts.reported(s, work_item_id, reply)
     {:noreply, Veridian.Dispatcher.Work.report_event(s, worker, reply)}
   end
 
-  def handle_cast({:report_rejection, worker, ticket_id, reason}, s) do
-    reply = Dispatch.report_rejection(s.core, worker, ticket_id, reason)
-    s = Veridian.Dispatcher.Starts.reported(s, ticket_id, reply)
-    s = Veridian.Dispatcher.Attempts.rejected_unkeyed(s, worker, ticket_id, reply)
+  def handle_cast({:report_rejection, worker, work_item_id, reason}, s) do
+    reply = Dispatch.report_rejection(s.core, worker, work_item_id, reason)
+    s = Veridian.Dispatcher.Starts.reported(s, work_item_id, reply)
+    s = Veridian.Dispatcher.Attempts.rejected_unkeyed(s, worker, work_item_id, reply)
     {:noreply, Veridian.Dispatcher.Work.report_event(s, worker, reply)}
   end
 
@@ -426,8 +428,8 @@ defmodule Veridian.Dispatcher do
   def handle_info({:dispatch_timer, :start, worker, token}, s),
     do: {:noreply, fire(s, :start, worker, token, nil)}
 
-  def handle_info({:dispatch_timer, :compute, worker, token, ticket_id}, s),
-    do: {:noreply, fire(s, :compute, worker, token, ticket_id)}
+  def handle_info({:dispatch_timer, :compute, worker, token, work_item_id}, s),
+    do: {:noreply, fire(s, :compute, worker, token, work_item_id)}
 
   def handle_info({:retry, key, token}, s) do
     case s.retries do
@@ -446,9 +448,9 @@ defmodule Veridian.Dispatcher do
 
   # A timer message fires its event only when its token is the one stored for the
   # worker, and of the same kind.
-  defp fire(s, kind, worker, token, ticket_id) do
+  defp fire(s, kind, worker, token, work_item_id) do
     case s.armed do
-      %{^worker => %{kind: ^kind, token: ^token}} -> timer_event(s, kind, worker, ticket_id)
+      %{^worker => %{kind: ^kind, token: ^token}} -> timer_event(s, kind, worker, work_item_id)
       _ -> s
     end
   end
@@ -458,16 +460,16 @@ defmodule Veridian.Dispatcher do
     Veridian.Dispatcher.Failures.start_timeout_event(s, worker, nil)
   end
 
-  defp timer_event(s, :compute, worker, ticket_id),
-    do: Veridian.Dispatcher.Failures.compute_timeout_event(s, worker, {ticket_id, nil})
+  defp timer_event(s, :compute, worker, work_item_id),
+    do: Veridian.Dispatcher.Failures.compute_timeout_event(s, worker, {work_item_id, nil})
 
   # At most one timer per worker: arming again cancels the earlier one.
   @doc false
-  def arm(s, kind, worker, ms, ticket_id \\ nil) do
+  def arm(s, kind, worker, ms, work_item_id \\ nil) do
     s = Veridian.Dispatcher.Failures.forget_timeouts(s, worker)
     token = s.next_token + 1
     s = disarm(s, worker)
-    ref = Clock.send_after(s.clock, self(), timer_message(kind, worker, token, ticket_id), ms)
+    ref = Clock.send_after(s.clock, self(), timer_message(kind, worker, token, work_item_id), ms)
 
     %{
       s
@@ -478,8 +480,8 @@ defmodule Veridian.Dispatcher do
 
   defp timer_message(:start, worker, token, nil), do: {:dispatch_timer, :start, worker, token}
 
-  defp timer_message(:compute, worker, token, ticket_id),
-    do: {:dispatch_timer, :compute, worker, token, ticket_id}
+  defp timer_message(:compute, worker, token, work_item_id),
+    do: {:dispatch_timer, :compute, worker, token, work_item_id}
 
   # Cancels the worker's armed timer, if any.
   @doc false

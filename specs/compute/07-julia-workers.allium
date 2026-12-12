@@ -3,7 +3,7 @@
 
 -- Scope: How Julia compute workers are run, fed and isolated (D-001, D-018).
 -- Includes: worker processes under Elixir supervision, worker builds, the
---   bounded job queue, assignment, results, crashes, memory limits, recycling,
+--   bounded work queue, assignment, results, crashes, memory limits, recycling,
 --   integrity of inputs and outputs, isolation and test doubles.
 -- Excludes:
 --   - What is computed (planning, pricing, FRTB): later specs.
@@ -40,9 +40,9 @@
 --     joins the cluster. Slurm supplies machines; it never schedules
 --     calculations. Static hosts may also join without an allocation.
 -- Split (D-070): 07-julia-workers holds contracts, worker builds, worker
---   processes and tickets and the worker start-up rules; 07b-compute-hosts the
+--   processes and work items and the worker start-up rules; 07b-compute-hosts the
 --   host supply contract and host lifecycle; 07c-host-allocation grid
---   allocations and scaling; 07d-job-dispatch the queue, assignment, bundles and
+--   allocations and scaling; 07d-job-dispatch the work queue, assignment, bundles and
 --   worker death.
 
 use "../data/01-bitemporal-data.allium" as data
@@ -139,11 +139,11 @@ contract JobGranularity {
         -- The completions a bundle reports together are recorded in one
         -- calculation store transaction; a calculation node counts as complete only when that
         -- transaction commits (D-044). Until then a reported result is only
-        -- held by the ticket; if the worker is lost first, the reported
-        -- tickets are crashed like the held ones and the graph retries them,
+        -- held by the work item; if the worker is lost first, the reported
+        -- work items are crashed like the held ones and the graph retries them,
         -- so no reported calculation node waits for a commit that cannot happen (D-056,
         -- found by the model). A worker stopped for a timeout is different:
-        -- the tickets that did not time out return to the queue (D-094).
+        -- the work items that did not time out return to the work queue (D-094).
 
     @invariant SharedObjectsCachedByContent
         -- Objects derived from shared inputs (fitted and shocked curves) may
@@ -230,29 +230,29 @@ entity WorkerProcess {
         terminal: stopped
     }
 
-    -- The bundle in hand: tickets assigned and not yet reported (D-044).
-    held: JobTicket with worker = this and phase = assigned
+    -- The bundle in hand: work items assigned and not yet reported (D-044).
+    held: WorkItem with worker = this and phase = assigned
 
     -- Reported by the worker, waiting for the bundle's calculation store transaction
     -- (D-056).
-    reported_pending: JobTicket with worker = this and phase = reported
+    reported_pending: WorkItem with worker = this and phase = reported
 }
 
 -- A dispatched calculation node, or a purged payload to recompute, waiting for or held by
 -- a worker. A recomputation runs the calculation node again to rebuild its payload (02c).
-entity JobTicket {
+entity WorkItem {
     calculation_node: graph/CalculationNode
     purpose: computation | recomputation
     payload: ret/ResultPayload? when purpose = recomputation
     -- Fencing key (D-104): the calculation node's dispatch_key, or the payload's remat_key
-    -- for a recomputation, when the ticket was made. Unique for ever, across
-    -- control-plane restarts; every calculation store write about the ticket carries it.
+    -- for a recomputation, when the work item was made. Unique for ever, across
+    -- control-plane restarts; every calculation store write about the work item carries it.
     key: Integer
     priority: Integer
     enqueued_at: Timestamp
     phase: queued | assigned | reported | finished
     worker: WorkerProcess when phase = assigned | reported | finished
-    -- When the worker said it started this ticket (D-094).
+    -- When the worker said it started this work item (D-094).
     started_at: Timestamp? when phase = assigned
     -- What the worker reported, kept until the bundle's transaction commits
     -- (D-056).
@@ -277,7 +277,7 @@ entity JobTicket {
 ------------------------------------------------------------
 
 config {
-    queue_capacity: Integer = 10_000
+    work_queue_capacity: Integer = 10_000
     max_jobs_per_worker: Integer = 500
     -- Nodes per worker round trip and calculation store transaction (D-044). The spike
     -- measured 25-400 with the same throughput; durable commits favour more.
@@ -394,16 +394,16 @@ surface BuildPublication {
 -- gives the same entity, so environments compare by identity.
 -- log_tail(worker): the last lines of the worker's error output kept by its
 -- supervisor, or null when it has none.
--- recomputation_priority(): the priority of a recomputation ticket (D-030: below
+-- recomputation_priority(): the priority of a recomputation work item (D-030: below
 -- interactive requests, above development).
--- queued_count(), priority_of(calculation_node), next_tickets_for(build, limit): queue
--- black boxes; next_tickets_for returns up to `limit` queued tickets in
+-- queued_count(), priority_of(calculation_node), next_work_items_for(build, limit): work queue
+-- black boxes; next_work_items_for returns up to `limit` queued work items in
 -- priority order that the build can run, and, when the plan has shared layers,
 -- only those the worker's host is warm for (02e SharedInputAwareDispatch).
--- next_to_start(worker): the assigned ticket the worker runs next, in the order
--- next_tickets_for returned.
--- A ticket is requeued (assigned or reported -> queued) when a build is withdrawn
--- while a job waits, or when its worker is stopped for another ticket's timeout
+-- next_to_start(worker): the assigned work item the worker runs next, in the order
+-- next_work_items_for returned.
+-- A work item is requeued (assigned or reported -> queued) when a build is withdrawn
+-- while a job waits, or when its worker is stopped for another work item's timeout
 -- (D-094). The graph's attempt count is unchanged; the attempt log closes the
 -- earlier attempt as "requeued" at the next assignment.
 
@@ -426,4 +426,4 @@ surface BuildPublication {
 -- TLS on fixed ports, falling back to an outbound-only host agent where the
 -- bank's firewall forbids inbound ports; the EOD peak is requested as a
 -- batch of hosts (Slurm job array), other demand one host at a time.
--- Resolved (D-056): a calculation node succeeds only at the bundle commit, and a lost worker has its reported-but-uncommitted tickets crashed (found by the Quint model, models/README.md).
+-- Resolved (D-056): a calculation node succeeds only at the bundle commit, and a lost worker has its reported-but-uncommitted work items crashed (found by the Quint model, models/README.md).

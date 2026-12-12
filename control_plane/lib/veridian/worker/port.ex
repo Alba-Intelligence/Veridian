@@ -310,8 +310,8 @@ defmodule Veridian.Worker.Port do
   defp on_message(_message, %{phase: :starting} = s), do: fail(s, "protocol error")
   defp on_message(%{type: :ready}, s), do: fail(s, "protocol error")
 
-  defp on_message(%{type: :started, ticket: ticket}, s) do
-    Dispatcher.report_started(s.dispatcher, s.worker_ref, ticket)
+  defp on_message(%{type: :started, work_item: work_item}, s) do
+    Dispatcher.report_started(s.dispatcher, s.worker_ref, work_item)
     {:noreply, s}
   end
 
@@ -320,7 +320,7 @@ defmodule Veridian.Worker.Port do
   defp on_message(%{type: :succeeded} = m, s) do
     case Id.parse(m.result_hash) do
       {:ok, hash} ->
-        Dispatcher.report_success(s.dispatcher, s.worker_ref, m.ticket, m.result_ref, hash)
+        Dispatcher.report_success(s.dispatcher, s.worker_ref, m.work_item, m.result_ref, hash)
         {:noreply, s}
 
       _ ->
@@ -329,8 +329,8 @@ defmodule Veridian.Worker.Port do
   end
 
   defp on_message(%{type: :rejected} = m, s) do
-    send_log(s, m.ticket, m.log_excerpt)
-    Dispatcher.report_rejection(s.dispatcher, s.worker_ref, m.ticket, m.reason)
+    send_log(s, m.work_item, m.log_excerpt)
+    Dispatcher.report_rejection(s.dispatcher, s.worker_ref, m.work_item, m.reason)
     {:noreply, s}
   end
 

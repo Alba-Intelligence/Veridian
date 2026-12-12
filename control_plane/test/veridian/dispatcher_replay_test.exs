@@ -74,9 +74,9 @@ defmodule Veridian.DispatcherReplayTest do
     assert commit_violations(good) == []
   end
 
-  # Negative control from the model: a trace that leaves reported tickets behind.
+  # Negative control from the model: a trace that leaves reported work items behind.
   # The code reaps them, so it must part from the model where a worker stops.
-  test "the mutant trace (no reaping of reported tickets) diverges where a worker stops" do
+  test "the mutant trace (no reaping of reported work items) diverges where a worker stops" do
     [trace] = Traces.dispatch_mutant_traces()
 
     error =
@@ -84,14 +84,14 @@ defmodule Veridian.DispatcherReplayTest do
         DispatcherCalcStoreAdapter.replay_named(trace)
       end
 
-    # A process exit (procDies) is a worker stop too: it requeues reported tickets in
+    # A process exit (procDies) is a worker stop too: it requeues reported work items in
     # the code (dispatch.ex worker_gone/4, mode :exit) and in the model (stopWith).
     assert error.message =~
              ~r/after step \d+ \((declareLost|computeTimeout|startTimeout|procDies)\)/
   end
 
   # Planted bug: a calculation store that answers a count without counting the calculation node. The
-  # scenario where a start timeout counts an attempt against the next ticket must diverge there,
+  # scenario where a start timeout counts an attempt against the next work item must diverge there,
   # on the attempts of the counted calculation node.
   test "a calculation store that does not count diverges from the model at the count" do
     trace = scenario!("startTimeoutTest")

@@ -180,24 +180,24 @@ surface FailedCalculationNodeDetail {
         demands WebFrontEnd
 }
 
--- The dispatch queue: tickets waiting or held, with the priority and age the
--- dispatcher orders them by (07d). Finished tickets are not shown.
-surface DispatchQueue {
+-- The work queue: work items waiting or held, with the priority and age the
+-- dispatcher orders them by (07d). Finished work items are not shown.
+surface WorkQueue {
     facing operator: batch/BatchOperator
-    context ticket: workers/JobTicket where phase != finished
+    context work_item: workers/WorkItem where phase != finished
 
     exposes:
-        ticket.calculation_node.calc_id
-        ticket.purpose
-        ticket.priority
-        ticket.enqueued_at
-        ticket.phase
+        work_item.calculation_node.calc_id
+        work_item.purpose
+        work_item.priority
+        work_item.enqueued_at
+        work_item.phase
 
     contracts:
         demands WebFrontEnd
 }
 
--- The bundles each worker holds: tickets assigned and tickets reported but not
+-- The bundles each worker holds: work items assigned and work items reported but not
 -- yet committed (07, D-044, D-056). A stopped worker is not shown.
 surface WorkerBundles {
     facing operator: batch/BatchOperator

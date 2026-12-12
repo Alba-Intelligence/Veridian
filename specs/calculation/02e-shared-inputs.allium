@@ -32,10 +32,10 @@ use "../compute/07b-compute-hosts.allium" as hosts
 -- Contracts
 ------------------------------------------------------------
 
--- Which tickets a worker takes (the `next_tickets_for` function of 07d
+-- Which work items a worker takes (the `next_work_items_for` function of 07d
 -- AssignJob), when the plan has shared stages.
 contract SharedInputAwareDispatch {
-    next_tickets_for: (worker: core/WorkerProcess, limit: Integer) -> List<core/JobTicket>
+    next_work_items_for: (worker: core/WorkerProcess, limit: Integer) -> List<core/WorkItem>
 
     -- The hosts that should hold the payload of a complete shared input before its
     -- dependents are assigned to them (RequestSharedInputWarming). Dispatch chooses them.
@@ -45,11 +45,11 @@ contract SharedInputAwareDispatch {
 
     @invariant AssignOnWarmHost
         -- model: shared_inputs.computeSharedInput shared_inputs.assignBundle
-        -- A ticket whose calculation node needs shared calculation nodes (its prerequisite shared inputs) goes
+        -- A work item whose calculation node needs shared calculation nodes (its prerequisite shared inputs) goes
         -- only to a worker on a host that already holds the payload of every
         -- one of them, and only once they are complete. A shared input starts only
         -- after the shared inputs it needs are complete and on that host. Among the
-        -- tickets that qualify, lower stages come first, then the usual order.
+        -- work items that qualify, lower stages come first, then the usual order.
 
     @invariant DependentsRunOnWarmHosts
         -- model: shared_inputs.dependentsRunOnWarmHosts

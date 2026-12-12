@@ -2,7 +2,7 @@ defmodule Veridian.CalcStore.Attempts do
   @moduledoc """
   Part of `Veridian.CalcStore`: the ComputationAttempt log (D-104; specs 02b, 02c, 02d).
 
-  `open/1` opens the attempts of tickets assigned to workers, in one transaction.
+  `open/1` opens the attempts of work items assigned to workers, in one transaction.
   `closer/1` gives the keyed commit and crash bundles their attempt step: it
   closes the running attempt of each applied keyed item inside that item's
   bundle transaction, so the attempt and the calculation node change together. Unkeyed
@@ -36,11 +36,11 @@ defmodule Veridian.CalcStore.Attempts do
         }
 
   @doc """
-  Opens the attempts of the tickets assigned to workers (02b ComputationStartsOnWorker,
+  Opens the attempts of the work items assigned to workers (02b ComputationStartsOnWorker,
   02c RecomputationStartsOnWorker), in one transaction.
 
-  Per ticket, in order: an attempt with the same key and worker already exists, so
-  `:replayed` and nothing changes; the ticket's key is not current (computation: the
+  Per work item, in order: an attempt with the same key and worker already exists, so
+  `:replayed` and nothing changes; the work item's key is not current (computation: the
   calculation node's `dispatch_key` while it computes; recomputation: the calculation node's `remat_key`
   while it has a recomputation in flight), so `:stale` and nothing changes;
   otherwise `:opened`: the calculation node's earlier running attempt is closed as crashed,

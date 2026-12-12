@@ -7,25 +7,25 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
   Test support. Needs a database (DataCase).
 
   Set-up: calculation nodes 0 and 1, workers w1 and w2 (slots: a slot is a worker of the
-  model, a ref is a process of the code), one ticket per bundle,
+  model, a ref is a process of the code), one work item per bundle,
   `config :veridian, max_attempts: 2`, alerts off, and a clock that moves only
   when an action fires a timer.
 
   Actions (each is one call or one timer of the code): `release(n, r)` arms the
   dispatch write with `r` and enqueues n; `take(w, n)` assigns and starts the
-  ticket (the model has no start event); `workerExits`, `timeout` and `report`
+  work item (the model has no start event); `workerExits`, `timeout` and `report`
   arm the crash or commit write with `r` and then exit, fire the compute timer or
   report success; `reportedWorkerExits(w, n)` exits the worker of a reported
-  ticket whose commit is pending, with no write; `retry(wr, r)` fires the pending retry of the write's kind and
+  work item whose commit is pending, with no write; `retry(wr, r)` fires the pending retry of the write's kind and
   calculation node with its reply armed; `respawn(w)` is a new process in slot w, registered
   under a new ref (`"w1#1"`, the generation counter starts at 0: the first process
-  of a slot is generation 0, `"w1#0"`); the old ref stays known, since a ticket it parked is
+  of a slot is generation 0, `"w1#0"`); the old ref stays known, since a work item it parked is
   still held by it. `cpRestart` restarts the dispatcher with `recover: true` over
   the same calculation store, with fresh refs for both slots. Every call uses the slot's
   current ref; the projection maps refs back to slots.
 
-  Scheduling: the code takes the queued ticket of highest priority (then the
-  lowest sequence), and a ticket's priority is the one given at its enqueue: the
+  Scheduling: the code takes the queued work item of highest priority (then the
+  lowest sequence), and a work item's priority is the one given at its enqueue: the
   release, or the recipe after a restart. The model's `take` chooses freely.
   `schedule/1` reads a trace before it is replayed: per restart epoch, the takes
   where both calculation nodes were queued must all pick one calculation node m, which gets priority 0 in
@@ -194,7 +194,7 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
         other -> raise "take(#{w}, #{n}) answered #{inspect(other)}"
       end
 
-    t = Map.fetch!(Dispatcher.snapshot(s.d).core.tickets, tid)
+    t = Map.fetch!(Dispatcher.snapshot(s.d).core.work_items, tid)
 
     if t.calc_node != calc(n),
       do: raise("take(#{w}, #{n}): the code assigned another calculation node")
@@ -204,7 +204,7 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
   end
 
   defp apply_action!(s, "workerExits", %{w: w, n: n, r: r}) do
-    _ = holder_ticket!(s, w, n)
+    _ = holder_work_item!(s, w, n)
     CalcStoreFenceCalcStore.arm(:crash_bundle, r)
     Dispatcher.worker_exited(s.d, ref(s, w), "exit")
     sync(s)
@@ -212,16 +212,16 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
     s
   end
 
-  # The worker exits after its report: no write is armed, the ticket follows the
+  # The worker exits after its report: no write is armed, the work item follows the
   # calculation store (D-106).
   defp apply_action!(s, "reportedWorkerExits", %{w: w, n: n}) do
-    _ = holder_ticket!(s, w, n)
+    _ = holder_work_item!(s, w, n)
     Dispatcher.worker_exited(s.d, ref(s, w), "exit")
     sync(s)
   end
 
   defp apply_action!(s, "timeout", %{w: w, n: n, r: r}) do
-    _ = holder_ticket!(s, w, n)
+    _ = holder_work_item!(s, w, n)
     CalcStoreFenceCalcStore.arm(:crash_bundle, r)
     fire_compute!(s, w)
     sync(s)
@@ -230,7 +230,7 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
   end
 
   defp apply_action!(s, "report", %{w: w, n: n, r: r}) do
-    tid = holder_ticket!(s, w, n)
+    tid = holder_work_item!(s, w, n)
     CalcStoreFenceCalcStore.arm(:commit_bundle, r)
     Dispatcher.report_success(s.d, ref(s, w), tid, "r#{n}", result(n))
     sync(s)
@@ -278,19 +278,19 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
     :ok
   end
 
-  # The ticket held by the current ref of slot `w` must be calculation node n's ticket (the
+  # The work item held by the current ref of slot `w` must be calculation node n's work item (the
   # model's holder).
-  defp holder_ticket!(s, w, n) do
+  defp holder_work_item!(s, w, n) do
     ref = ref(s, w)
     snap = Dispatcher.snapshot(s.d)
 
-    case Enum.find(snap.core.tickets, fn {_id, t} -> t.worker == ref end) do
+    case Enum.find(snap.core.work_items, fn {_id, t} -> t.worker == ref end) do
       {tid, t} ->
         if t.calc_node != calc(n), do: raise("#{w} holds another calculation node than #{n}")
         tid
 
       nil ->
-        raise "#{w} holds no ticket"
+        raise "#{w} holds no work item"
     end
   end
 
@@ -440,7 +440,7 @@ defmodule Veridian.Test.CalcStoreFenceAdapter do
           calc_store: CalcStoreFenceCalcStore,
           mode: :manual,
           bundle_size: 1,
-          queue_capacity: 10,
+          work_queue_capacity: 10,
           max_jobs_per_worker: 1_000_000,
           start_timeout_ms: 60_000,
           compute_timeout_ms: 5_000,

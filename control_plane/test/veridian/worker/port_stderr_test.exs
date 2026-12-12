@@ -127,7 +127,7 @@ defmodule Veridian.Worker.PortStderrTest do
     rejected = %{
       "v" => 1,
       "type" => "rejected",
-      "ticket" => 7,
+      "work_item" => 7,
       "reason" => "bad input",
       "log_excerpt" => "job seven failed"
     }

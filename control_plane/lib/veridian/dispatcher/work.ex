@@ -40,8 +40,8 @@ defmodule Veridian.Dispatcher.Work do
   @doc false
   def build_jobs(core, ids) do
     Enum.map(ids, fn id ->
-      t = Map.fetch!(core.tickets, id)
-      %{ticket_id: id, calc_id: t.calc_node, purpose: t.purpose, payload: t.payload}
+      t = Map.fetch!(core.work_items, id)
+      %{work_item_id: id, calc_id: t.calc_node, purpose: t.purpose, payload: t.payload}
     end)
   end
 
@@ -58,16 +58,16 @@ defmodule Veridian.Dispatcher.Work do
 
   # Reports ---------------------------------------------------------------------
 
-  # The worker has started ticket `ticket_id`: the start timer gives way to the
-  # compute timer of that ticket.
+  # The worker has started work item `work_item_id`: the start timer gives way to the
+  # compute timer of that work item.
   @doc false
-  def report_started_event(s, worker, ticket_id) do
-    case Dispatch.report_started(s.core, worker, ticket_id) do
+  def report_started_event(s, worker, work_item_id) do
+    case Dispatch.report_started(s.core, worker, work_item_id) do
       {:ok, core} ->
         s
         |> Veridian.Dispatcher.adopt(core)
-        |> Veridian.Dispatcher.Starts.started(core, ticket_id)
-        |> Veridian.Dispatcher.arm(:compute, worker, s.compute_timeout_ms, ticket_id)
+        |> Veridian.Dispatcher.Starts.started(core, work_item_id)
+        |> Veridian.Dispatcher.arm(:compute, worker, s.compute_timeout_ms, work_item_id)
 
       {:ignored, _} ->
         s
@@ -78,9 +78,9 @@ defmodule Veridian.Dispatcher.Work do
   @doc false
   def report_event(s, worker, {:ok, core}) do
     s = Veridian.Dispatcher.adopt(s, core)
-    # Only progress on the running ticket supersedes a failed timeout of it.
+    # Only progress on the running work item supersedes a failed timeout of it.
     s =
-      if running_ticket?(s.core, worker),
+      if running_work_item?(s.core, worker),
         do: s,
         else: Veridian.Dispatcher.Failures.forget_timeouts(s, worker)
 
@@ -89,12 +89,12 @@ defmodule Veridian.Dispatcher.Work do
 
   def report_event(s, _worker, {:ignored, _core}), do: s
 
-  # A started ticket that is still assigned keeps its compute timer. Otherwise the
-  # start timer waits for the next ticket, or the bundle is committed.
+  # A started work item that is still assigned keeps its compute timer. Otherwise the
+  # start timer waits for the next work item, or the bundle is committed.
   @doc false
   def after_report(s, worker) do
     cond do
-      running_ticket?(s.core, worker) ->
+      running_work_item?(s.core, worker) ->
         s
 
       Dispatch.next_to_start(s.core, worker) != nil ->
@@ -107,8 +107,8 @@ defmodule Veridian.Dispatcher.Work do
   end
 
   @doc false
-  def running_ticket?(core, worker) do
-    Enum.any?(core.tickets, fn {_id, t} ->
+  def running_work_item?(core, worker) do
+    Enum.any?(core.work_items, fn {_id, t} ->
       t.worker == worker and t.phase == :assigned and t.started
     end)
   end
@@ -130,20 +130,20 @@ defmodule Veridian.Dispatcher.Work do
   @doc false
   def commit(s, worker, known \\ nil) do
     case Dispatch.commit_bundle(s.core, worker) do
-      {:ok, core, tickets} ->
-        case Fence.next_keys(s, tickets, known, &Fence.commit_needs_key?/1) do
+      {:ok, core, work_items} ->
+        case Fence.next_keys(s, work_items, known, &Fence.commit_needs_key?/1) do
           {:ok, next} ->
             key = {:commit, worker}
 
             entries = fn ->
-              for t <- tickets,
+              for t <- work_items,
                   t.key != nil,
                   t.outcome == :rejected,
                   do: {t.calc_node, t.rejection_reason}
             end
 
             {details, s} = Attempts.details(s, key, worker, entries)
-            commit_write(s, worker, core, tickets, next, details)
+            commit_write(s, worker, core, work_items, next, details)
 
           {:error, _} ->
             Failures.calc_store_failed(s, {:commit, worker}, known)
@@ -154,12 +154,12 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  defp commit_write(s, worker, core, tickets, next, details) do
-    items = Enum.map(tickets, &Fence.commit_item(&1, next[&1.id]))
+  defp commit_write(s, worker, core, work_items, next, details) do
+    items = Enum.map(work_items, &Fence.commit_item(&1, next[&1.id]))
     opts = [requeue: true, details: details]
 
     case Failures.calc_store_call(s, :commit_bundle, [items, opts]) do
-      {:ok, answers} when is_list(answers) and length(answers) == length(tickets) ->
+      {:ok, answers} when is_list(answers) and length(answers) == length(work_items) ->
         stale? = Enum.any?(answers, &Fence.stale?/1)
 
         s
@@ -167,7 +167,7 @@ defmodule Veridian.Dispatcher.Work do
         |> Veridian.Dispatcher.disarm(worker)
         |> Veridian.Dispatcher.adopt(core)
         |> stop_after_commit(worker, stale?)
-        |> apply_answers(Enum.zip_with(tickets, answers, &{&1, next[&1.id], &2}))
+        |> apply_answers(Enum.zip_with(work_items, answers, &{&1, next[&1.id], &2}))
         |> offer_work()
 
       _failed ->
@@ -177,16 +177,16 @@ defmodule Veridian.Dispatcher.Work do
     end
   end
 
-  # 07d BundleCommitted: a bundle with a stale ticket stops its worker, which was
-  # running a replaced ticket. It holds nothing more, so nothing is counted.
+  # 07d BundleCommitted: a bundle with a stale work item stops its worker, which was
+  # running a replaced work item. It holds nothing more, so nothing is counted.
   defp stop_after_commit(s, worker, false), do: stop_if_recycled(s, worker)
 
   defp stop_after_commit(s, worker, true) do
-    case Dispatch.worker_gone(s.core, worker, "stale ticket", :lost) do
+    case Dispatch.worker_gone(s.core, worker, "stale work item", :lost) do
       {:ok, core, []} ->
         s
         |> Veridian.Dispatcher.adopt(core)
-        |> Failures.stop_worker_or_alert(worker, "stale ticket")
+        |> Failures.stop_worker_or_alert(worker, "stale work item")
 
       _already_stopped ->
         stop_if_recycled(s, worker)
@@ -206,8 +206,8 @@ defmodule Veridian.Dispatcher.Work do
 
   # Answers ----------------------------------------------------------------------
 
-  # Applies the calculation store's answer to each ticket of a finished event, given as
-  # `{ticket, next_key, answer}`. A requeue is a new ticket with the next key; a
+  # Applies the calculation store's answer to each work item of a finished event, given as
+  # `{work_item, next_key, answer}`. A requeue is a new work item with the next key; a
   # settled calculation node is reported to `:on_settled`; a skipped item is alerted and never
   # requeued. A replayed answer acts as the lost reply would have; a stale one is
   # discarded and the dispatcher follows the calculation store (D-104).
@@ -216,7 +216,7 @@ defmodule Veridian.Dispatcher.Work do
 
   @doc false
   def answer_one({t, next, answer}, s) when answer in [:requeue, {:replayed, :requeue}],
-    do: Veridian.Dispatcher.Enqueue.requeue_ticket(s, t, next)
+    do: Veridian.Dispatcher.Enqueue.requeue_work_item(s, t, next)
 
   def answer_one({t, _next, answer}, s) when answer in [:settled, {:replayed, :settled}] do
     s.on_settled.({t.calc_node, :settled})

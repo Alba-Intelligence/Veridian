@@ -6,7 +6,7 @@ defmodule Veridian.Test.LostReplyCalcStore do
   `lose_uncommitted_next(op, n)` answers `{:error, :timeout}` without running the
   write (not committed, reply lost).
   `fail_keys_next(n)` makes the next n `new_keys/1` calls raise. Every crash
-  count the calculation store applies is counted under the ticket key it carried.
+  count the calculation store applies is counted under the work item key it carried.
   """
   alias Veridian.CalcStore
 
@@ -24,7 +24,7 @@ defmodule Veridian.Test.LostReplyCalcStore do
 
   def fail_keys_next(n), do: Agent.update(__MODULE__, &%{&1 | fail_keys: &1.fail_keys + n})
 
-  @doc "Applied crash counts, by the key of the counted ticket."
+  @doc "Applied crash counts, by the key of the counted work item."
   def counts, do: Agent.get(__MODULE__, & &1.counts)
 
   @doc "The arguments of every call of `op`, in order."
@@ -56,8 +56,8 @@ defmodule Veridian.Test.LostReplyCalcStore do
   def recovery_set, do: CalcStore.recovery_set()
   def lookup(calc_id), do: CalcStore.lookup(calc_id)
 
-  def start_ticket(calc_id, purpose, key, at),
-    do: CalcStore.start_ticket(calc_id, purpose, key, at)
+  def start_work_item(calc_id, purpose, key, at),
+    do: CalcStore.start_work_item(calc_id, purpose, key, at)
 
   def clear_start(calc_id, purpose, key), do: CalcStore.clear_start(calc_id, purpose, key)
   def clear_recovered_starts, do: CalcStore.clear_recovered_starts()

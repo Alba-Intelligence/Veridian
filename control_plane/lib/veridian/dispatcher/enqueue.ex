@@ -1,6 +1,6 @@
 defmodule Veridian.Dispatcher.Enqueue do
   @moduledoc """
-  Part of `Veridian.Dispatcher`: worker registration, enqueued items, recovery after a restart, held-back items and the queue.
+  Part of `Veridian.Dispatcher`: worker registration, enqueued items, recovery after a restart, held-back items and the work queue.
 
   First dispatches are keyed (D-104). The key of a calculation node is drawn before its
   dispatch write and kept in `dispatch_keys` until the calculation store has answered for
@@ -61,7 +61,7 @@ defmodule Veridian.Dispatcher.Enqueue do
     case dispatch_each(s, ids) do
       {:ok, answers} ->
         keys = Map.take(s.dispatch_keys, ids)
-        {out, s} = queue_plan(plan, answers, keys, settle_keys(s, ids))
+        {out, s} = work_queue_plan(plan, answers, keys, settle_keys(s, ids))
         {:ok, merge_answers(pre, out), s}
 
       # Refused and rolled back: nothing written, nothing kept, no retry (D-105).
@@ -74,7 +74,7 @@ defmodule Veridian.Dispatcher.Enqueue do
         entries = for {calc, priority, spec} <- now, do: entry(calc, priority, spec)
         retry_key = {:dispatch, {:enqueue, s.next_token + 1}}
         retrying = List.duplicate({:retrying, reason}, length(now))
-        {out, s} = queue_plan(plan, retrying, %{}, s)
+        {out, s} = work_queue_plan(plan, retrying, %{}, s)
         {:ok, merge_answers(pre, out), Failures.calc_store_failed(s, retry_key, entries)}
     end
   end
@@ -166,7 +166,7 @@ defmodule Veridian.Dispatcher.Enqueue do
                 recovered_keys: Map.delete(s.recovered_keys, calc)
             }
 
-            {:ok, queue_ticket(s, calc, priority, purpose, spec, retry: true, key: key)}
+            {:ok, queue_work_item(s, calc, priority, purpose, spec, retry: true, key: key)}
 
           {:error, reason} ->
             {{:invalid_spec, reason}, s}
@@ -218,7 +218,7 @@ defmodule Veridian.Dispatcher.Enqueue do
   def recover_with(s, calc, purpose, spec, priority, key) do
     case s.validate_spec.(spec) do
       :ok ->
-        queue_ticket(s, calc, priority, purpose, spec, retry: true, key: key)
+        queue_work_item(s, calc, priority, purpose, spec, retry: true, key: key)
 
       {:error, reason} ->
         s
@@ -236,7 +236,7 @@ defmodule Veridian.Dispatcher.Enqueue do
     }
 
   # `{calc_id, priority}` has no spec; `{calc_id, priority, spec}` keeps the spec
-  # as the ticket payload, the job recipe the worker runs (worker-wire.md, 7).
+  # as the work item payload, the job recipe the worker runs (worker-wire.md, 7).
   @doc false
   def normalize_item({calc, priority}), do: {calc, priority, nil}
   def normalize_item({calc, priority, spec}), do: {calc, priority, spec}
@@ -261,13 +261,13 @@ defmodule Veridian.Dispatcher.Enqueue do
   # Queues the taken items the calculation store dispatched, each with its key, and answers
   # every item in order.
   @doc false
-  def queue_plan(plan, answers, keys, s) do
+  def work_queue_plan(plan, answers, keys, s) do
     {out, {s, []}} =
       Enum.map_reduce(plan, {s, answers}, fn
         {:take, {calc, priority, spec}}, {acc, [answer | rest]} ->
           acc =
             if answer == :ok,
-              do: queue_first(acc, calc, priority, spec, Map.get(keys, calc)),
+              do: work_queue_first(acc, calc, priority, spec, Map.get(keys, calc)),
               else: acc
 
           {answer, {acc, rest}}
@@ -282,14 +282,14 @@ defmodule Veridian.Dispatcher.Enqueue do
     {out, s}
   end
 
-  # A first dispatch the calculation store answered :ok (applied or replayed). A ticket with
+  # A first dispatch the calculation store answered :ok (applied or replayed). A work item with
   # that key that is already open stands: no duplicate.
-  defp queue_first(s, calc, priority, spec, key) do
+  defp work_queue_first(s, calc, priority, spec, key) do
     t = %{calc_node: calc, purpose: :computation, priority: priority, payload: spec}
 
     if Fence.open?(s.core, t, &(&1.key == key)),
       do: s,
-      else: queue_ticket(s, calc, priority, :computation, spec, key: key, retry: true)
+      else: queue_work_item(s, calc, priority, :computation, spec, key: key, retry: true)
   end
 
   # The keyed dispatch write of `ids` (their keys are in `dispatch_keys`).
@@ -313,10 +313,10 @@ defmodule Veridian.Dispatcher.Enqueue do
 
   # Room that an assignment frees dispatches held-back items: the highest priority
   # first, then the oldest (HeldBackCalcNodeDispatched). The calculation store is called before a
-  # ticket is queued, as for a fresh item. A refused write keeps them held and is
+  # work item is queued, as for a fresh item. A refused write keeps them held and is
   # retried; a retry that finds no room or nothing held is dropped. An item whose
   # release may have committed (its key is still pending) is sent again first,
-  # whatever the room, so that its calculation node does not compute without a ticket.
+  # whatever the room, so that its calculation node does not compute without a work item.
   @doc false
   def release_held(s) do
     key = {:release, :held_back}
@@ -370,7 +370,8 @@ defmodule Veridian.Dispatcher.Enqueue do
 
   @doc false
   def release_one({entry, :ok}, s, keys),
-    do: queue_first(s, entry.calc_id, entry.priority, entry.spec, Map.get(keys, entry.calc_id))
+    do:
+      work_queue_first(s, entry.calc_id, entry.priority, entry.spec, Map.get(keys, entry.calc_id))
 
   def release_one({entry, {:skipped, reason}}, s, _keys),
     do: Failures.alert_event(s, {:calc_store_refused, entry.calc_id, reason})
@@ -378,34 +379,36 @@ defmodule Veridian.Dispatcher.Enqueue do
   def release_one({entry, answer}, s, _keys),
     do: Failures.alert_event(s, {:calc_store_refused, entry.calc_id, answer})
 
-  # The one place where tickets get their ids. Requeued tickets come through here
+  # The one place where work items get their ids. Requeued work items come through here
   # too, with `retry: true`.
   @doc false
-  # `next_id` is the id the next ticket gets: hand it out, then count up. The first
-  # ticket of a dispatcher that does not recover is 0 (see `Veridian.Dispatcher`).
-  def queue_ticket(s, calc, priority, purpose, payload, opts) do
+  # `next_id` is the id the next work item gets: hand it out, then count up. The first
+  # work item of a dispatcher that does not recover is 0 (see `Veridian.Dispatcher`).
+  def queue_work_item(s, calc, priority, purpose, payload, opts) do
     id = s.next_id
     {:ok, core} = Dispatch.enqueue(s.core, id, calc, purpose, priority, payload, opts)
     %{s | core: core, next_id: id + 1}
   end
 
-  # A ticket like `t` (calculation node, priority, purpose, payload) with `key`, as a retry. A
-  # keyed ticket is not queued twice: an open ticket with that key stands.
+  # A work item like `t` (calculation node, priority, purpose, payload) with `key`, as a retry. A
+  # keyed work item is not queued twice: an open work item with that key stands.
   @doc false
-  def queue_like(s, t, key) do
+  def work_queue_like(s, t, key) do
     if key != nil and Fence.open?(s.core, t, &(&1.key == key)),
       do: s,
-      else: queue_ticket(s, t.calc_node, t.priority, t.purpose, t.payload, retry: true, key: key)
+      else:
+        queue_work_item(s, t.calc_node, t.priority, t.purpose, t.payload, retry: true, key: key)
   end
 
-  # The ticket that replaces `t` after a requeue answer: the next key, or none for
-  # an unkeyed ticket.
+  # The work item that replaces `t` after a requeue answer: the next key, or none for
+  # an unkeyed work item.
   @doc false
-  def requeue_ticket(s, t, next), do: queue_like(s, t, if(t.key == nil, do: nil, else: next))
+  def requeue_work_item(s, t, next),
+    do: work_queue_like(s, t, if(t.key == nil, do: nil, else: next))
 
   @doc false
-  def queued_count(core), do: Enum.count(core.tickets, fn {_, t} -> t.phase == :queued end)
+  def queued_count(core), do: Enum.count(core.work_items, fn {_, t} -> t.phase == :queued end)
 
   @doc false
-  def free_room(core), do: max(core.queue_capacity - queued_count(core), 0)
+  def free_room(core), do: max(core.work_queue_capacity - queued_count(core), 0)
 end

@@ -53,12 +53,12 @@ defmodule Veridian.Worker.PortTransportTest do
     %{pid: pid, ref: ref}
   end
 
-  defp job(ticket) do
-    model = Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, "model-#{ticket}"))
-    calc = Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "calc-#{ticket}"))
+  defp job(work_item) do
+    model = Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, "model-#{work_item}"))
+    calc = Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "calc-#{work_item}"))
 
     %{
-      ticket_id: ticket,
+      work_item_id: work_item,
       calc_id: calc,
       purpose: :computation,
       payload: %{
@@ -101,7 +101,7 @@ defmodule Veridian.Worker.PortTransportTest do
           }
         },
         %{"expect" => "bundle"},
-        %{"send" => %{"v" => 1, "type" => "started", "ticket" => 1}},
+        %{"send" => %{"v" => 1, "type" => "started", "work_item" => 1}},
         %{"hang" => true}
       ])
 

@@ -38,7 +38,7 @@ per perimeter (D-036, D-039).
 | End-of-day run, cut-off to results ready for sign-off | 2 hours at stress, on grid hosts |
 | Calculation store: node completions recorded | 1,000 per second sustained (design needs ~35/s over 2 h; stress ~320/s; 3x headroom) |
 | Memo lookup by calc_id with 100 million nodes stored | under 2 ms at the 99th percentile |
-| Dispatch overhead per job (queue, Arrow hand-off, calculation store write) | under 5 ms median, under 20 ms at the 99th percentile |
+| Dispatch overhead per job (work queue, Arrow hand-off, calculation store write) | under 5 ms median, under 20 ms at the 99th percentile |
 | Julia worker ready after start, with a precompiled system image | under 30 s; first job after ready under 1 s extra |
 | Grid allocation granted to host serving | under 2 minutes after Slurm grants it |
 | Desk view of 1,000 swaps, market objects already computed | under 5 s (D-038) |

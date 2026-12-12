@@ -1,7 +1,7 @@
 defmodule Veridian.Store.Attempt do
   @moduledoc """
   One dispatch of a computation or a recomputation (spec 02d `ComputationAttempt`,
-  D-064, D-104). Opened when the ticket is assigned to a worker
+  D-064, D-104). Opened when the work item is assigned to a worker
   (`Veridian.CalcStore.Attempts.open/1`) and closed by the keyed commit and crash
   writes. Identified by calculation node, key and worker: writing the same attempt
   twice inserts it once. At most one attempt per calculation node is running.

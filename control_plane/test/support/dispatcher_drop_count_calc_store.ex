@@ -1,7 +1,7 @@
 defmodule Veridian.Test.DispatcherCalcStoreAdapter.DropCountCalcStore do
   @moduledoc """
   A planted bug for the negative control: the calculation store answers a crash bundle
-  `:requeue` without counting the calculation node. The ticket comes back, the attempt does
+  `:requeue` without counting the calculation node. The work item comes back, the attempt does
   not, so the replay must diverge on `attempts` at the first count.
   """
 
@@ -13,8 +13,8 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.DropCountCalcStore do
   def new_keys(n), do: RecordingCalcStore.new_keys(n)
   def lookup(calc_id), do: RecordingCalcStore.lookup(calc_id)
 
-  def start_ticket(calc_id, purpose, key, at),
-    do: RecordingCalcStore.start_ticket(calc_id, purpose, key, at)
+  def start_work_item(calc_id, purpose, key, at),
+    do: RecordingCalcStore.start_work_item(calc_id, purpose, key, at)
 
   def clear_start(calc_id, purpose, key),
     do: RecordingCalcStore.clear_start(calc_id, purpose, key)

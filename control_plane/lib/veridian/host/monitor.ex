@@ -237,7 +237,7 @@ defmodule Veridian.Host.Monitor do
   end
 
   # D-116: the grace has ended. Each place of the previous run that no host of this
-  # run has been heard from is declared gone: no count, no ticket touched, and no
+  # run has been heard from is declared gone: no count, no work item touched, and no
   # fence (the host cannot be reached; its lost connection fences it, 07b). A place
   # already on record (gone, or joined in this run) is left alone.
   defp end_grace(s) do

@@ -56,7 +56,7 @@ defmodule Veridian.Worker.PortDispatcherTest do
       Dispatcher.start_link(
         mode: :auto,
         bundle_size: 2,
-        queue_capacity: 10,
+        work_queue_capacity: 10,
         transport: {PortTransport, handle},
         validate_spec: &Veridian.Worker.Wire.validate_spec/1,
         on_settled: fn event -> send(test, {:settled, event}) end
@@ -103,12 +103,12 @@ defmodule Veridian.Worker.PortDispatcherTest do
     start_worker(d, ref, [
       %{"send" => ready()},
       %{"expect" => "bundle"},
-      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 0}},
+      %{"send" => %{"v" => 1, "type" => "started", "work_item" => 0}},
       %{
         "send" => %{
           "v" => 1,
           "type" => "succeeded",
-          "ticket" => 0,
+          "work_item" => 0,
           "result_ref" => "file:///tmp/result-1",
           "result_hash" => @result_hash,
           "compute_us" => 5
@@ -125,7 +125,7 @@ defmodule Veridian.Worker.PortDispatcherTest do
     assert :ok = PortTransport.stop_worker(%{registry: @registry}, ref, "recycled")
   end
 
-  test "a bundle that cannot be sent in time is a send failure: the worker is stopped and the tickets stay queued" do
+  test "a bundle that cannot be sent in time is a send failure: the worker is stopped and the work items stay queued" do
     [a] = pending_calc_nodes(1, 1)
     d = start_dispatcher(%{registry: @registry, send_timeout_ms: 0})
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0, spec()}])
@@ -139,8 +139,8 @@ defmodule Veridian.Worker.PortDispatcherTest do
 
     assert Process.alive?(d)
     snap = Dispatcher.snapshot(d)
-    assert map_size(snap.core.tickets) == 1
-    assert Enum.all?(snap.core.tickets, fn {_, t} -> t.phase == :queued end)
+    assert map_size(snap.core.work_items) == 1
+    assert Enum.all?(snap.core.work_items, fn {_, t} -> t.phase == :queued end)
     assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
   end
 end

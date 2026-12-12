@@ -46,8 +46,8 @@ defmodule Veridian.DispatcherAttemptsTest.CalcStore do
   def new_keys(n), do: CalcStore.new_keys(n)
   def lookup(calc_id), do: CalcStore.lookup(calc_id)
 
-  def start_ticket(calc_id, purpose, key, at),
-    do: CalcStore.start_ticket(calc_id, purpose, key, at)
+  def start_work_item(calc_id, purpose, key, at),
+    do: CalcStore.start_work_item(calc_id, purpose, key, at)
 
   def clear_start(calc_id, purpose, key), do: CalcStore.clear_start(calc_id, purpose, key)
   def clear_recovered_starts, do: CalcStore.clear_recovered_starts()
@@ -97,7 +97,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       calc_store: Double,
       mode: :manual,
       bundle_size: 1,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 60_000,
       compute_timeout_ms: 5_000,
       retry_backoff_ms: 1_000,
@@ -122,25 +122,25 @@ defmodule Veridian.DispatcherAttemptsTest do
   end
 
   # Enqueues `a`, registers worker `w` with `env` as its handshake (nil: none),
-  # assigns it a bundle and reports the ticket started. Answers the ticket id.
+  # assigns it a bundle and reports the work item started. Answers the work item id.
   defp running(d, a, w, env \\ @env) do
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
     assert :ok = Dispatcher.register_worker(d, w, @build)
     assert :ok = Dispatcher.worker_ready(d, w, env)
-    assert {:ok, [ticket]} = Dispatcher.assign(d, w)
-    assert :ok = Dispatcher.report_started(d, w, ticket)
+    assert {:ok, [work_item]} = Dispatcher.assign(d, w)
+    assert :ok = Dispatcher.report_started(d, w, work_item)
     _ = Dispatcher.snapshot(d)
-    ticket
+    work_item
   end
 
-  defp key_of(d, ticket), do: Dispatcher.snapshot(d).core.tickets[ticket].key
+  defp key_of(d, work_item), do: Dispatcher.snapshot(d).core.work_items[work_item].key
 
   describe "opening at assignment" do
     test "the attempt is opened with the worker's environment" do
       {d, _t, _c} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
-      key = key_of(d, ticket)
+      work_item = running(d, a, "h1/1")
+      key = key_of(d, work_item)
 
       assert [att] = attempts(a)
       assert att.sequence == 0
@@ -158,7 +158,7 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a worker registered without an environment is recorded as unknown, threads 0" do
       {d, _t, _c} = start_dispatcher()
       a = pending(:a)
-      _ticket = running(d, a, "h1/1", nil)
+      _work_item = running(d, a, "h1/1", nil)
 
       assert [att] = attempts(a)
       assert att.julia_version == "unknown"
@@ -172,9 +172,9 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a success closes the attempt as succeeded with its result hash" do
       {d, _t, _c} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
+      work_item = running(d, a, "h1/1")
 
-      :ok = Dispatcher.report_success(d, "h1/1", ticket, "ref-a", result(:a))
+      :ok = Dispatcher.report_success(d, "h1/1", work_item, "ref-a", result(:a))
       _ = Dispatcher.snapshot(d)
 
       assert [att] = attempts(a)
@@ -186,10 +186,10 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a rejection closes the attempt as rejected, with its reason and the log tail" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
+      work_item = running(d, a, "h1/1")
       FakeTransport.set_log_tail(t, "h1/1", "stderr tail")
 
-      :ok = Dispatcher.report_rejection(d, "h1/1", ticket, "bad input")
+      :ok = Dispatcher.report_rejection(d, "h1/1", work_item, "bad input")
       _ = Dispatcher.snapshot(d)
 
       assert [att] = attempts(a)
@@ -201,7 +201,7 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a worker death closes the attempt as crashed, with the exit reason and log tail" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
-      _ticket = running(d, a, "h1/1")
+      _work_item = running(d, a, "h1/1")
       FakeTransport.set_log_tail(t, "h1/1", "out of memory")
 
       :ok = Dispatcher.worker_exited(d, "h1/1", "exit 70")
@@ -216,7 +216,7 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a compute timeout closes the attempt as crashed with reason timeout" do
       {d, t, clock} = start_dispatcher()
       a = pending(:a)
-      _ticket = running(d, a, "h1/1")
+      _work_item = running(d, a, "h1/1")
       FakeTransport.set_log_tail(t, "h1/1", "still running")
 
       ManualClock.advance(clock, 5_000)
@@ -231,12 +231,12 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a retried commit sends the same details, captured once" do
       {d, t, clock} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
-      key = key_of(d, ticket)
+      work_item = running(d, a, "h1/1")
+      key = key_of(d, work_item)
       FakeTransport.set_log_tail(t, "h1/1", "first tail")
 
       Double.fail_next(:commit_bundle)
-      :ok = Dispatcher.report_rejection(d, "h1/1", ticket, "bad input")
+      :ok = Dispatcher.report_rejection(d, "h1/1", work_item, "bad input")
       _ = Dispatcher.snapshot(d)
 
       # The tail changes before the retry: the retry must still send the first one.
@@ -260,10 +260,10 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a failing log tail alerts, and the attempt closes with no excerpt" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
+      work_item = running(d, a, "h1/1")
       FakeTransport.fail_next_log_tail(t)
 
-      :ok = Dispatcher.report_rejection(d, "h1/1", ticket, "bad input")
+      :ok = Dispatcher.report_rejection(d, "h1/1", work_item, "bad input")
       _ = Dispatcher.snapshot(d)
 
       assert_received {:alert, {:log_tail_failed, "h1/1", _}}
@@ -281,7 +281,7 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "the tail sent before an exit is the crashed attempt's excerpt" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
-      _ticket = running(d, a, "h1/1")
+      _work_item = running(d, a, "h1/1")
       FakeTransport.fail_next_log_tail(t)
 
       :ok = Dispatcher.worker_log(d, "h1/1", :exit, "last words")
@@ -296,11 +296,11 @@ defmodule Veridian.DispatcherAttemptsTest do
     test "a rejected job's own excerpt is preferred to the worker's tail" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
-      ticket = running(d, a, "h1/1")
+      work_item = running(d, a, "h1/1")
       FakeTransport.set_log_tail(t, "h1/1", "whole worker tail")
 
-      :ok = Dispatcher.worker_log(d, "h1/1", ticket, "this job's log")
-      :ok = Dispatcher.report_rejection(d, "h1/1", ticket, "bad input")
+      :ok = Dispatcher.worker_log(d, "h1/1", work_item, "this job's log")
+      :ok = Dispatcher.report_rejection(d, "h1/1", work_item, "bad input")
       _ = Dispatcher.snapshot(d)
 
       assert [%{outcome: :rejected, log_excerpt: "this job's log"}] = attempts(a)
@@ -317,12 +317,12 @@ defmodule Veridian.DispatcherAttemptsTest do
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert :ok = Dispatcher.register_worker(d, "h1/1", @build)
       assert :ok = Dispatcher.worker_ready(d, "h1/1", @env)
-      assert {:ok, [ticket]} = Dispatcher.assign(d, "h1/1")
+      assert {:ok, [work_item]} = Dispatcher.assign(d, "h1/1")
 
       assert_received {:alert, {:attempts_open_failed, "h1/1", {:error, :calc_store_down}}}
 
       snap = Dispatcher.snapshot(d)
-      assert %{phase: :assigned, started: false} = snap.core.tickets[ticket]
+      assert %{phase: :assigned, started: false} = snap.core.work_items[work_item]
       assert %{kind: :start} = snap.armed["h1/1"]
       assert snap.failures == %{}
       assert [{"h1/1", [_job]}] = FakeTransport.sent(t)

@@ -1,17 +1,17 @@
 defmodule Veridian.Dispatcher.Fence do
   @moduledoc """
   Part of `Veridian.Dispatcher`: fencing keys (D-104; model `calc_store_fence.qnt`;
-  07d BundleCommitted, TicketFollowsCalcStore).
+  07d BundleCommitted, WorkItemFollowsCalcStore).
 
-  Every ticket carries the key of its calculation node (`dispatch_key`, or `remat_key` for a
+  Every work item carries the key of its calculation node (`dispatch_key`, or `remat_key` for a
   recomputation). Keys are drawn from the calculation store before the write that needs
-  them, and a retry re-sends the keys of the write it repeats. A ticket with no
+  them, and a retry re-sends the keys of the write it repeats. A work item with no
   key (a calculation node recovered from before D-104, which has none stored) is written
   unkeyed, as before D-104: it has no fence, so a lost reply can still count it
   twice.
 
   After a stale answer the dispatcher follows the calculation store: it reads the calculation node and,
-  if it still computes (or its recomputation is in flight), queues a ticket with
+  if it still computes (or its recomputation is in flight), queues a work item with
   the calculation node's current key unless one is open; a settled calculation node is reported to
   `:on_settled`, as the lost answer would have been.
   """
@@ -36,10 +36,10 @@ defmodule Veridian.Dispatcher.Fence do
   end
 
   @doc false
-  # The next keys of the keyed `tickets` that `needs?` selects, by ticket id. A key
+  # The next keys of the keyed `work_items` that `needs?` selects, by work item id. A key
   # already in `known` is kept (a retry re-sends it); the others are drawn.
-  def next_keys(s, tickets, known, needs? \\ fn _t -> true end) do
-    ids = for t <- tickets, t.key != nil, needs?.(t), do: t.id
+  def next_keys(s, work_items, known, needs? \\ fn _t -> true end) do
+    ids = for t <- work_items, t.key != nil, needs?.(t), do: t.id
     kept = Map.take(known || %{}, ids)
     missing = Enum.reject(ids, &Map.has_key?(kept, &1))
 
@@ -48,12 +48,12 @@ defmodule Veridian.Dispatcher.Fence do
   end
 
   @doc false
-  # The crash item of a counted ticket (WorkerDies, WorkerStoppedForTimeout).
+  # The crash item of a counted work item (WorkerDies, WorkerStoppedForTimeout).
   def crash_item(%{key: nil} = t, _next), do: {t.purpose, t.calc_node}
   def crash_item(t, next), do: {t.purpose, t.calc_node, t.key, next}
 
   @doc false
-  # The commit item of a reported ticket (BundleCommitted).
+  # The commit item of a reported work item (BundleCommitted).
   def commit_item(%{purpose: :computation, outcome: :succeeded, key: nil} = t, _next),
     do: {:succeeded, t.calc_node, t.result_hash}
 
@@ -89,11 +89,11 @@ defmodule Veridian.Dispatcher.Fence do
   # Following the calculation store -------------------------------------------------------------
 
   @doc false
-  # TicketFollowsCalcStore for the replaced ticket `t`. A failed read is retried as a
-  # calculation store failure under `{:follow, {:ticket, id}}`: until then no ticket is lost,
+  # WorkItemFollowsCalcStore for the replaced work item `t`. A failed read is retried as a
+  # calculation store failure under `{:follow, {:work_item, id}}`: until then no work item is lost,
   # since the read is retried.
   def follow(s, t) do
-    key = {:follow, {:ticket, t.id}}
+    key = {:follow, {:work_item, t.id}}
 
     case Failures.calc_store_call(s, :lookup, [t.calc_node]) do
       %{status: _} = calc_node -> s |> Failures.forget(key) |> follow_calc_node(t, calc_node)
@@ -102,11 +102,11 @@ defmodule Veridian.Dispatcher.Fence do
   end
 
   defp follow_calc_node(s, %{purpose: :computation} = t, %{status: :computing} = calc_node),
-    do: queue_current(s, t, Map.get(calc_node, :dispatch_key))
+    do: work_queue_current(s, t, Map.get(calc_node, :dispatch_key))
 
   defp follow_calc_node(s, %{purpose: :recomputation} = t, %{remat_in_flight: n} = calc_node)
        when n > 0,
-       do: queue_current(s, t, Map.get(calc_node, :remat_key))
+       do: work_queue_current(s, t, Map.get(calc_node, :remat_key))
 
   defp follow_calc_node(s, %{purpose: :computation} = t, %{status: status})
        when status not in [:complete, :failed],
@@ -117,18 +117,18 @@ defmodule Veridian.Dispatcher.Fence do
     s
   end
 
-  # A ticket with the calculation node's current key, unless one is open. A calculation node with no key
-  # (from before D-104) gets one unless any ticket of it is open.
-  defp queue_current(s, t, nil) do
-    if open?(s.core, t, fn _ -> true end), do: s, else: Enqueue.queue_like(s, t, nil)
+  # A work item with the calculation node's current key, unless one is open. A calculation node with no key
+  # (from before D-104) gets one unless any work item of it is open.
+  defp work_queue_current(s, t, nil) do
+    if open?(s.core, t, fn _ -> true end), do: s, else: Enqueue.work_queue_like(s, t, nil)
   end
 
-  defp queue_current(s, t, key), do: Enqueue.queue_like(s, t, key)
+  defp work_queue_current(s, t, key), do: Enqueue.work_queue_like(s, t, key)
 
   @doc false
-  # An open ticket of `t`'s calculation node and purpose that `pred` accepts.
+  # An open work item of `t`'s calculation node and purpose that `pred` accepts.
   def open?(core, t, pred) do
-    Enum.any?(core.tickets, fn {_id, o} ->
+    Enum.any?(core.work_items, fn {_id, o} ->
       o.calc_node == t.calc_node and o.purpose == t.purpose and pred.(o)
     end)
   end

@@ -15,7 +15,7 @@
 // implementation.
 //
 // What is not modelled: planning and plan expansion (a request starts with its
-// two steps), bitemporal resolution, data classes, queue capacity, wall-clock
+// two steps), bitemporal resolution, data classes, work queue capacity, wall-clock
 // time (timeouts are crashes, ageing is nondeterministic), the worker protocol
 // of spec 07 (see bundled_dispatch.qnt), payload references, attempt records and
 // run environments (D-064), and inspection reruns (they use the same

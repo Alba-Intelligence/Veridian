@@ -32,7 +32,7 @@ defmodule Veridian.DispatcherHostLossTest do
       transport: FakeTransport.transport(transport),
       mode: :auto,
       bundle_size: 2,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 1_000,
       retry_backoff_ms: 1_000,
       retry_backoff_max_ms: 8_000,
@@ -51,15 +51,15 @@ defmodule Veridian.DispatcherHostLossTest do
     _ = Dispatcher.snapshot(d)
   end
 
-  defp phase(snap, id), do: Map.fetch!(snap.core.tickets, id).phase
+  defp phase(snap, id), do: Map.fetch!(snap.core.work_items, id).phase
 
-  test "a host loss counts an attempt against the started ticket only and offers nothing to a lost idle sibling" do
+  test "a host loss counts an attempt against the started work item only and offers nothing to a lost idle sibling" do
     %{d: d, transport: t} = start_dispatcher([])
     [a, b] = pending_calc_nodes(1, 2)
     assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
 
     ready(d, :w1)
-    assert [{:w1, [%{ticket_id: ta}, %{ticket_id: tb}]}] = FakeTransport.sent(t)
+    assert [{:w1, [%{work_item_id: ta}, %{work_item_id: tb}]}] = FakeTransport.sent(t)
     ready(d, :w2)
     sent_before = FakeTransport.sent(t)
 
@@ -73,13 +73,13 @@ defmodule Veridian.DispatcherHostLossTest do
     assert FakeTransport.sent(t) == sent_before
     assert {attempts(a), attempts(b)} == {elem(attempts_before, 0) + 1, elem(attempts_before, 1)}
     assert phase(snap, tb) == :queued
-    refute Map.has_key?(snap.core.tickets, ta)
+    refute Map.has_key?(snap.core.work_items, ta)
     assert FakeTransport.stopped(t) == [{:w1, "heartbeat lost"}, {:w2, "heartbeat lost"}]
     assert snap.core.workers.w1.lifecycle == :stopped
     assert snap.core.workers.w2.lifecycle == :stopped
   end
 
-  test "a lost host with a started ticket on one worker and a bundle on another counts one ticket" do
+  test "a lost host with a started work item on one worker and a bundle on another counts one work item" do
     %{d: d, transport: t} = start_dispatcher([])
     [a, b, c, e] = pending_calc_nodes(1, 4)
     assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
@@ -87,7 +87,7 @@ defmodule Veridian.DispatcherHostLossTest do
     ready(d, :w1)
     ready(d, :w2)
 
-    assert [{:w1, [%{ticket_id: ta}, _]}, {:w2, [%{ticket_id: tc}, %{ticket_id: te}]}] =
+    assert [{:w1, [%{work_item_id: ta}, _]}, {:w2, [%{work_item_id: tc}, %{work_item_id: te}]}] =
              FakeTransport.sent(t)
 
     Dispatcher.report_started(d, :w1, ta)
@@ -97,21 +97,21 @@ defmodule Veridian.DispatcherHostLossTest do
     Dispatcher.workers_lost(d, "H", [:w1, :w2], "heartbeat lost")
     snap = Dispatcher.snapshot(d)
 
-    # Only the started ticket is counted; a worker with nothing started counts no attempt.
+    # Only the started work item is counted; a worker with nothing started counts no attempt.
     assert Enum.map([a, b, c, e], &attempts/1) == [Enum.at(before, 0) + 1 | tl(before)]
     assert phase(snap, tc) == :queued
     assert phase(snap, te) == :queued
     assert length(FakeTransport.sent(t)) == 2
   end
 
-  test "work is offered once, after every lost worker: a surviving idle worker gets the requeued tickets" do
+  test "work is offered once, after every lost worker: a surviving idle worker gets the requeued work items" do
     %{d: d, transport: t} = start_dispatcher([])
     [a, b, c, e] = pending_calc_nodes(1, 4)
     assert {:ok, [:ok, :ok, :ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}, {c, 0}, {e, 0}])
 
     ready(d, :w1)
     ready(d, :w2)
-    assert [{:w1, [%{ticket_id: ta}, _]}, {:w2, _}] = FakeTransport.sent(t)
+    assert [{:w1, [%{work_item_id: ta}, _]}, {:w2, _}] = FakeTransport.sent(t)
     ready(d, :w3)
     Dispatcher.report_started(d, :w1, ta)
     _ = Dispatcher.snapshot(d)
@@ -148,7 +148,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
     assert :ok = Dispatcher.worker_ready(d, "H/1")
     _ = Dispatcher.snapshot(d)
-    assert [{"H/1", [%{ticket_id: ta}]}] = FakeTransport.sent(t)
+    assert [{"H/1", [%{work_item_id: ta}]}] = FakeTransport.sent(t)
     Dispatcher.report_started(d, "H/1", ta)
     _ = Dispatcher.snapshot(d)
     attempts_before = attempts(a)
@@ -159,7 +159,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert snap.core.workers["H/1"].lifecycle == :stopped
     assert FakeTransport.stopped(t) == [{"H/1", "heartbeat lost"}]
     assert attempts(a) == attempts_before + 1
-    refute Map.has_key?(snap.core.tickets, ta)
+    refute Map.has_key?(snap.core.work_items, ta)
   end
 
   test "a lost worker is stopped at once even when its count fails; only the count is retried" do
@@ -173,7 +173,7 @@ defmodule Veridian.DispatcherHostLossTest do
     assert :ok = Dispatcher.register_worker(d, "H/1", :build, "H")
     assert :ok = Dispatcher.worker_ready(d, "H/1")
     _ = Dispatcher.snapshot(d)
-    assert [{"H/1", [%{ticket_id: ta}, %{ticket_id: tb}]}] = FakeTransport.sent(t)
+    assert [{"H/1", [%{work_item_id: ta}, %{work_item_id: tb}]}] = FakeTransport.sent(t)
     Dispatcher.report_started(d, "H/1", ta)
     _ = Dispatcher.snapshot(d)
     attempts_before = attempts(a)
@@ -196,7 +196,7 @@ defmodule Veridian.DispatcherHostLossTest do
     snap = Dispatcher.snapshot(d)
     assert snap.failures == %{}
     assert attempts(a) == attempts_before + 1
-    refute Map.has_key?(snap.core.tickets, ta)
+    refute Map.has_key?(snap.core.work_items, ta)
     assert [{"H/1", _}] = FakeTransport.sent(t)
   end
 end

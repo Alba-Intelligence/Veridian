@@ -32,14 +32,14 @@ entity RunEnvironment {
 -- One dispatch of a computation or of a recomputation, as it happened (D-064).
 -- Kept for as long as its calculation node and never purged with the payload, so a failed
 -- or purged calculation node can still be inspected and its run repeated. The log excerpt
--- is bounded by config.max_log_excerpt. Written to the calculation store when the ticket
+-- is bounded by config.max_log_excerpt. Written to the calculation store when the work item
 -- is assigned (02b, 02c; D-104).
 entity ComputationAttempt {
     calculation_node: graph/CalculationNode
     -- 0-based ordinal of the attempt within its calculation node: the first attempt is 0.
     sequence: Integer
     purpose: computation | recomputation
-    -- The ticket's fencing key (D-104). With worker it identifies the attempt,
+    -- The work item's fencing key (D-104). With worker it identifies the attempt,
     -- so its write is idempotent.
     key: Integer
     -- The worker ref, "<host_id>/<n>", never reused (default, D-104).

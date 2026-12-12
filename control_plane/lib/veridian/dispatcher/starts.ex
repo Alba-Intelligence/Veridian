@@ -1,13 +1,13 @@
 defmodule Veridian.Dispatcher.Starts do
   @moduledoc """
-  Part of `Veridian.Dispatcher`: the persisted start of a ticket (D-104 item 4;
+  Part of `Veridian.Dispatcher`: the persisted start of a work item (D-104 item 4;
   02b `dispatched_at`, 02c `recompute_started_at`; 07d ControlPlaneRecovered).
 
-  The start is written when a worker reports its ticket started, cleared when the
-  ticket is reported (success or rejection, before the bundle's commit), and
+  The start is written when a worker reports its work item started, cleared when the
+  work item is reported (success or rejection, before the bundle's commit), and
   cleared for every calculation node by recovery after a restart. These writes are for
   inspection only. A failed write is alerted through the dispatcher's alert path
-  and nothing else changes: the state, the timers, the counts and the queue are
+  and nothing else changes: the state, the timers, the counts and the work queue are
   the same as without the write, and an exit or raise from the calculation store is caught
   here, so the dispatcher does not crash.
   """
@@ -16,12 +16,12 @@ defmodule Veridian.Dispatcher.Starts do
   alias Veridian.Dispatcher.Failures
 
   @doc false
-  # The accepted start of ticket `ticket_id` in `core`: the calculation node's start is set.
-  def started(s, core, ticket_id) do
-    case core.tickets do
-      %{^ticket_id => %{key: key} = t} when key != nil ->
+  # The accepted start of work item `work_item_id` in `core`: the calculation node's start is set.
+  def started(s, core, work_item_id) do
+    case core.work_items do
+      %{^work_item_id => %{key: key} = t} when key != nil ->
         args = [t.calc_node, t.purpose, key, Clock.utc_now(s.clock)]
-        write(s, :start_ticket, args, {:start_write_failed, t.purpose, t.calc_node})
+        write(s, :start_work_item, args, {:start_write_failed, t.purpose, t.calc_node})
 
       _ ->
         s
@@ -29,11 +29,11 @@ defmodule Veridian.Dispatcher.Starts do
   end
 
   @doc false
-  # An accepted report of ticket `ticket_id` (`reply` is the core's answer): its
-  # start is cleared. A refused report, or a ticket with no key, writes nothing.
-  def reported(s, ticket_id, {:ok, _core}) do
-    case s.core.tickets do
-      %{^ticket_id => %{key: key} = t} when key != nil ->
+  # An accepted report of work item `work_item_id` (`reply` is the core's answer): its
+  # start is cleared. A refused report, or a work item with no key, writes nothing.
+  def reported(s, work_item_id, {:ok, _core}) do
+    case s.core.work_items do
+      %{^work_item_id => %{key: key} = t} when key != nil ->
         write(
           s,
           :clear_start,
@@ -46,7 +46,7 @@ defmodule Veridian.Dispatcher.Starts do
     end
   end
 
-  def reported(s, _ticket_id, _refused), do: s
+  def reported(s, _work_item_id, _refused), do: s
 
   @doc false
   # Control-plane recovery: clears the starts of the recovered calculation nodes.

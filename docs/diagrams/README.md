@@ -28,7 +28,7 @@ Totals: 38 diagram file(s), 55 graph(s), 174 edge(s), 88 terminal state(s), 49 i
 | [06-batch-scheduling.md](06-batch-scheduling.md) | BatchRun.status | 3 | 2 | 2 | no | running |
 | [06-batch-scheduling.md](06-batch-scheduling.md) | RunPublication.state | 2 | 1 | 1 | no | in_effect |
 | [07-julia-workers.md](07-julia-workers.md) | WorkerProcess.lifecycle | 5 | 9 | 1 | yes | starting |
-| [07-julia-workers.md](07-julia-workers.md) | JobTicket.phase | 4 | 6 | 1 | yes | queued |
+| [07-julia-workers.md](07-julia-workers.md) | WorkItem.phase | 4 | 6 | 1 | yes | queued |
 | [07b-compute-hosts.md](07b-compute-hosts.md) | HostAllocation.state | 4 | 3 | 2 | no | submitted |
 | [07b-compute-hosts.md](07b-compute-hosts.md) | ComputeHost.presence | 4 | 5 | 1 | no | joining |
 | [10-data-ingestion-and-synthetic.md](10-data-ingestion-and-synthetic.md) | DataSource.approval | 3 | 3 | 0 | no | pending |

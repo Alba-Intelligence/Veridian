@@ -1,6 +1,6 @@
 defmodule Veridian.DispatchTest.Helpers do
   @moduledoc """
-  Helpers shared by the dispatch tests: a started dispatch with tickets enqueued,
+  Helpers shared by the dispatch tests: a started dispatch with work items enqueued,
   and the set-up of a timed-out worker. Test-only.
   """
 
@@ -23,8 +23,8 @@ defmodule Veridian.DispatchTest.Helpers do
     d
   end
 
-  # Worker w1 holds tickets 1, 2, 3 (one priority, so seq order). Ticket 1 is
-  # started, ticket 2 is reported, ticket 3 is assigned.
+  # Worker w1 holds work items 1, 2, 3 (one priority, so seq order). Work item 1 is
+  # started, work item 2 is reported, work item 3 is assigned.
   def timed_out_setup do
     d = started(bundle_size: 3) |> enqueue!(1, 1) |> enqueue!(2, 2) |> enqueue!(3, 3)
     {:ok, d, [1, 2, 3]} = Dispatch.take_bundle(d, "w1")

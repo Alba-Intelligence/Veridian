@@ -1,8 +1,8 @@
 defmodule Veridian.DispatcherReportedExitTest do
-  # A worker that exits after it reported its ticket (D-106; model calc_store_fence.qnt
-  # reportedWorkerExits; 07d WorkerDies, TicketFollowsCalcStore). The reported ticket's
+  # A worker that exits after it reported its work item (D-106; model calc_store_fence.qnt
+  # reportedWorkerExits; 07d WorkerDies, WorkItemFollowsCalcStore). The reported work item's
   # commit is in doubt: the dispatcher follows the calculation store instead of requeueing the
-  # ticket in place. Real calculation store and database.
+  # work item in place. Real calculation store and database.
   use Veridian.DataCase, async: false
 
   alias Veridian.{Dispatcher, Id, CalcStore}
@@ -40,7 +40,7 @@ defmodule Veridian.DispatcherReportedExitTest do
       calc_store: LostReplyCalcStore,
       mode: :manual,
       bundle_size: 1,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 60_000,
       compute_timeout_ms: 5_000,
       retry_backoff_ms: 1_000,
@@ -57,23 +57,23 @@ defmodule Veridian.DispatcherReportedExitTest do
   defp calc_node_of(c), do: CalcStore.lookup(c)
   defp dispatch_key(c), do: Map.get(calc_node_of(c), :dispatch_key)
 
-  defp tickets_of(d, c) do
-    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.calc_node == c, do: t
+  defp work_items_of(d, c) do
+    for {_id, t} <- Dispatcher.snapshot(d).core.work_items, t.calc_node == c, do: t
   end
 
-  # 07d TicketFollowsCalcStore: each computing calculation node has exactly one ticket, with the
+  # 07d WorkItemFollowsCalcStore: each computing calculation node has exactly one work item, with the
   # calculation node's current key; a calculation node that is not computing has none.
-  defp assert_one_ticket_each(d, calcs) do
+  defp assert_one_work_item_each(d, calcs) do
     for c <- calcs do
       case calc_node_of(c) do
         %{status: :computing} = n ->
-          assert [t] = tickets_of(d, c),
-                 "calculation node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
+          assert [t] = work_items_of(d, c),
+                 "calculation node #{c.digest} computing with #{length(work_items_of(d, c))} work items"
 
           assert t.key == Map.get(n, :dispatch_key)
 
         _ ->
-          assert tickets_of(d, c) == []
+          assert work_items_of(d, c) == []
       end
     end
   end
@@ -90,7 +90,7 @@ defmodule Veridian.DispatcherReportedExitTest do
     _ = Dispatcher.snapshot(d)
   end
 
-  # Enqueues `a`, gives it to `w` and starts it. Answers the ticket id and its key.
+  # Enqueues `a`, gives it to `w` and starts it. Answers the work item id and its key.
   defp running(d, a, w) do
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
     ready(d, w)
@@ -100,8 +100,8 @@ defmodule Veridian.DispatcherReportedExitTest do
     {ta, dispatch_key(a)}
   end
 
-  describe "a worker exits after it reported its ticket" do
-    test "the commit committed and its reply was lost: the calculation node is complete, no ticket, settled once" do
+  describe "a worker exits after it reported its work item" do
+    test "the commit committed and its reply was lost: the calculation node is complete, no work item, settled once" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_calc_nodes(1, 1)
       {ta, _k1} = running(d, a, :w1)
@@ -114,17 +114,17 @@ defmodule Veridian.DispatcherReportedExitTest do
 
       Dispatcher.worker_exited(d, :w1, "killed")
       _ = Dispatcher.snapshot(d)
-      assert tickets_of(d, a) == []
+      assert work_items_of(d, a) == []
       assert Dispatcher.snapshot(d).retries == %{}
       assert_received {:settled, {^a, :settled}}
 
       advance(d, c, 10_000)
       refute_received {:settled, _}
-      assert tickets_of(d, a) == []
+      assert work_items_of(d, a) == []
       assert calc_node_of(a).attempts == 1
     end
 
-    test "the commit was not committed and its reply was lost: one ticket with the calculation node's current key" do
+    test "the commit was not committed and its reply was lost: one work item with the calculation node's current key" do
       %{d: d} = start_dispatcher()
       [a] = pending_calc_nodes(1, 1)
       {ta, k1} = running(d, a, :w1)
@@ -137,12 +137,12 @@ defmodule Veridian.DispatcherReportedExitTest do
       Dispatcher.worker_exited(d, :w1, "killed")
       snap = Dispatcher.snapshot(d)
       assert snap.retries == %{}
-      assert [%{phase: :queued, key: ^k1}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k1}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       refute_received {:settled, _}
     end
 
-    test "a timeout's crash write committed with its reply lost, the success reported, the commit lost: one ticket with the calculation store's key, counted once" do
+    test "a timeout's crash write committed with its reply lost, the success reported, the commit lost: one work item with the calculation store's key, counted once" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_calc_nodes(1, 1)
       {ta, k1} = running(d, a, :w1)
@@ -160,8 +160,8 @@ defmodule Veridian.DispatcherReportedExitTest do
 
       Dispatcher.worker_exited(d, :w1, "killed")
       _ = Dispatcher.snapshot(d)
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert calc_node_of(a).attempts == 2
       refute_received {:settled, _}

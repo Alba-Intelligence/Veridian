@@ -11,7 +11,7 @@ defmodule Veridian.Dispatcher.Failures do
 
   # Runs the start timeout of `worker` against the current state. The calculation store is
   # written before the state is adopted; a failed write changes nothing and is
-  # retried with the same keys (`known`: the next keys drawn, by ticket id).
+  # retried with the same keys (`known`: the next keys drawn, by work item id).
   @doc false
   def start_timeout_event(s, worker, known) do
     key = {:start_timeout, worker}
@@ -25,23 +25,23 @@ defmodule Veridian.Dispatcher.Failures do
     end
   end
 
-  # Runs the compute timeout of ticket `ticket_id` of `worker`. A ticket that is
-  # not the worker's running ticket is refused: the timer does nothing.
+  # Runs the compute timeout of work item `work_item_id` of `worker`. A work item that is
+  # not the worker's running work item is refused: the timer does nothing.
   @doc false
-  def compute_timeout_event(s, worker, {ticket_id, known}) do
+  def compute_timeout_event(s, worker, {work_item_id, known}) do
     key = {:compute_timeout, worker}
 
-    case Dispatch.compute_timeout(s.core, worker, ticket_id) do
+    case Dispatch.compute_timeout(s.core, worker, work_item_id) do
       {:error, _} ->
         forget(s, key)
 
       {:ok, core, attributed, _requeued} ->
         s = Veridian.Dispatcher.disarm(s, worker)
-        crash_attributed(s, key, worker, core, attributed, known, &{ticket_id, &1}, "timeout")
+        crash_attributed(s, key, worker, core, attributed, known, &{work_item_id, &1}, "timeout")
     end
   end
 
-  # The attributed ticket's crash write, with its key and the next key (D-104). `arg` builds
+  # The attributed work item's crash write, with its key and the next key (D-104). `arg` builds
   # the retry argument from the next keys.
   defp crash_attributed(s, key, worker, core, attributed, known, arg, reason) do
     case Fence.next_keys(s, [attributed], known) do
@@ -64,7 +64,7 @@ defmodule Veridian.Dispatcher.Failures do
     end
   end
 
-  # The attributed ticket's answer is applied and the worker is stopped; the unattributed tickets were
+  # The attributed work item's answer is applied and the worker is stopped; the unattributed work items were
   # requeued by the core, without a calculation store call.
   @doc false
   def stop_attributed(s, worker, core, {attributed, next}, answer, reason) do
@@ -78,9 +78,9 @@ defmodule Veridian.Dispatcher.Failures do
 
   # Exit ------------------------------------------------------------------------
 
-  # The worker is gone. The core counts an attempt against the attributed ticket only (`mode`: :exit or :lost,
-  # D-094) and requeues the other held tickets in place, uncounted. The counted
-  # ticket is written in one calculation store call, then requeued or failed. With nothing
+  # The worker is gone. The core counts an attempt against the attributed work item only (`mode`: :exit or :lost,
+  # D-094) and requeues the other held work items in place, uncounted. The counted
+  # work item is written in one calculation store call, then requeued or failed. With nothing
   # counted there is no calculation store call. An unknown or stopped worker is ignored.
   @doc false
   def exit_event(s, worker, reason, mode),
@@ -97,7 +97,7 @@ defmodule Veridian.Dispatcher.Failures do
     :ok = Transport.forget_worker(s.transport, worker)
     pending = pending_timeout(s, worker)
 
-    # D-106: the reported tickets of a worker whose commit is in doubt follow the calculation store.
+    # D-106: the reported work items of a worker whose commit is in doubt follow the calculation store.
     in_doubt = if Map.has_key?(s.retries, {:commit, worker}), do: reported_of(s, worker), else: []
 
     case Dispatch.worker_gone(s.core, worker, reason_text(reason), mode) do
@@ -143,14 +143,14 @@ defmodule Veridian.Dispatcher.Failures do
   end
 
   # The timeout write of `worker` that failed, and may have committed (D-104): its
-  # key, the attributed ticket's ticket id and the keys it sent. Its attributed ticket is still assigned
+  # key, the attributed work item's work item id and the keys it sent. Its attributed work item is still assigned
   # to the worker, since the timeout's stop is adopted only once the write is.
   @doc false
   def pending_timeout(s, worker) do
     Enum.find_value([{:start_timeout, worker}, {:compute_timeout, worker}], fn key ->
       with {:ok, {_token, arg}} <- Map.fetch(s.retries, key),
            {id, known} <- timeout_attributed(key, arg),
-           %{worker: ^worker, phase: :assigned} <- Map.get(s.core.tickets, id) do
+           %{worker: ^worker, phase: :assigned} <- Map.get(s.core.work_items, id) do
         {key, id, known}
       else
         _ -> nil
@@ -158,8 +158,8 @@ defmodule Veridian.Dispatcher.Failures do
     end)
   end
 
-  # A start timeout keeps the keys of its one attributed ticket; a compute timeout keeps
-  # `{ticket_id, keys}`. Nothing keyed (a calculation node from before D-104): no attributed ticket.
+  # A start timeout keeps the keys of its one attributed work item; a compute timeout keeps
+  # `{work_item_id, keys}`. Nothing keyed (a calculation node from before D-104): no attributed work item.
   defp timeout_attributed({:start_timeout, _}, %{} = known) when map_size(known) == 1,
     do: {known |> Map.keys() |> hd(), known}
 
@@ -173,8 +173,8 @@ defmodule Veridian.Dispatcher.Failures do
   defp details_key({timeout_key, _id, _known}, _key), do: timeout_key
 
   # The count of a gone worker with a pending timeout write is that write's
-  # ticket, with the keys it sent: the calculation store replays it, or applies it if the
-  # first write never committed. The core requeues the attributed ticket in place when it
+  # work item, with the keys it sent: the calculation store replays it, or applies it if the
+  # first write never committed. The core requeues the attributed work item in place when it
   # counts no attempt (a loss with nothing started), with the key it replaced; that
   # requeue is taken back here (D-104).
   defp adopt_pending(_s, core, counted, nil), do: {core, counted, nil}
@@ -183,26 +183,29 @@ defmodule Veridian.Dispatcher.Failures do
     if Enum.any?(counted, &(&1.id == id)) do
       {core, counted, known}
     else
-      ticket = Map.fetch!(s.core.tickets, id)
-      {%{core | tickets: Map.delete(core.tickets, id)}, [ticket | counted], known}
+      work_item = Map.fetch!(s.core.work_items, id)
+      {%{core | work_items: Map.delete(core.work_items, id)}, [work_item | counted], known}
     end
   end
 
   # Until its count is written, a counted calculation node is still computing in the calculation store, so
-  # its ticket stays: held by the stopped worker, where no report or offer reaches it.
+  # its work item stays: held by the stopped worker, where no report or offer reaches it.
   @doc false
   def park(s, counted),
     do: %{
       s
-      | core: %{s.core | tickets: Map.merge(s.core.tickets, Map.new(counted, &{&1.id, &1}))}
+      | core: %{s.core | work_items: Map.merge(s.core.work_items, Map.new(counted, &{&1.id, &1}))}
     }
 
   @doc false
   def unpark(s, counted),
-    do: %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, Enum.map(counted, & &1.id))}}
+    do: %{
+      s
+      | core: %{s.core | work_items: Map.drop(s.core.work_items, Enum.map(counted, & &1.id))}
+    }
 
-  # The counted tickets' crash write, each with its key and the next key (D-104).
-  # Answers `{:ok, [{ticket, next_key, answer}]}`, or `{:failed, next_keys}` with
+  # The counted work items' crash write, each with its key and the next key (D-104).
+  # Answers `{:ok, [{work_item, next_key, answer}]}`, or `{:failed, next_keys}` with
   # the next keys to re-send (`known` when none could be drawn).
   @doc false
   def count_exit(_s, [], _known, _details), do: {:ok, []}
@@ -225,20 +228,20 @@ defmodule Veridian.Dispatcher.Failures do
     end
   end
 
-  # The worker's reported tickets (its commit is not yet answered).
+  # The worker's reported work items (its commit is not yet answered).
   @doc false
   def reported_of(s, worker),
-    do: for(t <- Map.values(s.core.tickets), t.worker == worker, t.phase == :reported, do: t)
+    do: for(t <- Map.values(s.core.work_items), t.worker == worker, t.phase == :reported, do: t)
 
-  # D-106: a reported ticket whose commit is in doubt is taken out of the core (the
+  # D-106: a reported work item whose commit is in doubt is taken out of the core (the
   # core requeued it in place) and follows the calculation store, as a stale answer does.
   @doc false
   def follow_in_doubt(s, []), do: s
 
-  def follow_in_doubt(s, tickets) do
-    ids = Enum.map(tickets, & &1.id)
-    s = %{s | core: %{s.core | tickets: Map.drop(s.core.tickets, ids)}}
-    Enum.reduce(tickets, s, &Fence.follow(&2, &1))
+  def follow_in_doubt(s, work_items) do
+    ids = Enum.map(work_items, & &1.id)
+    s = %{s | core: %{s.core | work_items: Map.drop(s.core.work_items, ids)}}
+    Enum.reduce(work_items, s, &Fence.follow(&2, &1))
   end
 
   @doc false
@@ -278,7 +281,7 @@ defmodule Veridian.Dispatcher.Failures do
     do: Veridian.Dispatcher.Work.commit_event(s, worker, known)
 
   # A lost worker's count that failed: the count alone is written again. The worker
-  # is already stopped; its counted tickets are parked until the write succeeds.
+  # is already stopped; its counted work items are parked until the write succeeds.
   def retry_event(s, {:exit, worker} = key, {:count, counted, known}) do
     # The details were kept when the count failed: the retry sends them again.
     {details, s} = Attempts.details(s, key, worker, fn -> [] end)
@@ -304,8 +307,8 @@ defmodule Veridian.Dispatcher.Failures do
       |> Veridian.Dispatcher.Enqueue.retry_dispatch(key, entries)
       |> Veridian.Dispatcher.Work.offer_work()
 
-  def retry_event(s, {:follow, _}, ticket),
-    do: s |> Fence.follow(ticket) |> Veridian.Dispatcher.Work.offer_work()
+  def retry_event(s, {:follow, _}, work_item),
+    do: s |> Fence.follow(work_item) |> Veridian.Dispatcher.Work.offer_work()
 
   # Records a failed calculation store write under `key`, with `arg` to run it again.
   @doc false
@@ -334,10 +337,10 @@ defmodule Veridian.Dispatcher.Failures do
     }
   end
 
-  # The `{reason, log_excerpt}` entries of the keyed `tickets` that a crash counted.
+  # The `{reason, log_excerpt}` entries of the keyed `work_items` that a crash counted.
   @doc false
-  def entries(tickets, reason) do
-    for t <- tickets, t.key != nil, do: {t.calc_node, reason}
+  def entries(work_items, reason) do
+    for t <- work_items, t.key != nil, do: {t.calc_node, reason}
   end
 
   # A failed timeout of a worker that has made progress must not run later: a new

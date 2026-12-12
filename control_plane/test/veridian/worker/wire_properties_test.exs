@@ -6,7 +6,7 @@ defmodule Veridian.Worker.WirePropertiesTest do
 
   alias Veridian.Worker.Wire
 
-  @known_keys ~w(v type build julia threads models ticket result_ref result_hash
+  @known_keys ~w(v type build julia threads models work_item result_ref result_hash
                  compute_us reason log_excerpt jobs extra)
 
   describe "validate_spec/1" do
@@ -14,7 +14,7 @@ defmodule Veridian.Worker.WirePropertiesTest do
       assert :ok = Wire.validate_spec(valid_spec())
 
       job = %{
-        ticket_id: 0,
+        work_item_id: 0,
         calc_id: Veridian.Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "k")),
         purpose: :computation,
         payload: valid_spec()
@@ -90,7 +90,7 @@ defmodule Veridian.Worker.WirePropertiesTest do
       end
     end
 
-    property "generated valid job lists encode to the bundle shape, tickets in order" do
+    property "generated valid job lists encode to the bundle shape, work items in order" do
       check all(
               jobs <- StreamData.list_of(job_gen(), min_length: 1, max_length: 8),
               max_runs: 200

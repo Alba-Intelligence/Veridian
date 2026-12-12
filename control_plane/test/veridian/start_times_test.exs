@@ -35,8 +35,8 @@ defmodule Veridian.StartTimesTest.CalcStore do
   def new_keys(n), do: CalcStore.new_keys(n)
   def lookup(calc_id), do: CalcStore.lookup(calc_id)
 
-  def start_ticket(calc_id, purpose, key, at),
-    do: guard(:start_ticket, fn -> CalcStore.start_ticket(calc_id, purpose, key, at) end)
+  def start_work_item(calc_id, purpose, key, at),
+    do: guard(:start_work_item, fn -> CalcStore.start_work_item(calc_id, purpose, key, at) end)
 
   def clear_start(calc_id, purpose, key),
     do: guard(:clear_start, fn -> CalcStore.clear_start(calc_id, purpose, key) end)
@@ -46,8 +46,8 @@ end
 
 defmodule Veridian.StartTimesTest do
   # Per-calculation node start times (D-104 item 4; 02b dispatched_at, 02c recompute_started_at,
-  # 07d ControlPlaneRecovered). The start is set when a worker reports a ticket
-  # started, cleared when the ticket is reported, and cleared by every write that
+  # 07d ControlPlaneRecovered). The start is set when a worker reports a work item
+  # started, cleared when the work item is reported, and cleared by every write that
   # takes the calculation node out of computing or moves its key. Real calculation store and database.
   use Veridian.DataCase, async: false
 
@@ -98,19 +98,19 @@ defmodule Veridian.StartTimesTest do
       k = computing_calc_node(:a)
       c = calc(:a)
 
-      assert {:ok, 0} = CalcStore.start_ticket(c, :computation, k + 1_000_000, @at)
+      assert {:ok, 0} = CalcStore.start_work_item(c, :computation, k + 1_000_000, @at)
       assert row(c).dispatched_at == nil
 
-      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :computation, k, @at)
       assert row(c).dispatched_at == @at
       assert row(c).dispatch_key == k
     end
 
-    test "a ticket with no key writes nothing" do
+    test "a work item with no key writes nothing" do
       bind_calc_nodes([:a])
       assert {:ok, [:ok]} = CalcStore.dispatch_each([calc(:a)])
 
-      assert {:ok, 0} = CalcStore.start_ticket(calc(:a), :computation, nil, @at)
+      assert {:ok, 0} = CalcStore.start_work_item(calc(:a), :computation, nil, @at)
       assert row(calc(:a)).dispatched_at == nil
     end
 
@@ -118,17 +118,17 @@ defmodule Veridian.StartTimesTest do
       rk = recomputing_calc_node(:r)
       c = calc(:r)
 
-      assert {:ok, 0} = CalcStore.start_ticket(c, :recomputation, rk + 1_000_000, @at)
+      assert {:ok, 0} = CalcStore.start_work_item(c, :recomputation, rk + 1_000_000, @at)
       assert row(c).recompute_started_at == nil
 
-      assert {:ok, 1} = CalcStore.start_ticket(c, :recomputation, rk, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :recomputation, rk, @at)
       assert row(c).recompute_started_at == @at
     end
 
     test "a report clears the start of its key; another key changes nothing" do
       k = computing_calc_node(:a)
       c = calc(:a)
-      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :computation, k, @at)
 
       assert {:ok, 0} = CalcStore.clear_start(c, :computation, k + 1_000_000)
       assert row(c).dispatched_at == @at
@@ -141,7 +141,7 @@ defmodule Veridian.StartTimesTest do
     test "a commit clears the start" do
       k = computing_calc_node(:a)
       c = calc(:a)
-      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :computation, k, @at)
 
       assert {:ok, [:ok]} = CalcStore.commit_bundle([{:succeeded, c, result(:a), k}])
       assert %{status: :complete, dispatched_at: nil} = row(c)
@@ -151,7 +151,7 @@ defmodule Veridian.StartTimesTest do
       k = computing_calc_node(:a)
       c = calc(:a)
       [next] = CalcStore.new_keys(1)
-      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :computation, k, @at)
 
       assert {:ok, [:ok]} = CalcStore.crash_bundle([{:computation, c, k, next}])
       assert %{status: :pending, dispatched_at: nil, dispatch_key: ^next} = row(c)
@@ -161,7 +161,7 @@ defmodule Veridian.StartTimesTest do
       k = computing_calc_node(:a)
       c = calc(:a)
       [other, next] = CalcStore.new_keys(2)
-      assert {:ok, 1} = CalcStore.start_ticket(c, :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(c, :computation, k, @at)
 
       assert {:ok, [{:stale, :computing}]} =
                CalcStore.crash_bundle([{:computation, c, other, next}])
@@ -172,8 +172,8 @@ defmodule Veridian.StartTimesTest do
     test "recovery clears the start of every computing calculation node and recomputing payload" do
       k = computing_calc_node(:a)
       rk = recomputing_calc_node(:r)
-      assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
-      assert {:ok, 1} = CalcStore.start_ticket(calc(:r), :recomputation, rk, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(calc(:a), :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(calc(:r), :recomputation, rk, @at)
 
       assert :ok = CalcStore.clear_recovered_starts()
 
@@ -183,7 +183,7 @@ defmodule Veridian.StartTimesTest do
 
     test "the start is left out of the snapshot" do
       k = computing_calc_node(:a)
-      assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
+      assert {:ok, 1} = CalcStore.start_work_item(calc(:a), :computation, k, @at)
 
       calc_node = Map.fetch!(CalcStore.snapshot().calc_nodes, calc(:a))
       refute Map.has_key?(calc_node, :dispatched_at)
@@ -203,7 +203,7 @@ defmodule Veridian.StartTimesTest do
       calc_store: DoubleCalcStore,
       mode: :manual,
       bundle_size: 1,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 60_000,
       compute_timeout_ms: 5_000,
       retry_backoff_ms: 1_000,
@@ -225,26 +225,26 @@ defmodule Veridian.StartTimesTest do
     calc(n)
   end
 
-  # Enqueues `a`, gives it to worker `w` and reports it started. Answers the ticket id.
+  # Enqueues `a`, gives it to worker `w` and reports it started. Answers the work item id.
   defp running(d, a, w) do
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
     assert :ok = Dispatcher.register_worker(d, w, :build)
     assert :ok = Dispatcher.worker_ready(d, w)
-    assert {:ok, [ticket]} = Dispatcher.assign(d, w)
-    Dispatcher.report_started(d, w, ticket)
+    assert {:ok, [work_item]} = Dispatcher.assign(d, w)
+    Dispatcher.report_started(d, w, work_item)
     _ = Dispatcher.snapshot(d)
-    ticket
+    work_item
   end
 
   test "a started report sets the start; the report clears it before the commit" do
     d = start_dispatcher()
     a = pending(:a)
-    ticket = running(d, a, :w1)
+    work_item = running(d, a, :w1)
     assert %DateTime{} = row(a).dispatched_at
 
     # The commit fails, so the calculation node still computes: only the report's clear ran.
     DoubleCalcStore.fail_next(:commit_bundle, 1)
-    Dispatcher.report_success(d, :w1, ticket, "ref-a", result(:a))
+    Dispatcher.report_success(d, :w1, work_item, "ref-a", result(:a))
     _ = Dispatcher.snapshot(d)
 
     assert %{status: :computing, dispatched_at: nil} = row(a)
@@ -253,20 +253,20 @@ defmodule Veridian.StartTimesTest do
   test "a failing start write alerts and leaves dispatch behaviour unchanged" do
     d = start_dispatcher()
     a = pending(:a)
-    DoubleCalcStore.fail_next(:start_ticket, 1)
+    DoubleCalcStore.fail_next(:start_work_item, 1)
 
-    ticket = running(d, a, :w1)
+    work_item = running(d, a, :w1)
 
     assert_received {:alert, {:start_write_failed, :computation, ^a, {:error, :calc_store_down}}}
     assert row(a).dispatched_at == nil
 
-    # The ticket is started and its compute timer is armed, as without the failure.
+    # The work item is started and its compute timer is armed, as without the failure.
     snap = Dispatcher.snapshot(d)
-    assert %{started: true, phase: :assigned} = snap.core.tickets[ticket]
+    assert %{started: true, phase: :assigned} = snap.core.work_items[work_item]
     assert %{kind: :compute} = snap.armed[:w1]
 
     # The report and the commit go through as without the failure.
-    :ok = Dispatcher.report_success(d, :w1, ticket, "ref-a", result(:a))
+    :ok = Dispatcher.report_success(d, :w1, work_item, "ref-a", result(:a))
     _ = Dispatcher.snapshot(d)
     assert %{status: :complete} = row(a)
     assert_received {:settled, {^a, :settled}}
@@ -276,7 +276,7 @@ defmodule Veridian.StartTimesTest do
   test "a worker lost while computing clears the start with its crash" do
     d = start_dispatcher()
     a = pending(:a)
-    _ticket = running(d, a, :w1)
+    _work_item = running(d, a, :w1)
     assert %DateTime{} = row(a).dispatched_at
 
     old_key = row(a).dispatch_key
@@ -284,15 +284,15 @@ defmodule Veridian.StartTimesTest do
     Dispatcher.worker_lost(d, :w1)
     _ = Dispatcher.snapshot(d)
 
-    # The crash counted an attempt and requeued the ticket under the next key:
-    # the old start is gone, the calculation node has no start until the new ticket starts.
+    # The crash counted an attempt and requeued the work item under the next key:
+    # the old start is gone, the calculation node has no start until the new work item starts.
     assert %{dispatched_at: nil} = row(a)
     assert row(a).dispatch_key != old_key
   end
 
   test "recovery clears the start of the recovered computing calculation node" do
     k = computing_calc_node(:a)
-    assert {:ok, 1} = CalcStore.start_ticket(calc(:a), :computation, k, @at)
+    assert {:ok, 1} = CalcStore.start_work_item(calc(:a), :computation, k, @at)
 
     d = start_dispatcher(recover: true)
     # Recovery runs after init, before any message: a snapshot waits for it.

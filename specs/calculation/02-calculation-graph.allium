@@ -183,7 +183,7 @@ entity CalculationNode {
     attempts: Integer
     -- When the worker started the current dispatch; persisted (D-104).
     dispatched_at: Timestamp?
-    -- Key of the calculation node's current ticket (D-104, 02b): a calculation store write about the
+    -- Key of the calculation node's current work item (D-104, 02b): a calculation store write about the
     -- calculation node takes effect only with this key. Null before the first dispatch.
     dispatch_key: Integer?
     status: pending | computing | complete | failed
@@ -520,7 +520,7 @@ open question "Is the stored payload itself canonically rounded, or kept at full
 -- Resolved (D-064): the provenance fields for a calculation node are its identity, the environment of the attempt that produced it (build, Julia, release, threads, reduction order) and a log of every attempt; requester and known_at stay with the request.
 open question "A failed calculation_node is terminal for its calc_id. Should an operator be able to reset an infrastructure-failed calculation_node, given calc_id identity? Related (D-064): a failed calculation_node has no payload, so it can be inspected through its attempt log but not rerun; should a diagnostic rerun of a failed calculation_node be allowed, with its output kept outside the calculation store?"
 -- Resolved (D-064, item 7): the environment is deliberately outside calc_id, so a rerun in another environment must give the same hash (Determinism). Another hash is a breach whatever the environment, and the calculation node is marked irreproducible; environment_differs only tells the reviewer which side to suspect first.
-open question "Worker capacity and priority: how are dispatched calculation_nodes ordered when the bounded queue is full (e.g. regulatory EOD runs first)?"
+open question "Worker capacity and priority: how are dispatched calculation_nodes ordered when the bounded work queue is full (e.g. regulatory EOD runs first)?"
 -- Resolved (D-062), found by the calculation-graph model (models/calculation/calc_graph.qnt, D-061): a purged payload is recomputed once however many steps wait for it (the payload carries a recomputing flag), and a step binding to an irreproducible calculation node is abandoned at binding.
 -- Resolved (D-063): a lost recomputation is retried with its own attempt count (same cap), and when attempts run out the waiting steps are abandoned while the calculation node stays reproducible; a later step starts a fresh cycle (RecomputationCrashes).
--- Resolved (D-071): spec 07 carries recomputation tickets (JobTicket.purpose): 07d EnqueueRecomputation, AssignJob, BundleCommitted and WorkerDies emit RecomputationAssigned, RematerialisationCompleted and RecomputationCrashed for them. The dispatch model treats a ticket alike whatever its purpose.
+-- Resolved (D-071): spec 07 carries recomputation work items (WorkItem.purpose): 07d EnqueueRecomputation, AssignJob, BundleCommitted and WorkerDies emit RecomputationAssigned, RematerialisationCompleted and RecomputationCrashed for them. The dispatch model treats a work item alike whatever its purpose.

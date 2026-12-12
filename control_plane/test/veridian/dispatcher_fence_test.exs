@@ -1,6 +1,6 @@
 defmodule Veridian.DispatcherFenceTest do
   # Fencing keys in the dispatcher (D-104, increment 3b work package 5; model
-  # calc_store_fence.qnt; 07d BundleCommitted, TicketFollowsCalcStore, WorkerDies,
+  # calc_store_fence.qnt; 07d BundleCommitted, WorkItemFollowsCalcStore, WorkerDies,
   # WorkerStoppedForTimeout, ControlPlaneRecovered). Each write site loses a reply
   # that committed; the retry re-sends the same keys and the dispatcher follows
   # the calculation store. Real calculation store and database.
@@ -41,7 +41,7 @@ defmodule Veridian.DispatcherFenceTest do
       calc_store: LostReplyCalcStore,
       mode: :manual,
       bundle_size: 1,
-      queue_capacity: 10,
+      work_queue_capacity: 10,
       start_timeout_ms: 60_000,
       compute_timeout_ms: 5_000,
       retry_backoff_ms: 1_000,
@@ -58,23 +58,23 @@ defmodule Veridian.DispatcherFenceTest do
   defp calc_node_of(c), do: CalcStore.lookup(c)
   defp dispatch_key(c), do: Map.get(calc_node_of(c), :dispatch_key)
 
-  defp tickets_of(d, c) do
-    for {_id, t} <- Dispatcher.snapshot(d).core.tickets, t.calc_node == c, do: t
+  defp work_items_of(d, c) do
+    for {_id, t} <- Dispatcher.snapshot(d).core.work_items, t.calc_node == c, do: t
   end
 
-  # 07d TicketFollowsCalcStore: each computing calculation node has exactly one ticket, with the
+  # 07d WorkItemFollowsCalcStore: each computing calculation node has exactly one work item, with the
   # calculation node's current key; a calculation node that is not computing has none.
-  defp assert_one_ticket_each(d, calcs) do
+  defp assert_one_work_item_each(d, calcs) do
     for c <- calcs do
       case calc_node_of(c) do
         %{status: :computing} = n ->
-          assert [t] = tickets_of(d, c),
-                 "calculation node #{c.digest} computing with #{length(tickets_of(d, c))} tickets"
+          assert [t] = work_items_of(d, c),
+                 "calculation node #{c.digest} computing with #{length(work_items_of(d, c))} work items"
 
           assert t.key == Map.get(n, :dispatch_key)
 
         _ ->
-          assert tickets_of(d, c) == []
+          assert work_items_of(d, c) == []
       end
     end
   end
@@ -91,7 +91,7 @@ defmodule Veridian.DispatcherFenceTest do
     _ = Dispatcher.snapshot(d)
   end
 
-  # Enqueues `a`, gives it to `w` and starts it. Answers the ticket id and its key.
+  # Enqueues `a`, gives it to `w` and starts it. Answers the work item id and its key.
   defp running(d, a, w) do
     assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
     ready(d, w)
@@ -102,7 +102,7 @@ defmodule Veridian.DispatcherFenceTest do
   end
 
   describe "first dispatch" do
-    test "a lost enqueue reply: a repeated enqueue and the retry re-send the same key, one ticket" do
+    test "a lost enqueue reply: a repeated enqueue and the retry re-send the same key, one work item" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_calc_nodes(1, 1)
 
@@ -112,20 +112,20 @@ defmodule Veridian.DispatcherFenceTest do
       assert %{status: :computing, attempts: 1, dispatch_key: k} = calc_node_of(a)
       assert is_integer(k)
 
-      # The caller enqueues again: the same key, a replay, one ticket.
+      # The caller enqueues again: the same key, a replay, one work item.
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyCalcStore.calls(:dispatch_each)
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
 
-      # The dispatcher's own retry finds the calculation node answered: still one ticket.
+      # The dispatcher's own retry finds the calculation node answered: still one work item.
       advance(d, c, 1_000)
       snap = Dispatcher.snapshot(d)
       assert snap.retries == %{} and snap.failures == %{}
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
       assert calc_node_of(a).attempts == 1
     end
 
-    test "a lost enqueue reply with no repeat: the retry queues the ticket with the same key" do
+    test "a lost enqueue reply with no repeat: the retry queues the work item with the same key" do
       %{d: d, clock: c} = start_dispatcher()
       [a] = pending_calc_nodes(1, 1)
 
@@ -135,13 +135,13 @@ defmodule Veridian.DispatcherFenceTest do
 
       advance(d, c, 1_000)
       assert [[[{^a, ^k}]], [[{^a, ^k}]]] = LostReplyCalcStore.calls(:dispatch_each)
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
       assert Dispatcher.snapshot(d).retries == %{}
       assert calc_node_of(a).attempts == 1
     end
 
-    test "a lost release reply: the held calculation node is sent again with the same key, one ticket" do
-      %{d: d, clock: c} = start_dispatcher(queue_capacity: 1)
+    test "a lost release reply: the held calculation node is sent again with the same key, one work item" do
+      %{d: d, clock: c} = start_dispatcher(work_queue_capacity: 1)
       [a, b] = pending_calc_nodes(1, 2)
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
       assert {:ok, [:held_back]} = Dispatcher.enqueue(d, [{b, 0}])
@@ -156,7 +156,7 @@ defmodule Veridian.DispatcherFenceTest do
       advance(d, c, 1_000)
       assert [_, [[{^b, ^kb}]], [[{^b, ^kb}]]] = LostReplyCalcStore.calls(:dispatch_each)
       assert Dispatcher.snapshot(d).held_back == []
-      assert_one_ticket_each(d, [a, b])
+      assert_one_work_item_each(d, [a, b])
       assert calc_node_of(b).attempts == 1
     end
 
@@ -168,10 +168,10 @@ defmodule Veridian.DispatcherFenceTest do
       assert {:error, {:not_accepted, _}} = Dispatcher.enqueue(d, [{a, 0}])
       assert LostReplyCalcStore.calls(:dispatch_each) == []
       assert calc_node_of(a).status == :pending
-      assert tickets_of(d, a) == []
+      assert work_items_of(d, a) == []
 
       assert {:ok, [:ok]} = Dispatcher.enqueue(d, [{a, 0}])
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
     end
   end
 
@@ -194,8 +194,8 @@ defmodule Veridian.DispatcherFenceTest do
 
       assert LostReplyCalcStore.counts() == %{k1 => 1}
       assert calc_node_of(a).attempts == 2
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       assert Dispatcher.snapshot(d).retries == %{}
     end
 
@@ -214,8 +214,8 @@ defmodule Veridian.DispatcherFenceTest do
                LostReplyCalcStore.calls(:crash_bundle)
 
       assert LostReplyCalcStore.counts() == %{k1 => 1}
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}]
     end
 
@@ -232,7 +232,7 @@ defmodule Veridian.DispatcherFenceTest do
       advance(d, c, 1_000)
       assert [[[{:computation, ^a, ^k1, _k2}]]] = LostReplyCalcStore.calls(:crash_bundle)
       assert LostReplyCalcStore.counts() == %{k1 => 1}
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
     end
   end
 
@@ -257,7 +257,7 @@ defmodule Veridian.DispatcherFenceTest do
       assert_received {:settled, {^a, :settled}}
       refute_received {:settled, _}
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{} and snap.retries == %{}
+      assert snap.core.work_items == %{} and snap.retries == %{}
       assert snap.core.workers.w1.lifecycle == :idle
     end
 
@@ -275,9 +275,9 @@ defmodule Veridian.DispatcherFenceTest do
       snap = Dispatcher.snapshot(d)
       assert calc_node_of(a).status == :computing and calc_node_of(a).attempts == 2
       assert snap.core.workers.w1.lifecycle == :stopped
-      assert FakeTransport.stopped(t) == [{:w1, "stale ticket"}]
-      assert [%{phase: :queued, key: ^k2}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert FakeTransport.stopped(t) == [{:w1, "stale work item"}]
+      assert [%{phase: :queued, key: ^k2}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
       refute_received {:settled, _}
 
       # The old retry was superseded by the report: no second crash write.
@@ -285,7 +285,7 @@ defmodule Veridian.DispatcherFenceTest do
       assert length(LostReplyCalcStore.calls(:crash_bundle)) == 1
       assert LostReplyCalcStore.counts() == %{k1 => 1}
 
-      # The requeued ticket completes on another worker.
+      # The requeued work item completes on another worker.
       ready(d, :w2)
       assert {:ok, [tb]} = Dispatcher.assign(d, :w2)
       Dispatcher.report_started(d, :w2, tb)
@@ -293,7 +293,7 @@ defmodule Veridian.DispatcherFenceTest do
       _ = Dispatcher.snapshot(d)
       assert %{status: :complete, attempts: 2} = calc_node_of(a)
       assert_received {:settled, {^a, :settled}}
-      assert_one_ticket_each(d, [a])
+      assert_one_work_item_each(d, [a])
     end
   end
 
@@ -308,8 +308,8 @@ defmodule Veridian.DispatcherFenceTest do
       GenServer.stop(d0)
 
       %{d: d} = start_dispatcher(recover: true, recipe: recipe())
-      assert [%{key: ^k}] = tickets_of(d, a)
-      assert_one_ticket_each(d, [a])
+      assert [%{key: ^k}] = work_items_of(d, a)
+      assert_one_work_item_each(d, [a])
     end
 
     test "a recovered calculation node with no stored key is handled with unkeyed writes" do
@@ -318,7 +318,7 @@ defmodule Veridian.DispatcherFenceTest do
       assert dispatch_key(a) == nil
 
       %{d: d} = start_dispatcher(recover: true, recipe: recipe())
-      assert [%{key: nil}] = tickets_of(d, a)
+      assert [%{key: nil}] = work_items_of(d, a)
       ready(d, :w1)
       assert {:ok, [ta]} = Dispatcher.assign(d, :w1)
       Dispatcher.report_started(d, :w1, ta)
@@ -328,7 +328,7 @@ defmodule Veridian.DispatcherFenceTest do
 
       assert [[[{:computation, ^a}]]] = LostReplyCalcStore.calls(:crash_bundle)
       assert %{status: :computing, attempts: 2} = calc_node_of(a)
-      assert [%{key: nil, phase: :queued}] = tickets_of(d, a)
+      assert [%{key: nil, phase: :queued}] = work_items_of(d, a)
     end
   end
 end

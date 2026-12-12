@@ -58,16 +58,52 @@ in
     run() {
       model="$1" instance="$2" property="$3"; shift 3
       file="$(model_path "$model")"
-      quint run "$file" --main="$instance" --invariant="$property" \
-        --max-samples="$runs" --max-steps=60 --verbosity=1 "$@"
+      t0=$SECONDS rc=0
+      if veil_covers "$model" "$@"; then
+        veil_verify "$file" "$instance" "$property" || rc=$?
+        timing veil "$model $instance $property" "$t0"
+      else
+        quint run "$file" --main="$instance" --invariant="$property" \
+          --max-samples="$runs" --max-steps=60 --verbosity=1 "$@" || rc=$?
+        timing run "$model $instance $property" "$t0"
+      fi
+      return "$rc"
+    }
+    # Veil (D-125), opt-in with VERIDIAN_VEIL=1: an exhaustive check by Veil
+    # replaces the random simulation of the properties of the models that Veil
+    # translates and checks fast (docs/design/veil-spike.md). Needs
+    # veridian-lean-build (nix/veil.nix). No silent fallback: when Veil is asked
+    # for and fails to give a verdict, the gate fails. Runs with extra quint flags
+    # (--step, --seed) stay on the simulator.
+    veil_models="shared_inputs release_impact scenario_register"
+    veil_covers() {
+      [ "''${VERIDIAN_VEIL:-}" = 1 ] || return 1
+      m="$1"; shift
+      [ "$#" -eq 0 ] || return 1
+      case " $veil_models " in *" $m "*) return 0 ;; esac
+      return 1
+    }
+    # veil_verify <file> <instance> <property>: prints [violation] when Veil
+    # finds a counterexample (same marker as quint run), fails on any other error.
+    veil_verify() {
+      cli="''${DEVENV_STATE:?VERIDIAN_VEIL needs devenv}/quint-lean/quint/dist/src/cli.js"
+      [ -f "$cli" ] || { echo "VERIDIAN_VEIL=1: run veridian-lean-build first"; return 2; }
+      timeout 1800 veridian-lean-shell node "$cli" verify "$1" --main="$2" \
+        --invariant="$3" --backend veil
+    }
+    # timing <kind> <label> <start seconds>: with VERIDIAN_GATE_TIMING set to a
+    # file, appends "kind seconds label" (profiling only, no effect otherwise).
+    timing() {
+      [ -z "''${VERIDIAN_GATE_TIMING:-}" ] ||
+        echo "$1 $((SECONDS - $3)) $2" >> "$VERIDIAN_GATE_TIMING"
     }
     # must_hold / must_fail: the second is a negative control or a witness.
-    must_hold() { run "$@"; }
+    must_hold_raw() { run "$@"; }
     # A control passes only when Quint reports the violation or the failed
     # scenario itself: any other error (unknown instance or property, a crash)
     # fails the gate. Expected violations print one line, so that "violated" in
     # the log always means a real problem.
-    must_fail() {
+    must_fail_raw() {
       if log="$(run "$@" 2>&1)"; then
         echo "UNEXPECTED: no violation of $3 in $2"; exit 1
       fi
@@ -79,10 +115,11 @@ in
     # must_pass_tests <model file> <instance> [quint test options]: at least one
     # scenario runs and none fails. quint test exits 0 when --match selects
     # nothing, so a renamed scenario must not read as a pass.
-    must_pass_tests() {
+    must_pass_tests_raw() {
       file="$(model_path "$1")" main="$2"; shift 2
-      status=0
+      status=0 t0=$SECONDS
       log="$(quint test "$file" --main="$main" "$@" 2>&1)" || status=$?
+      timing test "$file $main $*" "$t0"
       echo "$log"
       if [ "$status" -ne 0 ] || ! echo "$log" | grep -qE '[1-9][0-9]* passing'; then
         echo "FAILED: scenarios must run and pass in $main $*"; exit 1
@@ -90,7 +127,7 @@ in
     }
     # must_fail_test <model file> <instance> <scenario>: the scenario must run
     # and fail on an assertion (QNT508), not for any other reason.
-    must_fail_test() {
+    must_fail_test_raw() {
       if log="$(quint test "$(model_path "$1")" --main="$2" --match="$3" 2>&1)"; then
         echo "UNEXPECTED: scenario $3 passes in $2"; exit 1
       fi
@@ -100,6 +137,40 @@ in
         echo "$log"; echo "FAILED: no verdict on scenario $3 in $2"; exit 1
       fi
     }
+    # Cache of passed checks, opt-in: VERIDIAN_CHECK_CACHE=<directory>. A check
+    # that passed is skipped while nothing it depends on has changed. The key is
+    # the hash of the check (kind, model, instance, property, flags), the run
+    # budget, the Veil switch, the Quint version, and the text of every model it
+    # can read: the .qnt files of its group directory (instances, scenarios and
+    # the model import only each other) and models/entities.qnt. Only a pass is
+    # stored; a failure always reruns. Any other change (the gate's own logic,
+    # a tool other than Quint) is not in the key: clear the directory then.
+    cache_dir="''${VERIDIAN_CHECK_CACHE:-}"
+    [ -z "$cache_dir" ] || mkdir -p "$cache_dir"
+    quint_version="$(quint --version 2>&1 | head -1)"
+    # cache_key <kind> <model stem> <args...>
+    cache_key() {
+      kind="$1" stem="$2"; shift 2
+      dir="$(dirname "$(model_path "$stem")")"
+      {
+        cat "$dir"/*.qnt models/entities.qnt
+        echo "$kind $stem $* runs=$runs veil=''${VERIDIAN_VEIL:-} $quint_version"
+      } | sha256sum | cut -c1-40
+    }
+    # cached <kind> <check function> <model stem> <args...>
+    cached() {
+      kind="$1" fn="$2"; shift 2
+      if [ -z "$cache_dir" ]; then "$fn" "$@"; return; fi
+      key="$(cache_key "$kind" "$@")"
+      if [ -f "$cache_dir/$key" ]; then
+        echo "cached: $kind $*"; timing cached "$kind $*" "$SECONDS"; return 0
+      fi
+      "$fn" "$@" && : > "$cache_dir/$key"
+    }
+    must_hold() { cached must_hold must_hold_raw "$@"; }
+    must_fail() { cached must_fail must_fail_raw "$@"; }
+    must_pass_tests() { cached must_pass_tests must_pass_tests_raw "$@"; }
+    must_fail_test() { cached must_fail_test must_fail_test_raw "$@"; }
     # Shared entities (D-117): models/entities.qnt holds the entity types and the
     # universes. No other model redefines one of its types or declares a const
     # there; each model in entities_migrated imports it and declares each
@@ -145,7 +216,7 @@ in
     # `, 0 ->` or a line starting `0 ->`; field0:
     # a record field `t: 0`; eqfirst: `id == 0|1` (and != >= <= < >) on an id-like
     # name; mirror: `0 == id`, `1 <= id` and the other comparators. Id-like names:
-    # n h w calcNode host alloc ticket t req r release version id key rel tid rid, and
+    # n h w calcNode host alloc workItem wi t req r release version id key rel tid rid, and
     # any camelCase name ending in Id or Key (calcNodeId, nextKey). Comments are stripped
     # before matching. grep status 2 (error) fails the gate; status 1 (no match) is fine.
     # Not seen: literal non-first ids (`== Set(1)`), other bare names (k, d, time),
@@ -153,7 +224,7 @@ in
     ordinal_lint() {
       ol_bad=0
       ol_wd="$(mktemp -d)" || return 2
-      ol_names='n|h|w|calcNode|host|alloc|ticket|t|req|r|release|version|id|key|rel|tid|rid'
+      ol_names='n|h|w|calcNode|host|alloc|workItem|wi|t|req|r|release|version|id|key|rel|tid|rid'
       ol_id="(($ol_names)|[a-z][A-Za-z0-9]*(Id|Key))"
       ol_b='(^|[^A-Za-z0-9_])'
       ol_e='([^A-Za-z0-9_]|$)'
@@ -175,7 +246,7 @@ in
         grep -nE 'ordinal-ok:' "$ol_f" > "$ol_wd/tag" || ol_rc=$?
         if [ "$ol_rc" -gt 1 ]; then echo "ordinal lint: grep failed (status $ol_rc) on $ol_f"; return 2; fi
         ol_check dotto '\.to\(' || return 2
-        ol_check universe '\b(HOSTS|ALLOCS|TICKETS|CALC_NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
+        ol_check universe '\b(HOSTS|ALLOCS|WORK_ITEMS|CALC_NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
         ol_check get0 '\.get\([[:space:]]*0[[:space:]]*\)' || return 2
         ol_check tuple0 '\(\([[:space:]]*0[[:space:]]*,' || return 2
         ol_check map0 '(Map\(|,|^)[[:space:]]*0[[:space:]]*->' || return 2
@@ -241,7 +312,7 @@ in
     # Frequent faults end most runs early: deepStep makes them rarer. The fixed
     # seed keeps the control's verdict and duration the same from run to run.
     must_fail bundled_dispatch dispatch_mutant_no_reap noOrphanedReport \
-      --step=deepStep --seed=222
+      --step=deepStep --seed=6
     (runs=$((runs / 4)); must_hold bundled_dispatch dispatch safety --step=deepStep)
     must_fail bundled_dispatch dispatch notAllSettled
 
@@ -249,7 +320,7 @@ in
     must_pass_tests bundled_dispatch dispatch --match=lossWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_no_reap lossWithReportTest
 
-    # Timeouts (D-094): only the ticket that timed out is counted.
+    # Timeouts (D-094): only the work item that timed out is counted.
     must_hold bundled_dispatch dispatch unattributedUncounted
     must_fail bundled_dispatch dispatch_mutant_count_all unattributedUncounted
     must_pass_tests bundled_dispatch dispatch --match=timeoutWithReportTest
@@ -257,9 +328,9 @@ in
     must_fail_test bundled_dispatch dispatch_mutant_count_all timeoutWithReportTest
     must_fail_test bundled_dispatch dispatch_mutant_count_all startTimeoutTest
 
-    # Worker exit and host loss (D-094 for exits and losses): the running ticket
+    # Worker exit and host loss (D-094 for exits and losses): the running work item
     # is the only one counted; with nothing started, a loss counts no attempt and an
-    # exit counts an attempt against the ticket due next. The count-all mutant must fail each.
+    # exit counts an attempt against the work item due next. The count-all mutant must fail each.
     must_pass_tests bundled_dispatch dispatch --match=exitRunningTest
     must_pass_tests bundled_dispatch dispatch --match=exitNothingStartedTest
     must_pass_tests bundled_dispatch dispatch --match=lossRunningTest
@@ -357,12 +428,12 @@ in
     (runs=5000; must_hold dispatch_calc_store dispatch_calc_store safety --step=deepStep)
     (runs=5000; must_fail dispatch_calc_store dispatch_calc_store notAllSettled --step=deepStep)
     (runs=5000; must_fail dispatch_calc_store dispatch_calc_store notRefusedSettled --step=deepStep)
-    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_room computingHasTicket)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_room computingHasWorkItem)
     # Unseeded, 5000 runs sometimes miss this one.
     (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_guard noStaleCount --seed=222)
     (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_send_counts attemptsMatchCounts)
     (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_count_all countsOnlyAttributed)
-    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_recover computingHasTicket)
+    (runs=5000; must_fail dispatch_calc_store dispatch_calc_store_mutant_no_recover computingHasWorkItem)
 
     # Without dispatchHeldBack a refused calculation node never settles: the witness holds.
     (runs=5000; must_hold dispatch_calc_store dispatch_calc_store_mutant_no_held_back notRefusedSettled --step=deepStep)
@@ -372,8 +443,8 @@ in
     must_pass_tests dispatch_calc_store dispatch_calc_store --match=crashThenRestartTest
 
     # Idempotent calculation store writes (spec 07d, 02b; D-104): a write may commit while
-    # its reply is lost; its retry, fenced by the ticket key, counts no attempt.
-    # The mutant without the fence counts a ticket twice. Witnesses: a replayed
+    # its reply is lost; its retry, fenced by the work item key, counts no attempt.
+    # The mutant without the fence counts a work item twice. Witnesses: a replayed
     # answer, a discarded late success, every calculation node settles.
     must_hold calc_store_fence calc_store_fence safety
     must_fail calc_store_fence calc_store_fence_mutant_no_fence countedOncePerKey
@@ -387,7 +458,7 @@ in
     # Compute hosts (specs 07b, 07c, 07d; D-111 (4), D-112, D-113): a fenced, lost
     # or previous-run host never serves again; the self-fence comes before the CP
     # declares silence; a lost host frees its place, a retired one does not; a job
-    # is released only when it ends; a computing calculation node has one open ticket after a
+    # is released only when it ends; a computing calculation node has one open work item after a
     # restart (D-115: a previous-run host is declared gone lazily, at first contact).
     # Witnesses: an id rejoins, an array serves, an allocation is released, a host of
     # the new run serves, a host is fenced by an order, and (a finding, D-115) a
@@ -406,12 +477,12 @@ in
     must_fail host_supply host_supply notRefilledAfterGrace --seed=0x31f4d45e505588f1 --backend=rust
     must_fail host_supply host_supply_mutant_no_grace_release unheardFreedAfterGrace --seed=0x479c67c23d4f164c --backend=rust
     must_fail host_supply host_supply_mutant_accept_gone_heartbeat goneNeverServes --seed=0x933d95533207fb51 --backend=rust
-    must_fail host_supply host_supply_mutant_accept_gone_heartbeat oldRunNeverServes --seed=0x6843cbdc3371f992 --backend=rust
+    must_fail host_supply host_supply_mutant_accept_gone_heartbeat oldRunNeverServes --seed=4 --backend=rust
     must_fail host_supply host_supply_mutant_no_self_fence selfFenceFirst --seed=0x7aa3639857cb2f37 --backend=rust
     must_fail host_supply host_supply_mutant_timeout_equal_cp selfFenceFirst --seed=0x9ff3300f8398f119 --backend=rust
     must_fail host_supply host_supply_mutant_release_on_zero_live releasedOnlyWhenJobEnded --seed=0xe201b61a1480adf3 --backend=rust
-    must_fail host_supply host_supply_mutant_duplicate_restart_ticket oneOpenTicket --seed=0x3932bdd24453dda9 --backend=rust
-    must_fail host_supply host_supply_mutant_restart_keeps_assign noTicketOnDeadId --seed=0x74d9683a0cc65ede --backend=rust
+    must_fail host_supply host_supply_mutant_duplicate_restart_work_item oneOpenWorkItem --seed=0x3932bdd24453dda9 --backend=rust
+    must_fail host_supply host_supply_mutant_restart_keeps_assign noWorkItemOnDeadId --seed=4 --backend=rust
     must_fail host_supply host_supply_mutant_room_ignores_retired withinArray --seed=0x667617c125628021 --backend=rust
     must_fail host_supply host_supply_mutant_thaw_no_fence noExecOnGoneAfterDue --seed=1 --backend=rust
     must_pass_tests host_supply_scenarios host_supply_tests

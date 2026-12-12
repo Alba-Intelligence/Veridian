@@ -22,12 +22,12 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
 
   def node_int(calc_id), do: Enum.find(@calc_nodes, &(calc(&1) == calc_id))
 
-  def ticket_of(snap, n) do
-    Enum.find_value(snap.core.tickets, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
+  def work_item_of(snap, n) do
+    Enum.find_value(snap.core.work_items, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
   end
 
-  def ticket_id(s, n) do
-    case ticket_of(Dispatcher.snapshot(s.d), n) do
+  def work_item_id(s, n) do
+    case work_item_of(Dispatcher.snapshot(s.d), n) do
       nil -> nil
       t -> t.id
     end
@@ -74,12 +74,12 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
   end
 
   def calc_node_st(snap, g, n) do
-    case ticket_of(snap, n) do
+    case work_item_of(snap, n) do
       nil ->
         case calc_store_status(g, n) do
           :complete -> :complete
           :failed -> :failed
-          _ -> :no_ticket
+          _ -> :no_work_item
         end
 
       t ->
@@ -88,7 +88,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
   end
 
   def calc_node_worker(s, snap, g, n) do
-    case ticket_of(snap, n) do
+    case work_item_of(snap, n) do
       nil -> if calc_store_status(g, n) == :failed, do: "", else: Map.get(s.nw, n, "")
       t -> t.worker || ""
     end
@@ -100,7 +100,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
   end
 
   def cp_started?(snap, n) do
-    case ticket_of(snap, n) do
+    case work_item_of(snap, n) do
       %{phase: :assigned, started: true} -> true
       _ -> false
     end
@@ -124,13 +124,13 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
   end
 
   def computing_reasons(o) do
-    Enum.flat_map(o.snap.core.tickets, fn {_id, t} ->
+    Enum.flat_map(o.snap.core.work_items, fn {_id, t} ->
       n = node_int(t.calc_node)
       status = calc_store_status(o.g, n)
 
       if status == :computing,
         do: [],
-        else: ["calculation node #{n} has a ticket but is #{status} in the calculation store"]
+        else: ["calculation node #{n} has a work item but is #{status} in the calculation store"]
     end)
   end
 
@@ -143,7 +143,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
   end
 
   # The timer each worker must have, from the model state: a start timer while a
-  # busy worker waits for its first ticket, a compute timer while one runs.
+  # busy worker waits for its first work item, a compute timer while one runs.
   def timer_reasons(s, state, o) do
     pending = for {_deadline, _pid, msg} <- ManualClock.pending(s.clock), do: msg
 
@@ -170,7 +170,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
           {{:compute, tid}, %{kind: :compute, token: tok}} ->
             if {:dispatch_timer, :compute, w, tok, tid} in pending,
               do: [],
-              else: ["#{w}: compute timer #{tok} for ticket #{tid} is not pending"]
+              else: ["#{w}: compute timer #{tok} for work item #{tid} is not pending"]
 
           {_, a} ->
             ["#{w}: a #{a.kind} timer is armed, the model implies #{inspect(exp)}"]
@@ -191,7 +191,7 @@ defmodule Veridian.Test.DispatcherCalcStoreAdapter.Projection do
 
     cond do
       state["life"][w] != :busy or assigned == [] -> nil
-      started != nil -> {:compute, ticket_of(snap, started).id}
+      started != nil -> {:compute, work_item_of(snap, started).id}
       true -> {:start}
     end
   end

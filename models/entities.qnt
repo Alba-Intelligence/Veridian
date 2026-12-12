@@ -29,7 +29,7 @@
 // a model declares as `NAME: Set[Type]`.
 // universe: HOSTS HostId
 // universe: ALLOCS AllocId
-// universe: TICKETS TicketId
+// universe: WORK_ITEMS WorkItemId
 // universe: CALC_NODES CalcNodeId
 // universe: WORKERS WorkerId
 // universe: REQS ReqId
@@ -40,7 +40,7 @@
 module entities {
   type HostId = int
   type CalcNodeId = int
-  type TicketId = int
+  type WorkItemId = int
   type AllocId = int
   type FenceKey = int
   type ReqId = int
@@ -57,13 +57,13 @@ module entities {
   pure def lastOf(count: int): int = count - 1
   pure def isFirst(id: int): bool = id == firstId
 
-  // Sentinels: "none" is a negative constant, never 0. A ticket that is queued
+  // Sentinels: "none" is a negative constant, never 0. A work item that is queued
   // has no host; a bundle with no worker; a step with no calculation node; a fence with no key.
   pure val NO_HOST: HostId = -1
   pure val NO_CALC_NODE: CalcNodeId = -1
   pure val NO_KEY: FenceKey = -1
   pure val NO_ALLOC: AllocId = -1      // a host not yet placed in an allocation
-  pure val NO_TICKET: TicketId = -1    // a host record that names no ticket
+  pure val NO_WORK_ITEM: WorkItemId = -1    // a host record that names no work item
   pure val NO_WORKER: WorkerId = ""
 
   // The dense universe of the ids 0 to count - 1. Every builder below is this.
@@ -72,7 +72,7 @@ module entities {
   // Int universes, typed. Each is idsOf(count).
   pure def hostsOf(count: int): Set[HostId] = idsOf(count)
   pure def calcNodesOf(count: int): Set[CalcNodeId] = idsOf(count)
-  pure def ticketsOf(count: int): Set[TicketId] = idsOf(count)
+  pure def workItemsOf(count: int): Set[WorkItemId] = idsOf(count)
   pure def allocsOf(count: int): Set[AllocId] = idsOf(count)
   pure def reqsOf(count: int): Set[ReqId] = idsOf(count)
   pure def releasesOf(count: int): Set[ReleaseId] = idsOf(count)

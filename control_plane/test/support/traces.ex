@@ -55,7 +55,7 @@ defmodule Veridian.Test.Traces do
 
   # Host supply (increment 6, WP6; D-102 to D-116). Every action of the model
   # except `init` and the `step` wrapper.
-  @host_supply_actions ~w(submit grant refuse join ready assignTicket report heartbeat
+  @host_supply_actions ~w(submit grant refuse join ready assignWorkItem report heartbeat
                           receiveHb receiveAck selfFenceNoReply selfFenceOnLoss partition
                           heal cpSeesDisconnect hostDown retire leave
                           releaseRetired jobEnds freeze thaw tick cpRestart graceEnds readyStale)
@@ -94,7 +94,7 @@ defmodule Veridian.Test.Traces do
     "NO_CALC_NODE" => -1,
     "NO_KEY" => -1,
     "NO_ALLOC" => -1,
-    "NO_TICKET" => -1
+    "NO_WORK_ITEM" => -1
   }
 
   defp int!(text) do

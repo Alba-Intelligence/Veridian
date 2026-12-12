@@ -9,9 +9,9 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   alias Veridian.Worker.Wire
 
-  @max_ticket 9_007_199_254_740_991
-  # The first ticket id is 0 (shared golden vectors, Veridian.Test.TicketVectors).
-  @first_ticket Veridian.Test.TicketVectors.first()
+  @max_work_item 9_007_199_254_740_991
+  # The first work item id is 0 (shared golden vectors, Veridian.Test.WorkItemVectors).
+  @first_work_item Veridian.Test.WorkItemVectors.first()
 
   @calc "calc/sha256_v1/" <> String.duplicate("4f", 32)
   @model "model_code/sha256_v1/" <> String.duplicate("9d", 32)
@@ -38,7 +38,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def job(changes \\ %{}) do
     Map.merge(
-      %{ticket_id: @first_ticket, calc_id: @calc, purpose: :computation, payload: recipe()},
+      %{work_item_id: @first_work_item, calc_id: @calc, purpose: :computation, payload: recipe()},
       changes
     )
   end
@@ -48,7 +48,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
   # The job of the section 3 bundle example, with the example's identifiers.
   def example_job(recipe_changes) do
     %{
-      ticket_id: 123,
+      work_item_id: 123,
       calc_id: "calc/sha256_v1/4f1c9a0e7b2d3c5f8a1e6d0b9c4f7a2e5d8b1c3f6a9e0d4b7c2f5a8e1d3b6c90",
       purpose: :computation,
       payload:
@@ -88,13 +88,13 @@ defmodule Veridian.Worker.WireTest.Helpers do
     }
   end
 
-  def started_msg, do: %{"v" => 1, "type" => "started", "ticket" => @first_ticket}
+  def started_msg, do: %{"v" => 1, "type" => "started", "work_item" => @first_work_item}
 
   def succeeded_msg do
     %{
       "v" => 1,
       "type" => "succeeded",
-      "ticket" => @first_ticket,
+      "work_item" => @first_work_item,
       "result_ref" => @ref,
       "result_hash" => @result,
       "compute_us" => 0
@@ -105,7 +105,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
     %{
       "v" => 1,
       "type" => "rejected",
-      "ticket" => @first_ticket,
+      "work_item" => @first_work_item,
       "reason" => "r",
       "log_excerpt" => ""
     }
@@ -167,21 +167,21 @@ defmodule Veridian.Worker.WireTest.Helpers do
   end
 
   def started_gen do
-    gen all(ticket <- StreamData.integer(0..@max_ticket)) do
-      %{type: :started, ticket: ticket}
+    gen all(work_item <- StreamData.integer(0..@max_work_item)) do
+      %{type: :started, work_item: work_item}
     end
   end
 
   def succeeded_gen do
     gen all(
-          ticket <- StreamData.integer(0..@max_ticket),
+          work_item <- StreamData.integer(0..@max_work_item),
           result_ref <- file_ref_gen(),
           result_hash <- ident("result"),
-          compute_us <- StreamData.integer(0..@max_ticket)
+          compute_us <- StreamData.integer(0..@max_work_item)
         ) do
       %{
         type: :succeeded,
-        ticket: ticket,
+        work_item: work_item,
         result_ref: result_ref,
         result_hash: result_hash,
         compute_us: compute_us
@@ -191,11 +191,11 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def rejected_gen do
     gen all(
-          ticket <- StreamData.integer(0..@max_ticket),
+          work_item <- StreamData.integer(0..@max_work_item),
           reason <- StreamData.string(:printable, max_length: 200),
           log_excerpt <- StreamData.string(:printable, max_length: 2000)
         ) do
-      %{type: :rejected, ticket: ticket, reason: reason, log_excerpt: log_excerpt}
+      %{type: :rejected, work_item: work_item, reason: reason, log_excerpt: log_excerpt}
     end
   end
 
@@ -244,7 +244,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
 
   def job_gen do
     gen all(
-          ticket <- StreamData.integer(0..@max_ticket),
+          work_item <- StreamData.integer(0..@max_work_item),
           purpose <- StreamData.member_of([:computation, :recomputation]),
           calc <- ident("calc"),
           model <- ident("model_code"),
@@ -255,7 +255,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
             StreamData.uniq_list_of(prereq_gen(), uniq_fun: & &1.name, max_length: 4)
         ) do
       %{
-        ticket_id: ticket,
+        work_item_id: work_item,
         calc_id: calc,
         purpose: purpose,
         payload: %{
@@ -287,7 +287,7 @@ defmodule Veridian.Worker.WireTest.Helpers do
       "jobs" =>
         Enum.map(jobs, fn j ->
           %{
-            "ticket" => j.ticket_id,
+            "work_item" => j.work_item_id,
             "purpose" => Atom.to_string(j.purpose),
             "calc_id" => j.calc_id,
             "model" => j.payload.model,

@@ -56,12 +56,12 @@ defmodule Veridian.Distributed.HostLinkTest do
     [
       %{"send" => ready_frame()},
       %{"expect" => "bundle"},
-      %{"send" => %{"v" => 1, "type" => "started", "ticket" => 0}},
+      %{"send" => %{"v" => 1, "type" => "started", "work_item" => 0}},
       %{
         "send" => %{
           "v" => 1,
           "type" => "succeeded",
-          "ticket" => 0,
+          "work_item" => 0,
           "result_ref" => "file:///tmp/host-link-result-1",
           "result_hash" => @result_hash,
           "compute_us" => 5
@@ -112,7 +112,7 @@ defmodule Veridian.Distributed.HostLinkTest do
       Dispatcher.start_link(
         mode: :auto,
         bundle_size: 2,
-        queue_capacity: 10,
+        work_queue_capacity: 10,
         transport: {PortTransport, %{registry: Veridian.Worker.Registry, pids: table}},
         validate_spec: &Veridian.Worker.Wire.validate_spec/1,
         on_settled: fn event -> send(test, {:settled, event}) end

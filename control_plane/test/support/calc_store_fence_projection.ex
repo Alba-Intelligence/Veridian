@@ -44,7 +44,9 @@ defmodule Veridian.Test.CalcStoreFenceProjection do
     pairs =
       for n <- @calc_nodes, field <- ["key", "tkey"] do
         real =
-          if field == "key", do: Map.get(o.calc_nodes[n], :dispatch_key), else: ticket_key(o, n)
+          if field == "key",
+            do: Map.get(o.calc_nodes[n], :dispatch_key),
+            else: work_item_key(o, n)
 
         {"#{field} of calculation node #{n}", real, state[field][n]}
       end
@@ -82,7 +84,7 @@ defmodule Veridian.Test.CalcStoreFenceProjection do
       "attempts" => Map.new(@calc_nodes, &{&1, o.calc_nodes[&1].attempts}),
       "key" =>
         Map.new(@calc_nodes, &{&1, translate(to, Map.get(o.calc_nodes[&1], :dispatch_key))}),
-      "tkey" => Map.new(@calc_nodes, &{&1, translate(to, ticket_key(o, &1))}),
+      "tkey" => Map.new(@calc_nodes, &{&1, translate(to, work_item_key(o, &1))}),
       "phase" => Map.new(@calc_nodes, &{&1, phase_of(o, &1)}),
       "holder" => Map.new(@calc_nodes, &{&1, holder_of(o, &1)}),
       "life" => Map.new(@workers, &{&1, o.snap.core.workers[o.refs[&1]].lifecycle}),
@@ -101,27 +103,27 @@ defmodule Veridian.Test.CalcStoreFenceProjection do
 
   defp calc_store_atom(status), do: :"l_#{status}"
 
-  defp ticket_key(o, n) do
-    case ticket_of(o.snap, n) do
+  defp work_item_key(o, n) do
+    case work_item_of(o.snap, n) do
       nil -> nil
       t -> t.key
     end
   end
 
   defp phase_of(o, n) do
-    case ticket_of(o.snap, n) do
-      nil -> :no_ticket
+    case work_item_of(o.snap, n) do
+      nil -> :no_work_item
       %{phase: :queued} -> :queued
-      # A reported ticket waits for its commit: the model keeps it Running until then.
+      # A reported work item waits for its commit: the model keeps it Running until then.
       %{phase: p} when p in [:assigned, :reported] -> :running
       other -> {:unknown_phase, other}
     end
   end
 
-  # The slot of the ref that holds the ticket: a ref stays known after its slot
-  # was respawned (a parked ticket is still held by the old ref).
+  # The slot of the ref that holds the work item: a ref stays known after its slot
+  # was respawned (a parked work item is still held by the old ref).
   defp holder_of(o, n) do
-    case ticket_of(o.snap, n) do
+    case work_item_of(o.snap, n) do
       nil -> ""
       %{worker: nil} -> ""
       t -> Map.get(o.ref_slot, t.worker, {:unknown_ref, t.worker})
@@ -154,22 +156,22 @@ defmodule Veridian.Test.CalcStoreFenceProjection do
   def retry_calc_node(_snap, {:exit, _}, {:count, [t | _], _}), do: node_int(t.calc_node)
 
   def retry_calc_node(snap, {:compute_timeout, _}, {id, _known}) do
-    case Map.get(snap.core.tickets, id) do
+    case Map.get(snap.core.work_items, id) do
       nil -> nil
       t -> node_int(t.calc_node)
     end
   end
 
   def retry_calc_node(snap, {:commit, w}, _arg) do
-    Enum.find_value(snap.core.tickets, fn {_id, t} ->
+    Enum.find_value(snap.core.work_items, fn {_id, t} ->
       if t.worker == w, do: node_int(t.calc_node)
     end)
   end
 
   def retry_calc_node(_snap, _key, _arg), do: nil
 
-  defp ticket_of(snap, n) do
-    Enum.find_value(snap.core.tickets, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
+  defp work_item_of(snap, n) do
+    Enum.find_value(snap.core.work_items, fn {_id, t} -> if t.calc_node == calc(n), do: t end)
   end
 
   # Ids (the same as the adapter's) ----------------------------------------------

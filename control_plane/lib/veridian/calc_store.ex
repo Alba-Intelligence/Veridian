@@ -43,7 +43,7 @@ defmodule Veridian.CalcStore do
   Items carry no attempt number, so a caller must not apply the outcome of an
   attempt that was already ended and redispatched: the late outcome would then
   end the newer attempt. The dispatcher guarantees this: a timeout stops the
-  worker holding the ticket, whose later reports are ignored (D-093).
+  worker holding the work item, whose later reports are ignored (D-093).
 
   ## Keys
 
@@ -358,10 +358,10 @@ defmodule Veridian.CalcStore do
   of `:ok`: a crash answers `:requeue` when its calculation node computes again, a lost
   recomputation when its cycle is still in flight (`Veridian.Graph.retry_crash/2`,
   `retry_remat_crash/2`). The answer is decided in the transaction. On `:requeue`
-  the caller must enqueue a new ticket with `retry: true`; a `:settled` or
+  the caller must enqueue a new work item with `retry: true`; a `:settled` or
   `{:skipped, _}` item is never requeued.
 
-  Keyed items (D-104) check the fencing key of their ticket first. A success or
+  Keyed items (D-104) check the fencing key of their work item first. A success or
   rejection with the calculation node's `dispatch_key` applies while the calculation node computes; the same
   key on a finished calculation node is `{:replayed, :settled}`; any other key is
   `{:stale, status}`. A recomputation's answer is checked against `remat_key` the
@@ -388,7 +388,7 @@ defmodule Veridian.CalcStore do
   @doc """
   The outcomes of computations that crashed and recomputations that were lost,
   in one transaction (D-078). Results and errors as for `commit_bundle/1`, and
-  `requeue: true` as there. On `:requeue` the caller must enqueue a new ticket with
+  `requeue: true` as there. On `:requeue` the caller must enqueue a new work item with
   `retry: true`; a `:settled` or `{:skipped, _}` item is never requeued.
 
   A keyed crash `{:computation, calc_id, key, next_key}` (or `{:recomputation, ...}`)
@@ -414,7 +414,7 @@ defmodule Veridian.CalcStore do
     )
   end
 
-  @doc "Opens the attempts of tickets assigned to workers, in one transaction (D-104). See `Veridian.CalcStore.Attempts.open/1`."
+  @doc "Opens the attempts of work items assigned to workers, in one transaction (D-104). See `Veridian.CalcStore.Attempts.open/1`."
   defdelegate open_attempts(assignments), to: Veridian.CalcStore.Attempts, as: :open
 
   # Reads ------------------------------------------------------------------------
@@ -464,16 +464,18 @@ defmodule Veridian.CalcStore do
   end
 
   @doc """
-  Sets the start of a started ticket (D-104 item 4): the calculation node's `dispatched_at`
-  (computation) or `recompute_started_at` (recomputation), fenced by the ticket's
+  Sets the start of a started work item (D-104 item 4): the calculation node's `dispatched_at`
+  (computation) or `recompute_started_at` (recomputation), fenced by the work item's
   key. One single-row UPDATE; `{:ok, 1}` when the key is current, `{:ok, 0}` when
   not, and nothing is written for a nil key. See `Veridian.CalcStore.Starts`.
   """
-  @spec start_ticket(Id.t(), :computation | :recomputation, integer() | nil, DateTime.t()) ::
+  @spec start_work_item(Id.t(), :computation | :recomputation, integer() | nil, DateTime.t()) ::
           {:ok, 0 | 1}
-  defdelegate start_ticket(calc_id, purpose, key, at), to: Veridian.CalcStore.Starts, as: :start
+  defdelegate start_work_item(calc_id, purpose, key, at),
+    to: Veridian.CalcStore.Starts,
+    as: :start
 
-  @doc "Clears the start of a ticket, under the same fence as `start_ticket/4`."
+  @doc "Clears the start of a work item, under the same fence as `start_work_item/4`."
   @spec clear_start(Id.t(), :computation | :recomputation, integer() | nil) :: {:ok, 0 | 1}
   defdelegate clear_start(calc_id, purpose, key), to: Veridian.CalcStore.Starts, as: :clear
 

@@ -2,7 +2,7 @@
 # the worker's messages are encoded here, the control plane's are decoded here.
 
 const PROTOCOL_VERSION = 1
-const MAX_TICKET = 2^53 - 1
+const MAX_WORK_ITEM = 2^53 - 1
 const MAX_COMPUTE_US = 2^53 - 1
 const MAX_JOBS = 1000
 const MAX_LIST = 4096
@@ -40,7 +40,7 @@ struct Prerequisite
 end
 
 struct Job
-    ticket::Int
+    work_item::Int
     purpose::Symbol
     calc_id::String
     model::String
@@ -148,10 +148,10 @@ end
 
 is_int(x) = x isa Integer && !(x isa Bool)
 
-# A ticket id is an identity, 0-based: 0 is the first id, valid range 0 to 2^53-1.
-function check_ticket(ticket)
-    (is_int(ticket) && 0 <= ticket <= MAX_TICKET) || throw(ArgumentError("ticket out of bounds: $ticket"))
-    return Int(ticket)
+# A work item id is an identity, 0-based: 0 is the first id, valid range 0 to 2^53-1.
+function check_work_item(work_item)
+    (is_int(work_item) && 0 <= work_item <= MAX_WORK_ITEM) || throw(ArgumentError("work item out of bounds: $work_item"))
+    return Int(work_item)
 end
 
 function bounded_text(s::AbstractString, lo::Integer, hi::Integer, what::AbstractString)::String
@@ -188,13 +188,13 @@ function encode_ready(; build::AbstractString, julia::AbstractString, threads::I
 end
 
 "The `started` frame, written before the inputs are loaded (section 2.5)."
-function encode_started(ticket::Integer)
-    return encode_frame("v" => PROTOCOL_VERSION, "type" => "started", "ticket" => check_ticket(ticket))
+function encode_started(work_item::Integer)
+    return encode_frame("v" => PROTOCOL_VERSION, "type" => "started", "work_item" => check_work_item(work_item))
 end
 
 "The `succeeded` frame, written only after the result file is on disk (section 2.6)."
-function encode_succeeded(ticket::Integer, result_ref::AbstractString, result_hash::AbstractString, compute_us::Integer)
-    t = check_ticket(ticket)
+function encode_succeeded(work_item::Integer, result_ref::AbstractString, result_hash::AbstractString, compute_us::Integer)
+    t = check_work_item(work_item)
     ref = bounded_text(result_ref, 1, MAX_REF, "result_ref")
     startswith(ref, FILE_PREFIX) || throw(ArgumentError("result_ref must be a file reference"))
     valid_id(result_hash, "result") || throw(ArgumentError("result_hash must be a result identifier"))
@@ -202,7 +202,7 @@ function encode_succeeded(ticket::Integer, result_ref::AbstractString, result_ha
     return encode_frame(
         "v" => PROTOCOL_VERSION,
         "type" => "succeeded",
-        "ticket" => t,
+        "work_item" => t,
         "result_ref" => ref,
         "result_hash" => String(result_hash),
         "compute_us" => Int(compute_us),
@@ -210,11 +210,11 @@ function encode_succeeded(ticket::Integer, result_ref::AbstractString, result_ha
 end
 
 "The `rejected` frame. Reason and log excerpt are cut to their bounds here (section 2.1)."
-function encode_rejected(ticket::Integer, reason::AbstractString, log_excerpt::AbstractString)
-    t = check_ticket(ticket)
+function encode_rejected(work_item::Integer, reason::AbstractString, log_excerpt::AbstractString)
+    t = check_work_item(work_item)
     r = isvalid(String, reason) ? truncate_utf8(reason, MAX_REASON) : "invalid reason"
     l = isvalid(String, log_excerpt) ? truncate_utf8(log_excerpt, MAX_LOG_EXCERPT) : "invalid log"
-    return encode_frame("v" => PROTOCOL_VERSION, "type" => "rejected", "ticket" => t, "reason" => r, "log_excerpt" => l)
+    return encode_frame("v" => PROTOCOL_VERSION, "type" => "rejected", "work_item" => t, "reason" => r, "log_excerpt" => l)
 end
 
 # Decoding (control plane to worker) ---------------------------------------------------
@@ -312,7 +312,7 @@ end
 
 function decode_job(j)
     j isa AbstractDict || throw(ProtocolError("job is not an object"))
-    check_keys(j, ("ticket", "purpose", "calc_id", "model", "as_of", "inputs", "prerequisites"))
+    check_keys(j, ("work_item", "purpose", "calc_id", "model", "as_of", "inputs", "prerequisites"))
     purpose = get_field(j, "purpose")
     purpose_sym = if purpose == "computation"
         :computation
@@ -328,7 +328,7 @@ function decode_job(j)
     has_duplicate_names(i.name for i in inputs) && throw(ProtocolError("duplicate input name"))
     has_duplicate_names(p.name for p in prerequisites) && throw(ProtocolError("duplicate prerequisite name"))
     return Job(
-        int_field(j, "ticket", 0, MAX_TICKET),
+        int_field(j, "work_item", 0, MAX_WORK_ITEM),
         purpose_sym,
         id_field(j, "calc_id", "calc"),
         id_field(j, "model", "model_code"),

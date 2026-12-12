@@ -50,23 +50,23 @@ defmodule Veridian.Worker.PortTest do
       "models" => []
     }
 
-  defp started(ticket), do: %{"v" => 1, "type" => "started", "ticket" => ticket}
+  defp started(work_item), do: %{"v" => 1, "type" => "started", "work_item" => work_item}
 
-  defp succeeded(ticket),
+  defp succeeded(work_item),
     do: %{
       "v" => 1,
       "type" => "succeeded",
-      "ticket" => ticket,
+      "work_item" => work_item,
       "result_ref" => "file:///tmp/result",
       "result_hash" => @result_hash,
       "compute_us" => 5
     }
 
-  defp rejected(ticket),
+  defp rejected(work_item),
     do: %{
       "v" => 1,
       "type" => "rejected",
-      "ticket" => ticket,
+      "work_item" => work_item,
       "reason" => "boom",
       "log_excerpt" => ""
     }
@@ -117,12 +117,12 @@ defmodule Veridian.Worker.PortTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, _}, 10_000
   end
 
-  defp job(ticket) do
-    model = Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, "model-#{ticket}"))
-    calc = Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "calc-#{ticket}"))
+  defp job(work_item) do
+    model = Id.new!(:model_code, :sha256_v1, :crypto.hash(:sha256, "model-#{work_item}"))
+    calc = Id.new!(:calc, :sha256_v1, :crypto.hash(:sha256, "calc-#{work_item}"))
 
     %{
-      ticket_id: ticket,
+      work_item_id: work_item,
       calc_id: calc,
       purpose: :computation,
       payload: %{
@@ -303,7 +303,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([
           %{"send" => ready()},
-          %{"send_raw" => ~s({"v":2,"type":"started","ticket":1})},
+          %{"send_raw" => ~s({"v":2,"type":"started","work_item":1})},
           %{"hang" => true}
         ])
 
@@ -360,7 +360,7 @@ defmodule Veridian.Worker.PortTest do
 
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
 
-      # Ticket ids are 0-based: the first ticket is 0.
+      # Work item ids are 0-based: the first work item is 0.
       assert :ok = Port.send_bundle(pid, [job(0)])
       assert_receive {:dispatcher, {:report_started, ^ref, 0}}, 5_000
 
@@ -374,8 +374,8 @@ defmodule Veridian.Worker.PortTest do
       # worker's file writes are not ordered with the Port's messages, so wait for
       # the lines rather than read the file once.
       [first, second, stop] = await_log_lines(log, 3)
-      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 0}]} = Jason.decode!(first)
-      assert %{"type" => "bundle", "jobs" => [%{"ticket" => 1}]} = Jason.decode!(second)
+      assert %{"type" => "bundle", "jobs" => [%{"work_item" => 0}]} = Jason.decode!(first)
+      assert %{"type" => "bundle", "jobs" => [%{"work_item" => 1}]} = Jason.decode!(second)
       assert %{"type" => "stop", "reason" => "recycled"} = Jason.decode!(stop)
     end
 

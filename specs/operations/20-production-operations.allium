@@ -69,7 +69,7 @@ contract RunRecovery {
         -- spec 06 as usual; recovery never moves a deadline.
 
     @invariant BuildsOutliveRuns
-        -- A worker build is never retired while a running run has tickets
+        -- A worker build is never retired while a running run has work items
         -- that need it (07).
 }
 

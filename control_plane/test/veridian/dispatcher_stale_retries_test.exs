@@ -43,8 +43,8 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       snap = Dispatcher.snapshot(d)
 
       assert length(FlakyCalcStore.calls(:crash_bundle)) == 1
-      assert snap.core.tickets[tb].phase == :assigned
-      assert snap.core.tickets[tb].started == false
+      assert snap.core.work_items[tb].phase == :assigned
+      assert snap.core.work_items[tb].started == false
       assert snap.core.workers.w1.lifecycle == :busy
       assert snap.failures == %{}
       assert FakeTransport.stopped(t) == []
@@ -106,7 +106,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
 
       assert %{w1: %{kind: :compute, token: ^tok}} = snap.armed
       assert [{5_000, _, {:dispatch_timer, :compute, :w1, ^tok, ^ta}}] = ManualClock.pending(c)
-      assert snap.core.tickets[ta].phase == :assigned and snap.core.tickets[ta].started
+      assert snap.core.work_items[ta].phase == :assigned and snap.core.work_items[ta].started
     end
 
     test "a failed stop_worker is alerted: calculation store changes are kept, the requeue is made, no crash" do
@@ -143,13 +143,13 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       snap = Dispatcher.snapshot(d)
 
       assert [%{calc_node: ^a, purpose: :recomputation, payload: %{rebuild: 1}}] =
-               queued_tickets(snap)
+               queued_work_items(snap)
 
       assert {:ok, [tr2]} = Dispatcher.assign(d, :w1)
       Dispatcher.report_started(d, :w1, tr2)
       _ = Dispatcher.snapshot(d)
       Dispatcher.report_rejection(d, :w1, tr2, "bad again")
-      assert Dispatcher.snapshot(d).core.tickets == %{}
+      assert Dispatcher.snapshot(d).core.work_items == %{}
     end
 
     test "a recomputation whose compute times out is requeued with its payload" do
@@ -162,12 +162,12 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       snap = Dispatcher.snapshot(d)
 
       assert [%{calc_node: ^a, purpose: :recomputation, payload: %{rebuild: 1}}] =
-               queued_tickets(snap)
+               queued_work_items(snap)
 
       assert snap.core.workers.w1.lifecycle == :stopped
     end
 
-    test "a worker exit while a commit retry is pending requeues the reported tickets uncounted and drops the retry" do
+    test "a worker exit while a commit retry is pending requeues the reported work items uncounted and drops the retry" do
       {:ok, _} = FlakyCalcStore.start_link()
 
       %{d: d, clock: c, transport: t} =
@@ -189,7 +189,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       _ = Dispatcher.snapshot(d)
       assert {:ok, [tx, ty]} = Dispatcher.assign(d, :w2)
 
-      # w1 reports both of its tickets; the commit fails and waits for a retry.
+      # w1 reports both of its work items; the commit fails and waits for a retry.
       FlakyCalcStore.fail_next(:commit_bundle, 1)
       Dispatcher.report_started(d, :w1, ta)
       Dispatcher.report_success(d, :w1, ta, :ref, result_for(a))
@@ -198,7 +198,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       _ = Dispatcher.snapshot(d)
       assert Dispatcher.snapshot(d).failures == %{{:commit, :w1} => 1}
 
-      # w2 times out on x: x is counted, y is an unattributed ticket, requeued with no calculation store call.
+      # w2 times out on x: x is counted, y is an unattributed work item, requeued with no calculation store call.
       Dispatcher.report_started(d, :w2, tx)
       _ = Dispatcher.snapshot(d)
       ManualClock.advance(c, 5_000)
@@ -210,13 +210,15 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       snap = Dispatcher.snapshot(d)
 
       # Nothing of w1 is running or assigned, so the exit counts no attempt: a and b
-      # are reported unattributed tickets, requeued uncounted.
+      # are reported unattributed work items, requeued uncounted.
       assert snap.failures == %{}
       assert db_calc_node(a).status == :computing and db_calc_node(a).attempts == 1
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
       assert db_calc_node(x).status == :computing and db_calc_node(x).attempts == 2
       assert db_calc_node(y).status == :computing and db_calc_node(y).attempts == 1
-      assert Enum.sort(Enum.map(queued_tickets(snap), & &1.calc_node)) == Enum.sort([a, b, x, y])
+
+      assert Enum.sort(Enum.map(queued_work_items(snap), & &1.calc_node)) ==
+               Enum.sort([a, b, x, y])
 
       # The old commit retry is still on the clock; it must find nothing to commit.
       assert :ok = ManualClock.fire(c, &match?({:retry, {:commit, :w1}, _}, &1))

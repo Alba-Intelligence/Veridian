@@ -6,10 +6,10 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   Each generated sequence runs against the calculation store database, a `ManualClock`, a
   `FakeTransport` and the `FlakyCalcStore` (which can fail the next call of an
   operation). Events are registrations, readiness, enqueues, assignments, started
-  and success reports for the right ticket, a ticket not yet started, a foreign
-  ticket or a repeated report, worker exits and losses, clock advances and calculation store
+  and success reports for the right work item, a work item not yet started, a foreign
+  work item or a repeated report, worker exits and losses, clock advances and calculation store
   failures. After every step `Veridian.Test.TimerContract` checks the timer, retry,
-  ticket and calculation store contract, and the dispatcher must still be alive.
+  work item and calculation store contract, and the dispatcher must still be alive.
   """
   use Veridian.DataCase, async: false
   use ExUnitProperties
@@ -24,7 +24,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   @foreign_base 100_000
 
   @tag capture_log: true
-  property "any message order keeps the timer, retry, ticket and calculation store contract" do
+  property "any message order keeps the timer, retry, work item and calculation store contract" do
     tails = StreamData.list_of(event_gen(), max_length: 25)
 
     check all(events <- StreamData.map(tails, &(warmup() ++ &1)), max_runs: 100) do
@@ -35,7 +35,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   # Generators -------------------------------------------------------------------
 
   # Every sequence starts with w1 taking a full bundle and starting its first
-  # ticket, so the random tail can report another ticket of w1 while the compute
+  # work item, so the random tail can report another work item of w1 while the compute
   # timer of the running one is armed.
   defp warmup do
     [{:register, :w1}, {:enqueue, 3, 0}, {:ready, :w1}, {:started, :w1, :next, 0}]
@@ -92,7 +92,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
         calc_store: FlakyCalcStore,
         mode: :auto,
         bundle_size: 2,
-        queue_capacity: 10,
+        work_queue_capacity: 10,
         start_timeout_ms: 1_000,
         compute_timeout_ms: 5_000,
         retry_backoff_ms: 1_000,
@@ -130,7 +130,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   end
 
   # Actions ----------------------------------------------------------------------
-  # Each returns the new test state and, for a report, the `{worker, ticket_id}`
+  # Each returns the new test state and, for a report, the `{worker, work_item_id}`
   # it sent (nil otherwise).
 
   defp act(st, {:register, w}, _before) do
@@ -207,8 +207,8 @@ defmodule Veridian.DispatcherOrderPropertyTest do
     {st, nil}
   end
 
-  # The ticket a report names: the next one the worker is due to start, one of
-  # its assigned tickets, or an id no ticket has.
+  # The work item a report names: the next one the worker is due to start, one of
+  # its assigned work items, or an id no work item has.
   defp resolve(core, w, :next, pick), do: Dispatch.next_to_start(core, w) || foreign(pick)
 
   defp resolve(core, w, :assigned, pick) do
@@ -223,7 +223,7 @@ defmodule Veridian.DispatcherOrderPropertyTest do
   defp foreign(pick), do: @foreign_base + pick
 
   defp assigned_ids(core, w) do
-    core.tickets
+    core.work_items
     |> Enum.filter(fn {_id, t} -> t.phase == :assigned and t.worker == w end)
     |> Enum.map(&elem(&1, 0))
     |> Enum.sort()
@@ -231,9 +231,9 @@ defmodule Veridian.DispatcherOrderPropertyTest do
 
   defp result_hash(core, id) do
     digest =
-      case Map.get(core.tickets, id) do
+      case Map.get(core.work_items, id) do
         %{calc_node: calc_node} -> calc_node.digest
-        _ -> "no-ticket"
+        _ -> "no-work_item"
       end
 
     Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "result:" <> digest))
@@ -266,17 +266,17 @@ defmodule Veridian.DispatcherOrderPropertyTest do
     %{st | ids: ids}
   end
 
-  # A report for a ticket that is not the running one never replaces the compute
-  # timer of the worker: its token and ticket stay as they were.
+  # A report for a work item that is not the running one never replaces the compute
+  # timer of the worker: its token and work item stay as they were.
   defp compute_reasons(_before, _snap, nil), do: []
 
   defp compute_reasons(before, snap, {w, id}) do
-    case {before.armed[w], TimerContract.running_ticket(before.core, w)} do
+    case {before.armed[w], TimerContract.running_work_item(before.core, w)} do
       {%{kind: :compute} = armed, running} when running != id ->
         if snap.armed[w] == armed,
           do: [],
           else: [
-            "#{w}: a report for ticket #{inspect(id)} (running: #{inspect(running)}) " <>
+            "#{w}: a report for work item #{inspect(id)} (running: #{inspect(running)}) " <>
               "replaced the compute timer"
           ]
 

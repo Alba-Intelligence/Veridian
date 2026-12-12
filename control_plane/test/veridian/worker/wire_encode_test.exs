@@ -5,9 +5,9 @@ defmodule Veridian.Worker.WireEncodeTest do
 
   alias Veridian.Worker.Wire
 
-  @max_ticket 9_007_199_254_740_991
-  # The ticket of the helper's default job: the first ticket id, 0.
-  @ticket Veridian.Test.TicketVectors.first()
+  @max_work_item 9_007_199_254_740_991
+  # The work item of the helper's default job: the first work item id, 0.
+  @work_item Veridian.Test.WorkItemVectors.first()
   @max_frame 1_048_576
 
   @calc "calc/sha256_v1/" <> String.duplicate("4f", 32)
@@ -20,64 +20,67 @@ defmodule Veridian.Worker.WireEncodeTest do
   describe "encode_bundle/1 bounds" do
     test "jobs: 1 and 1000 are accepted, 0 and 1001 refused" do
       assert {:ok, _} = Wire.encode_bundle([job()])
-      assert {:ok, _} = Wire.encode_bundle(for(i <- 1..1000, do: job(%{ticket_id: i})))
+      assert {:ok, _} = Wire.encode_bundle(for(i <- 1..1000, do: job(%{work_item_id: i})))
       assert {:error, {:invalid_bundle, :jobs}} = Wire.encode_bundle([])
 
       assert {:error, {:invalid_bundle, :jobs}} =
-               Wire.encode_bundle(for(i <- 1..1001, do: job(%{ticket_id: i})))
+               Wire.encode_bundle(for(i <- 1..1001, do: job(%{work_item_id: i})))
     end
 
-    test "job order and tickets are kept" do
-      jobs = [job(%{ticket_id: 5}), job(%{ticket_id: 3}), job(%{ticket_id: 9})]
+    test "job order and work items are kept" do
+      jobs = [job(%{work_item_id: 5}), job(%{work_item_id: 3}), job(%{work_item_id: 9})]
       body = body!(Wire.encode_bundle(jobs))
-      assert Enum.map(Jason.decode!(body)["jobs"], & &1["ticket"]) == [5, 3, 9]
+      assert Enum.map(Jason.decode!(body)["jobs"], & &1["work_item"]) == [5, 3, 9]
     end
 
-    test "ticket: 0, 1 and 2^53-1 accepted; -1, 2^53 and a string refused" do
-      assert {:ok, body} = Wire.encode_bundle([job(%{ticket_id: 0})])
-      assert [%{"ticket" => 0}] = Jason.decode!(body)["jobs"]
-      assert {:ok, _} = Wire.encode_bundle([job(%{ticket_id: 1})])
-      assert {:ok, _} = Wire.encode_bundle([job(%{ticket_id: @max_ticket})])
-      assert {:error, {:invalid_job, -1, :ticket}} = Wire.encode_bundle([job(%{ticket_id: -1})])
+    test "work_item: 0, 1 and 2^53-1 accepted; -1, 2^53 and a string refused" do
+      assert {:ok, body} = Wire.encode_bundle([job(%{work_item_id: 0})])
+      assert [%{"work_item" => 0}] = Jason.decode!(body)["jobs"]
+      assert {:ok, _} = Wire.encode_bundle([job(%{work_item_id: 1})])
+      assert {:ok, _} = Wire.encode_bundle([job(%{work_item_id: @max_work_item})])
 
-      assert {:error, {:invalid_job, _, :ticket}} =
-               Wire.encode_bundle([job(%{ticket_id: @max_ticket + 1})])
+      assert {:error, {:invalid_job, -1, :work_item}} =
+               Wire.encode_bundle([job(%{work_item_id: -1})])
 
-      assert {:error, {:invalid_job, _, :ticket}} = Wire.encode_bundle([job(%{ticket_id: "1"})])
+      assert {:error, {:invalid_job, _, :work_item}} =
+               Wire.encode_bundle([job(%{work_item_id: @max_work_item + 1})])
+
+      assert {:error, {:invalid_job, _, :work_item}} =
+               Wire.encode_bundle([job(%{work_item_id: "1"})])
     end
 
     test "purpose: both atoms accepted, others refused" do
       assert {:ok, body} = Wire.encode_bundle([job(%{purpose: :recomputation})])
       assert hd(Jason.decode!(body)["jobs"])["purpose"] == "recomputation"
 
-      assert {:error, {:invalid_job, @ticket, :purpose}} =
+      assert {:error, {:invalid_job, @work_item, :purpose}} =
                Wire.encode_bundle([job(%{purpose: "computation"})])
     end
 
     test "calc_id of any other kind is refused" do
       for text <- [@content, @result, @model] do
-        assert {:error, {:invalid_job, @ticket, :calc_id}} =
+        assert {:error, {:invalid_job, @work_item, :calc_id}} =
                  Wire.encode_bundle([job(%{calc_id: text})])
       end
     end
 
     test "model of any other kind is refused" do
       for text <- [@calc, @content, @result] do
-        assert {:error, {:invalid_job, @ticket, :model}} =
+        assert {:error, {:invalid_job, @work_item, :model}} =
                  Wire.encode_bundle([job_with(%{model: text})])
       end
     end
 
     test "content_id of any other kind in inputs is refused" do
       for text <- [@calc, @model, @result] do
-        assert {:error, {:invalid_job, @ticket, :inputs}} =
+        assert {:error, {:invalid_job, @work_item, :inputs}} =
                  Wire.encode_bundle([job_with(%{inputs: [input(%{content_id: text})]})])
       end
     end
 
     test "result_id of any other kind in prerequisites is refused" do
       for text <- [@calc, @model, @content] do
-        assert {:error, {:invalid_job, @ticket, :prerequisites}} =
+        assert {:error, {:invalid_job, @work_item, :prerequisites}} =
                  Wire.encode_bundle([job_with(%{prerequisites: [prereq(%{result_id: text})]})])
       end
     end
@@ -95,7 +98,7 @@ defmodule Veridian.Worker.WireEncodeTest do
       ]
 
       for text <- bad do
-        assert {:error, {:invalid_job, @ticket, :calc_id}} =
+        assert {:error, {:invalid_job, @work_item, :calc_id}} =
                  Wire.encode_bundle([job(%{calc_id: text})]),
                "accepted #{inspect(text)}"
       end
@@ -110,17 +113,17 @@ defmodule Veridian.Worker.WireEncodeTest do
             "2026-11-20T00:00:00.00000Z",
             "2026-13-20T00:00:00.000000Z"
           ] do
-        assert {:error, {:invalid_job, @ticket, :as_of}} =
+        assert {:error, {:invalid_job, @work_item, :as_of}} =
                  Wire.encode_bundle([job_with(%{as_of: text})]),
                "accepted #{inspect(text)}"
       end
     end
 
     test "payload missing its model is refused as :model; a non-map payload as :payload" do
-      assert {:error, {:invalid_job, @ticket, :model}} =
+      assert {:error, {:invalid_job, @work_item, :model}} =
                Wire.encode_bundle([job(%{payload: Map.delete(recipe(), :model)})])
 
-      assert {:error, {:invalid_job, @ticket, :payload}} =
+      assert {:error, {:invalid_job, @work_item, :payload}} =
                Wire.encode_bundle([job(%{payload: "nope"})])
     end
 
@@ -130,7 +133,7 @@ defmodule Veridian.Worker.WireEncodeTest do
       assert {:ok, _} = Wire.encode_bundle([job_with(%{inputs: many})])
       over = for i <- 1..4097, do: input(%{name: "in#{i}", ref: file_ref(9)})
 
-      assert {:error, {:invalid_job, @ticket, :inputs}} =
+      assert {:error, {:invalid_job, @work_item, :inputs}} =
                Wire.encode_bundle([job_with(%{inputs: over})])
     end
 
@@ -140,7 +143,7 @@ defmodule Veridian.Worker.WireEncodeTest do
       assert {:ok, _} = Wire.encode_bundle([job_with(%{prerequisites: many})])
       over = for i <- 1..4097, do: prereq(%{name: "p#{i}", ref: file_ref(9)})
 
-      assert {:error, {:invalid_job, @ticket, :prerequisites}} =
+      assert {:error, {:invalid_job, @work_item, :prerequisites}} =
                Wire.encode_bundle([job_with(%{prerequisites: over})])
     end
 
@@ -153,13 +156,13 @@ defmodule Veridian.Worker.WireEncodeTest do
       end
 
       for n <- [0, 129] do
-        assert {:error, {:invalid_job, @ticket, :inputs}} =
+        assert {:error, {:invalid_job, @work_item, :inputs}} =
                  Wire.encode_bundle([
                    job_with(%{inputs: [input(%{name: String.duplicate("n", n)})]})
                  ])
       end
 
-      assert {:error, {:invalid_job, @ticket, :prerequisites}} =
+      assert {:error, {:invalid_job, @work_item, :prerequisites}} =
                Wire.encode_bundle([
                  job_with(%{prerequisites: [prereq(%{name: String.duplicate("n", 129)})]})
                ])
@@ -168,10 +171,10 @@ defmodule Veridian.Worker.WireEncodeTest do
     test "ref: 4096 bytes accepted, 4097 and a non-file scheme refused" do
       assert {:ok, _} = Wire.encode_bundle([job_with(%{inputs: [input(%{ref: file_ref(4096)})]})])
 
-      assert {:error, {:invalid_job, @ticket, :inputs}} =
+      assert {:error, {:invalid_job, @work_item, :inputs}} =
                Wire.encode_bundle([job_with(%{inputs: [input(%{ref: file_ref(4097)})]})])
 
-      assert {:error, {:invalid_job, @ticket, :inputs}} =
+      assert {:error, {:invalid_job, @work_item, :inputs}} =
                Wire.encode_bundle([job_with(%{inputs: [input(%{ref: "http://example.test/x"})]})])
     end
 
@@ -197,11 +200,11 @@ defmodule Veridian.Worker.WireEncodeTest do
   describe "refs are file:///<absolute path> on encode and decode" do
     test "encode refuses any other ref, as an input or a prerequisite" do
       for ref <- @bad_refs do
-        assert {:error, {:invalid_job, @ticket, :inputs}} =
+        assert {:error, {:invalid_job, @work_item, :inputs}} =
                  Wire.encode_bundle([job_with(%{inputs: [input(%{ref: ref})]})]),
                "accepted input ref #{ref}"
 
-        assert {:error, {:invalid_job, @ticket, :prerequisites}} =
+        assert {:error, {:invalid_job, @work_item, :prerequisites}} =
                  Wire.encode_bundle([job_with(%{prerequisites: [prereq(%{ref: ref})]})]),
                "accepted prerequisite ref #{ref}"
       end
@@ -231,12 +234,12 @@ defmodule Veridian.Worker.WireEncodeTest do
     test "encode refuses repeated input names as :inputs and repeated prerequisite names as :prerequisites" do
       two_inputs = [input(), input(%{content_id: @content})]
 
-      assert {:error, {:invalid_job, @ticket, :inputs}} =
+      assert {:error, {:invalid_job, @work_item, :inputs}} =
                Wire.encode_bundle([job_with(%{inputs: two_inputs})])
 
       two_prereqs = [prereq(%{}), prereq(%{result_id: @result})]
 
-      assert {:error, {:invalid_job, @ticket, :prerequisites}} =
+      assert {:error, {:invalid_job, @work_item, :prerequisites}} =
                Wire.encode_bundle([job_with(%{prerequisites: two_prereqs})])
     end
 
@@ -244,7 +247,7 @@ defmodule Veridian.Worker.WireEncodeTest do
       assert {:ok, _} =
                Wire.encode_bundle([job_with(%{inputs: [input(), input(%{name: "spot"})]})])
 
-      assert {:ok, _} = Wire.encode_bundle([job(%{ticket_id: 1}), job(%{ticket_id: 2})])
+      assert {:ok, _} = Wire.encode_bundle([job(%{work_item_id: 1}), job(%{work_item_id: 2})])
     end
   end
 

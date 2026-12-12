@@ -30,7 +30,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
 
   # Protocol errors -------------------------------------------------------------
 
-  test "a malformed frame from the worker is a protocol error: the running ticket is counted, the OS process dies, the stderr is kept",
+  test "a malformed frame from the worker is a protocol error: the running work item is counted, the OS process dies, the stderr is kept",
        %{dir: dir} do
     [g] = pending_calc_nodes(100, 1)
     {d, proxy} = start_dispatcher(bundle_size: 1)
@@ -44,13 +44,13 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:wire, {:worker_exited, ^ref, "protocol error"}}, @long
     refute_receive {:wire, {:worker_exited, ^ref, _}}, 300
     # The started frame came before the garbage: the job was running.
-    assert_received {:wire, {:report_started, ^ref, _ticket}}
+    assert_received {:wire, {:report_started, ^ref, _work_item}}
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
 
     # Counted and requeued as for a crash: computing again, attempts 2, one queued.
-    assert poll(fn -> db_calc_node(g).status == :computing and queued_tickets(d) == 1 end),
+    assert poll(fn -> db_calc_node(g).status == :computing and queued_work_items(d) == 1 end),
            "after the protocol error: calculation node #{inspect(Map.take(db_calc_node(g), [:status, :attempts]))}, " <>
-             "tickets #{inspect(core(d).tickets)}"
+             "work items #{inspect(core(d).work_items)}"
 
     assert db_calc_node(g).attempts == 2
 
@@ -74,7 +74,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:wire, {:worker_exited, ^ref, "exit 3"}}, @long
     refute_receive {:wire, {:worker_exited, ^ref, _}}, 300
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
-    assert no_tickets?(d)
+    assert no_work_items?(d)
     assert Process.alive?(d)
   end
 
@@ -102,7 +102,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert poll(fn -> lifecycle(d, ref) == :stopped end)
     refute_received {:wire, {:worker_ready, ^ref, _handshake}}
     refute_received {:wire, {:report_started, ^ref, _}}
-    assert queued_tickets(d) == 1
+    assert queued_work_items(d) == 1
     assert db_calc_node(t).status == :computing
     assert db_calc_node(t).attempts == 1
     assert Process.alive?(d)
@@ -146,16 +146,16 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:"$gen_cast", {:worker_spawned, ^host, ^ref2}}, @long
     assert poll(fn -> lifecycle(d, ref1) == :stopped end)
 
-    # Nothing was counted to the ticket, which is still queued and never started.
+    # Nothing was counted to the work item, which is still queued and never started.
     refute_received {:wire, {:report_started, _, _}}
-    assert queued_tickets(d) == 1
+    assert queued_work_items(d) == 1
     assert db_calc_node(t).attempts == 1
     assert Process.alive?(d)
   end
 
   # Heartbeat loss --------------------------------------------------------------
 
-  test "a host whose heartbeat is lost: the running ticket is counted, the others requeued uncounted, the Julia process dies, late reports are ignored, and the host rejoins under a new id" do
+  test "a host whose heartbeat is lost: the running work item is counted, the others requeued uncounted, the Julia process dies, late reports are ignored, and the host rejoins under a new id" do
     [h, e] = pending_calc_nodes(130, 2)
     n = System.unique_integer([:positive])
     dispatcher = :"e2e_dispatcher_#{n}"
@@ -176,7 +176,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
          name: dispatcher,
          mode: :auto,
          bundle_size: 2,
-         queue_capacity: 10,
+         work_queue_capacity: 10,
          transport: {PortTransport, %{registry: registry}},
          validate_spec: &Veridian.Worker.Wire.validate_spec/1,
          on_settled: fn event -> send(test, {:settled, event}) end
@@ -222,7 +222,7 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
                {e, 0, spec("test:echo")}
              ])
 
-    assert_receive {:wire, {:report_started, ^ref1, ticket}}, @long
+    assert_receive {:wire, {:report_started, ^ref1, work_item}}, @long
 
     %{pid: worker_pid} = Enum.find(Pool.workers(pool), &(&1.ref == ref1))
     os_pid = Port.os_pid(worker_pid)
@@ -237,28 +237,28 @@ defmodule Veridian.Worker.JuliaE2EFailuresTest do
     assert_receive {:fenced, ^host1}, 10_000
 
     # The monitor's cast (the loss) reached the Dispatcher before this message; the
-    # snapshot is a call, so it runs after the loss is handled. The running ticket is
+    # snapshot is a call, so it runs after the loss is handled. The running work item is
     # counted; the echo, held but not started, is requeued uncounted.
     _ = Dispatcher.snapshot(dispatcher)
     assert db_calc_node(h).attempts == 2
     assert db_calc_node(e).attempts == 1
-    assert queued_tickets(dispatcher) == 2
+    assert queued_work_items(dispatcher) == 2
     assert db_calc_node(h).status == :computing
 
-    # A late report from the lost worker, for the ticket it held, is ignored.
+    # A late report from the lost worker, for the work item it held, is ignored.
     late = Id.new!(:result, :sha256_v1, :crypto.hash(:sha256, "late-report"))
-    Dispatcher.report_success(dispatcher, ref1, ticket, "file:///late", late)
+    Dispatcher.report_success(dispatcher, ref1, work_item, "file:///late", late)
     _ = Dispatcher.snapshot(dispatcher)
     assert db_calc_node(h).status == :computing
     assert db_calc_node(h).attempts == 2
-    assert queued_tickets(dispatcher) == 2
+    assert queued_work_items(dispatcher) == 2
 
     # The fence stops the worker's OS process; its exit is reported too, and the
     # Dispatcher ignores it (the worker is already gone).
     assert poll(fn -> not os_alive?(os_pid) end), "worker OS process #{os_pid} still alive"
     assert lifecycle(dispatcher, ref1) == :stopped
     assert db_calc_node(h).attempts == 2
-    assert queued_tickets(dispatcher) == 2
+    assert queued_work_items(dispatcher) == 2
 
     # The host rejoins as a new incarnation: a new id, serving; the old one is gone.
     assert poll(fn -> rejoined_host(agent, monitor, host1) != nil end),

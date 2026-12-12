@@ -5,7 +5,10 @@
 }:
 let
   llms = inputs.llmpkgs.packages.${pkgs.stdenv.hostPlatform.system};
-  apalache = pkgs.callPackage ./apalache.nix { };
+  # Formal-methods tools live in nix/ (D-125): apalache.nix (a package) and veil.nix
+  # (a devenv module following Quint's own lean dev shell; no separate Quint package:
+  # Quint's flake has no package output and its Makefile builds the CLI it needs).
+  apalache = pkgs.callPackage ./nix/apalache.nix { };
 in
 {
   # Shared with the release tree, so both run the same checks:
@@ -16,6 +19,7 @@ in
   imports = [
     ./spec-check.nix
     ./code-check.nix
+    ./nix/veil.nix
   ];
 
   # Authorises the use of `.env` !!!

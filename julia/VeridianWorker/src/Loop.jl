@@ -3,7 +3,7 @@
 "Exit status of a protocol error: the stream is untrusted (section 4)."
 const EXIT_PROTOCOL = 3
 
-"Exit status of a crash: the control plane charges the tickets the worker held (section 6)."
+"Exit status of a crash: the control plane charges the work items the worker held (section 6)."
 const EXIT_CRASH = 70
 
 # Out-of-memory and interrupts are crashes wherever they occur.
@@ -59,7 +59,7 @@ Runs one job: `started`, load the inputs, run the model, write the result file,
 then `succeeded`; or `rejected` when the model refuses (section 5 and 6).
 """
 function run_job(job::Job, output::IO, result_dir::AbstractString, log::IO)
-    write_frame(output, encode_started(job.ticket))
+    write_frame(output, encode_started(job.work_item))
 
     inputs, prerequisites = try
         load_inputs(job)
@@ -97,8 +97,8 @@ function run_job(job::Job, output::IO, result_dir::AbstractString, log::IO)
         (is_fatal(e) || is_io(e)) && rethrow()
         return reject_job(output, job, e, log)
     end
-    write_frame(output, encode_succeeded(job.ticket, file_uri(path), id, compute_us))
-    println(log, "job ", job.ticket, " succeeded ", id)
+    write_frame(output, encode_succeeded(job.work_item, file_uri(path), id, compute_us))
+    println(log, "job ", job.work_item, " succeeded ", id)
     return nothing
 end
 
@@ -197,9 +197,9 @@ end
 "Sends `rejected` for the job and logs the reason."
 function reject_job(output::IO, job::Job, e, log::IO)
     reason = e isa Rejection ? e.reason : sprint(showerror, e)
-    println(log, "job ", job.ticket, " rejected: ", reason)
+    println(log, "job ", job.work_item, " rejected: ", reason)
     flush(log)
-    write_frame(output, encode_rejected(job.ticket, reason, "ERROR: " * sprint(showerror, e) * "\n"))
+    write_frame(output, encode_rejected(job.work_item, reason, "ERROR: " * sprint(showerror, e) * "\n"))
     return nothing
 end
 

@@ -1,13 +1,13 @@
 defmodule Veridian.CalcStore.Starts do
   @moduledoc """
-  Part of `Veridian.CalcStore`: the per-calculation node start of the current ticket (D-104 item
+  Part of `Veridian.CalcStore`: the per-calculation node start of the current work item (D-104 item
   4; 02b `dispatched_at`, 02c `recompute_started_at`; 07d ControlPlaneRecovered).
 
-  A start is set when a worker reports its ticket started, and cleared when the
-  ticket is reported. Each keyed write is one single-row UPDATE (the calculation node's
-  digest is its key), fenced by the ticket's key: a computation's `dispatch_key`
+  A start is set when a worker reports its work item started, and cleared when the
+  work item is reported. Each keyed write is one single-row UPDATE (the calculation node's
+  digest is its key), fenced by the work item's key: a computation's `dispatch_key`
   while the calculation node computes, a recomputation's `remat_key` while its recomputation
-  is in flight. A write whose key is not current changes nothing, and a ticket
+  is in flight. A write whose key is not current changes nothing, and a work_item
   with no key writes nothing. The starts are for inspection only: no decision
   reads them, and they are not part of the graph (`Veridian.CalcStore.snapshot/0`).
   """
@@ -17,7 +17,7 @@ defmodule Veridian.CalcStore.Starts do
   @type purpose :: :computation | :recomputation
 
   @doc false
-  # Sets the start of the ticket with `key`: `{:ok, 1}` when it is current, else `{:ok, 0}`.
+  # Sets the start of the work item with `key`: `{:ok, 1}` when it is current, else `{:ok, 0}`.
   @spec start(Id.t(), purpose(), integer() | nil, DateTime.t()) :: {:ok, 0 | 1}
   def start(%Id{kind: :calc, digest: d}, :computation, key, %DateTime{} = at)
       when is_integer(key) do
@@ -41,7 +41,7 @@ defmodule Veridian.CalcStore.Starts do
     do: {:ok, 0}
 
   @doc false
-  # Clears the start of the ticket with `key`, under the same fence as `start/4`.
+  # Clears the start of the work item with `key`, under the same fence as `start/4`.
   @spec clear(Id.t(), purpose(), integer() | nil) :: {:ok, 0 | 1}
   def clear(%Id{kind: :calc, digest: d}, :computation, key) when is_integer(key) do
     update(
@@ -78,13 +78,13 @@ defmodule Veridian.CalcStore.Starts do
   end
 
   @doc false
-  # The start attributes a calculation node write must clear (02b, 02c): the ticket's start when
+  # The start attributes a calculation node write must clear (02b, 02c): the work item's start when
   # the calculation node leaves `computing` or its dispatch key moves, the recomputation's start
   # when no recomputation is in flight or its remat key moves. `before` and `after_calc_node`
   # are graph calculation nodes; the write sets these attributes to nil in the same transaction.
   @spec clears(map(), map()) :: %{atom() => nil}
   def clears(before, after_calc_node) do
-    ticket_moved? =
+    work_item_moved? =
       after_calc_node.status != :computing or
         Map.get(before, :dispatch_key) != Map.get(after_calc_node, :dispatch_key)
 
@@ -93,7 +93,7 @@ defmodule Veridian.CalcStore.Starts do
         Map.get(before, :remat_key) != Map.get(after_calc_node, :remat_key)
 
     %{}
-    |> put_nil(ticket_moved?, :dispatched_at)
+    |> put_nil(work_item_moved?, :dispatched_at)
     |> put_nil(remat_moved?, :recompute_started_at)
   end
 

@@ -92,14 +92,14 @@ defmodule Veridian.Store.CalcNode do
     attribute :remat_in_flight, :integer, allow_nil?: false, default: 0, public?: true
     attribute :remat_attempts, :integer, allow_nil?: false, default: 0, public?: true
 
-    # Fencing keys (D-104): the key of the calculation node's current ticket, and of the
-    # payload's current recomputation ticket. Nil until a ticket is issued.
+    # Fencing keys (D-104): the key of the calculation node's current work item, and of the
+    # payload's current recomputation work item. Nil until a work item is issued.
     attribute :dispatch_key, :integer, public?: true
     attribute :remat_key, :integer, public?: true
 
     # Per-calculation-node starts (D-104 item 4; 02b dispatched_at, 02c recompute_started_at):
-    # when the current ticket started computing. For inspection only; nil when
-    # the ticket is not started, reported, or the calculation node has left its state.
+    # when the current work item started computing. For inspection only; nil when
+    # the work item is not started, reported, or the calculation node has left its state.
     attribute :dispatched_at, :utc_datetime_usec, public?: true
     attribute :recompute_started_at, :utc_datetime_usec, public?: true
   end

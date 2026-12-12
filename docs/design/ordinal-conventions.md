@@ -8,11 +8,11 @@ the principle behind it is D-124 (`spec-and-model-policy.md` section 0).
 - Ordinals are 0-based everywhere: the first is 0, the last of `n` is `n - 1`.
   Models (`idsOf(n)`, `firstId`, `lastOf(count)`), the wire (`worker-wire.md`
   section 1.1), Elixir and Julia all use it.
-- "None" is a named negative constant (`NO_HOST`, `NO_TICKET`, `NO_RESULT`, ... all
+- "None" is a named negative constant (`NO_HOST`, `NO_WORK_ITEM`, `NO_RESULT`, ... all
   -1), never 0. Zero always means the first entity.
-- A ticket id is an identity, not a position: 0 to 2^53-1, a zero or default ticket
+- A work item id is an identity, not a position: 0 to 2^53-1, a zero or default work item
   is valid on the wire and is guarded by presence checks and the shared golden
-  vectors (`julia/VeridianWorker/test/fixtures/ticket_vectors.json`).
+  vectors (`julia/VeridianWorker/test/fixtures/work_item_vectors.json`).
 - The attempt sequence is 0-based (persisted attempt numbers, increment B2).
 - Real entity ids are opaque strings or UUIDs (D-117); nothing indexes an array with
   an entity id.
@@ -41,7 +41,7 @@ is a defect, unless it carries `# ordinal-ok: <reason>` (see below).
 The Julia lint rules (regexes in `julia/ordinal_lint.jl`):
 
 - R0: `\[\s*0\s*\]`: a literal index 0. Never allowed, a tag does not excuse it.
-- R1: `(?i)\b\w*(?:ordinal|ticket|seq|index|position|attempt|rank|id)\w*\s*\[\s*(?:1|end)\s*\]`:
+- R1: `(?i)\b\w*(?:ordinal|work_item|workItem|seq|index|position|attempt|rank|id)\w*\s*\[\s*(?:1|end)\s*\]`:
   a literal first or last index on an ordinal-like name, unless the line carries
   `# ordinal-ok: <reason>`.
 - `firstindex`, `lastindex`, `eachindex`, `first(...)`, `last(...)` are the preferred
@@ -66,13 +66,13 @@ Run from the repository root. Each hit is a review item: is it an ordinal or an 
 
 ```sh
 # first element of an id or ordinal list
-grep -rnE 'Enum\.at\([^,]*(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)[^,]*,\s*[01]\)' control_plane
+grep -rnE 'Enum\.at\([^,]*(id|work_item|workItem|seq|attempt|ordinal|index|calc_node|host|req)[^,]*,\s*[01]\)' control_plane
 # +1 or -1 on an ordinal-like name (a raw conversion is a defect)
-grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*[-+]\s*1\b' control_plane
+grep -rnE '\b(id|work_item|workItem|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*[-+]\s*1\b' control_plane
 # first-id tests written as == 0 or == 1
-grep -rnE '\b(id|ticket|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*(==|!=)\s*[01]\b' control_plane
+grep -rnE '\b(id|work_item|workItem|seq|attempt|ordinal|index|calc_node|host|req)\w*\s*(==|!=)\s*[01]\b' control_plane
 # tuple or list element access by position on ids
-grep -rnE '(List\.first|elem)\(.*\b(id|ticket|calc_node|host)' control_plane
+grep -rnE '(List\.first|elem)\(.*\b(id|work_item|workItem|calc_node|host)' control_plane
 ```
 
 An accepted hit is tagged in the source with a comment that gives the reason

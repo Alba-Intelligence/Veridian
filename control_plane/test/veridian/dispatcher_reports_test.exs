@@ -35,9 +35,9 @@ defmodule Veridian.DispatcherReportsTest do
       assert [{:w1, [ja, jb]}] = FakeTransport.sent(t)
 
       for {job, calc_node} <- [{ja, a}, {jb, b}] do
-        Dispatcher.report_started(d, :w1, job.ticket_id)
+        Dispatcher.report_started(d, :w1, job.work_item_id)
         _ = Dispatcher.snapshot(d)
-        Dispatcher.report_success(d, :w1, job.ticket_id, :ref, result_for(calc_node))
+        Dispatcher.report_success(d, :w1, job.work_item_id, :ref, result_for(calc_node))
         _ = Dispatcher.snapshot(d)
       end
 
@@ -45,10 +45,10 @@ defmodule Veridian.DispatcherReportsTest do
       assert db_calc_node(b).status == :complete
 
       snap = Dispatcher.snapshot(d)
-      assert [{tx, %{calc_node: ^x, phase: :assigned}}] = Map.to_list(snap.core.tickets)
+      assert [{tx, %{calc_node: ^x, phase: :assigned}}] = Map.to_list(snap.core.work_items)
       assert snap.core.workers.w1.lifecycle == :busy
       assert db_calc_node(x).status == :computing
-      assert [{:w1, _}, {:w1, [%{calc_id: ^x, ticket_id: ^tx}]}] = FakeTransport.sent(t)
+      assert [{:w1, _}, {:w1, [%{calc_id: ^x, work_item_id: ^tx}]}] = FakeTransport.sent(t)
     end
 
     test "rejection commits the calculation node as failed and the worker is idle again" do
@@ -67,7 +67,7 @@ defmodule Veridian.DispatcherReportsTest do
 
       assert db_calc_node(a).status == :failed
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert snap.core.workers.w1.lifecycle == :idle
       assert snap.armed == %{}
     end
@@ -105,15 +105,15 @@ defmodule Veridian.DispatcherReportsTest do
       assert db_calc_node(b).status == :complete
       assert db_calc_node(x).status == :complete
       snap = Dispatcher.snapshot(d)
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert snap.armed == %{}
     end
   end
 
   describe "compute timeout" do
-    test "the attributed ticket is counted and requeued, unattributed tickets are requeued uncounted, the worker stops" do
+    test "the attributed work item is counted and requeued, unattributed work items are requeued uncounted, the worker stops" do
       %{d: d, transport: t, clock: c} =
-        start_dispatcher(bundle_size: 2, queue_capacity: 2, compute_timeout_ms: 5_000)
+        start_dispatcher(bundle_size: 2, work_queue_capacity: 2, compute_timeout_ms: 5_000)
 
       [a, b, x, y] = pending_calc_nodes(1, 4)
       assert {:ok, [:ok, :ok]} = Dispatcher.enqueue(d, [{a, 0}, {b, 0}])
@@ -134,17 +134,17 @@ defmodule Veridian.DispatcherReportsTest do
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.armed == %{}
 
-      refute Map.has_key?(snap.core.tickets, ta)
-      assert snap.core.tickets[tb].phase == :queued and snap.core.tickets[tb].calc_node == b
+      refute Map.has_key?(snap.core.work_items, ta)
+      assert snap.core.work_items[tb].phase == :queued and snap.core.work_items[tb].calc_node == b
 
-      # x, y, b and a new ticket for a: the retry ignores the capacity of 2.
-      queued = for {_id, tk} <- snap.core.tickets, tk.phase == :queued, do: tk.calc_node
+      # x, y, b and a new work item for a: the retry ignores the capacity of 2.
+      queued = for {_id, tk} <- snap.core.work_items, tk.phase == :queued, do: tk.calc_node
       assert length(queued) == 4
       assert Enum.count(queued, &(&1 == a)) == 1
       assert Enum.count(queued, &(&1 == b)) == 1
     end
 
-    test "at the last attempt the attributed calculation node fails and gets no new ticket" do
+    test "at the last attempt the attributed calculation node fails and gets no new work item" do
       %{d: d, transport: t, clock: c} =
         start_dispatcher(bundle_size: 1, compute_timeout_ms: 5_000)
 
@@ -172,11 +172,11 @@ defmodule Veridian.DispatcherReportsTest do
       snap = Dispatcher.snapshot(d)
       assert db_calc_node(a).status == :failed and db_calc_node(a).attempts == 2
       assert FakeTransport.stopped(t) == [{:w1, "timeout"}, {:w2, "timeout"}]
-      assert snap.core.tickets == %{}
+      assert snap.core.work_items == %{}
       assert queued_ids(snap) == []
     end
 
-    test "a stale timer token or a wrong ticket id does nothing" do
+    test "a stale timer token or a wrong work item id does nothing" do
       %{d: d, transport: t, clock: c} =
         start_dispatcher(bundle_size: 2, compute_timeout_ms: 5_000)
 
@@ -191,14 +191,14 @@ defmodule Veridian.DispatcherReportsTest do
 
       %{armed: %{w1: %{kind: :compute, token: tok}}} = before = Dispatcher.snapshot(d)
       send(d, {:dispatch_timer, :compute, :w1, tok - 1, ta})
-      # tb is assigned but never started: it is not the running ticket.
+      # tb is assigned but never started: it is not the running work item.
       send(d, {:dispatch_timer, :compute, :w1, tok, tb})
       assert Dispatcher.snapshot(d) == before
       assert FakeTransport.stopped(t) == []
       assert [{5_000, _, {:dispatch_timer, :compute, :w1, ^tok, ^ta}}] = ManualClock.pending(c)
     end
 
-    test "a report for a ticket that is not running keeps the failed timeout retry" do
+    test "a report for a work item that is not running keeps the failed timeout retry" do
       {:ok, _} = FlakyCalcStore.start_link()
 
       %{d: d, transport: t, clock: c} =
@@ -223,7 +223,7 @@ defmodule Veridian.DispatcherReportsTest do
       ManualClock.advance(c, 5_000)
       assert Map.has_key?(Dispatcher.snapshot(d).retries, {:compute_timeout, :w1})
 
-      # tb is assigned and not started: its report is progress, but not on the running ticket.
+      # tb is assigned and not started: its report is progress, but not on the running work item.
       Dispatcher.report_success(d, :w1, tb, :ref, result_for(b))
       snap = Dispatcher.snapshot(d)
 
@@ -237,12 +237,12 @@ defmodule Veridian.DispatcherReportsTest do
       assert snap.core.workers.w1.lifecycle == :stopped
       assert snap.retries == %{}
       assert snap.armed == %{}
-      refute Map.has_key?(snap.core.tickets, ta)
+      refute Map.has_key?(snap.core.work_items, ta)
       assert db_calc_node(a).attempts == 2
       assert db_calc_node(b).attempts == 1
 
-      # tb is back in the queue with its calculation node; a gets a new ticket, as in the test above.
-      queued = for id <- queued_ids(snap), do: snap.core.tickets[id].calc_node
+      # tb is back in the work queue with its calculation node; a gets a new work item, as in the test above.
+      queued = for id <- queued_ids(snap), do: snap.core.work_items[id].calc_node
       assert Enum.count(queued, &(&1 == b)) == 1
       assert Enum.count(queued, &(&1 == a)) == 1
       assert length(queued) == 2

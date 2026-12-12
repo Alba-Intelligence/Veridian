@@ -16,7 +16,7 @@ defmodule Veridian.Graph do
   calc_id from its prerequisites' result hashes, see `step_result_hash/2`.
 
   Not covered here (as in the model): planning, bitemporal resolution, data
-  classes, queue capacity, time (timeouts are `crash/2`), the worker protocol.
+  classes, work queue capacity, time (timeouts are `crash/2`), the worker protocol.
   """
 
   @type key :: term()
