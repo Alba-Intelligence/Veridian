@@ -489,7 +489,6 @@ rerun.
   state that id format.
 - `ash` upgraded to 3.40.1 (and its dependency `spark` to 2.7.12) for advisory
   EEF-CVE-2026-118894 (user approved 2026-12-09); the audit reports none.
-`increment6-plan.md` also still describes the deleted restart counter (D-113).
 
 ## Increment 6, left from work package 1 (audit, 2026-12-09)
 
