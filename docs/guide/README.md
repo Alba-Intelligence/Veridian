@@ -1,6 +1,7 @@
 # Veridian guide
 
-Status: documentation spike, draft, private (D-084). Written 2026-11-21.
+Status: documentation spike, draft, private (D-084). Written 2026-11-21;
+updated 2026-12-13 for D-127.
 
 Veridian computes regulatory figures for a bank. A figure is only useful if
 someone can ask four questions of it and get checkable answers: *which rule
@@ -26,8 +27,14 @@ Read in this order:
 - **Verified** is never used without saying how. Each layer has its own
   strength, stated where it is introduced and repeated in the tool's output:
   *reviewed by people* (specification), *checked by random simulation on a
-  small instance* (model), *replay of sampled traces* (conformance of code to
-  model), *direct test* (code against a stated expectation). None of them is a
-  proof of compliance. Compliance is the bank's; Veridian supplies evidence.
+  small instance* (model), *exhaustive check of a small instance* (three
+  models, opt-in Veil), *replay of sampled traces* (conformance of code to
+  model), *direct test* (code against a stated expectation), *golden vector*
+  (a frozen value from an independent implementation). Trace validation and
+  runtime monitors are PLANNED. None of them is a proof of compliance, and
+  none is a proof of the code (D-127 part 5). Compliance is the bank's;
+  Veridian supplies evidence.
+- Status words: IMPLEMENTED, PARTLY, SPIKE, PLANNED. A planned item is marked
+  as planned where it is named.
 - Regulation text is cited and linked, never quoted. The link names the whole
   text; the identifier (for example `MAR21.20`) names the part.

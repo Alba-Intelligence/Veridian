@@ -2,14 +2,17 @@
 
 Status: 2026-11-15. The five choices in section 6 were answered by the user
 and are recorded as D-049; the rest of the plan remains a proposal. Prepared from `allium plan` over the 19
-specs in `specs/` (main at `a56231a`), plus the contract `@invariant` and
+numbered specs (01 to 19, before the group layout of D-120, 2026-12-10; `specs/`
+holds 58 `.allium` files in 13 groups on 2026-12-13) (main at `a56231a`), plus the contract `@invariant` and
 `@guarantee` annotations, which `allium plan` does not turn into obligations.
 
 ## 1. What exists and what does not
 
-There is no production code. The only code is the laptop spike under `spike/`
-(Elixir control plane prototype, Julia worker, a Postgres calculation store), and its
-tests are a few ExUnit files (`spike/elixir/test/`) and `julia/selftest.jl`.
+On 2026-11-15 there was no production code: the only code was the laptop spike
+(Elixir control plane prototype, Julia worker, a Postgres calculation store), kept
+private and not in the published tree, with a few ExUnit files and a Julia self-test.
+Since then `control_plane/` (Elixir) and `julia/` (VeridianCanonical, VeridianResults,
+VeridianWorker) have been added (status 2026-12-13, by listing the directories).
 They cover a thin slice of specs 02 and 07 (memoization on a second run,
 determinism, bundled dispatch) and are reused as they are, not regenerated.
 
@@ -74,6 +77,10 @@ explicit cases, not a derived list. The control-plane specs (02, 04, 06, 07,
 | Contract signatures (27) | Compile-time or startup conformance check of each Julia contract against its Elixir caller | Contract fixtures shared by both sides |
 | Contract `@invariant` and `@guarantee` of pricing and market specs | Golden-vector tests, independent cross-check, property tests (below) | Julia `Test`, QuantLib reference output, Supposition.jl |
 | Cross-spec trigger chains | Integration tests wiring the participating components | A shared integration fixture |
+
+Under D-127 part 6 (decided 2026-12-13, planned, not built), the `allium plan`
+obligations become StreamData properties with boundary-biased generators, each test
+carries `# obligation: <id>` (D-126), and obligation coverage becomes a gate step.
 
 Principles from earlier decisions, applied to every test:
 
@@ -196,7 +203,10 @@ Answered by the user on 2026-11-15; each is the option this plan proposed.
 ## 7. Not covered by this plan
 
 - Obligations from the 30 open questions: they become tests when answered.
-- Runtime trace checking and model checking: separate workstreams.
+- Runtime trace checking (trace validation and runtime monitors): in this plan as
+  planned work under D-127 part 6, not built. Exhaustive model checking: a separate
+  workstream (D-127 stage 2, `docs/design/structure-and-behaviour-single-sourcing.md`
+  section 5).
 - Penetration and load testing of the production environment: spec 20
   (production operations) sets recovery drills, and sizing is open there;
   testing of the production environment itself is a later task.

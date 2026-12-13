@@ -37,7 +37,10 @@ specifics so it can be contributed upstream.
 in a language made for specifications, with named rules and invariants that
 reviewers who do not read code can read. `allium check` runs on every change.
 Strength: *reviewed by people*, plus the checker's consistency rules. A spec
-says what is intended; it does not run.
+says what is intended; it does not run. Under D-127 the spec also defines the
+structure (entities, fields, status values) from which the Quint types of a
+model are to be generated. That generator is a SPIKE: it is not run by the
+gate, and `models/entities.qnt` is still written by hand (PLANNED to gate).
 
 **4. Executable models in Quint for protocols that can fail (`models/`;
 D-055, D-056, D-061, D-077).** Where ordering, retries or crashes decide
@@ -48,8 +51,11 @@ worker declared lost between a result report and the bundle commit left nodes
 stranded for ever (D-056, `models/README.md`). For behaviour a model covers,
 the model is authoritative and the spec is tagged to it both ways (policy
 section 3). Strength: *random simulation, 20,000 runs per check, small
-instance*. Absence of a violation is evidence, not proof; an exhaustive checker
-(Apalache) is not packaged in nixpkgs and was too slow at full size when tried.
+instance*. Absence of a violation is evidence, not proof. An exhaustive check
+is possible but not in the default gate: Apalache is packaged (`nix/apalache.nix`,
+D-125), and a full-depth run on `bundled_dispatch` was too slow when tried
+(`models/README.md`, 2026-11-17). Veil checks three models exhaustively on their
+instances, only with `VERIDIAN_VEIL=1` (D-125).
 
 **5. Code tied to the models by trace replay (D-059).** Quint writes traces;
 ExUnit replays each step through an adapter against the real Elixir code (and
@@ -57,7 +63,10 @@ the real PostgreSQL calculation store) and compares the model's state with a pro
 the real state. A difference is a finding, not a test to adjust. Strength: the
 code *can follow the sampled traces*. It does not show it follows every
 behaviour of the model, and real concurrency and timeouts are outside a replay
-(policy section 7).
+(policy section 7). Five models have a replay test. Trace validation (the
+reverse direction: events from real runs checked against the model) and
+runtime monitors (model invariants asserted in the tests) are PLANNED
+(D-127 part 6); neither is built.
 
 **6. Golden vectors and independent cross-checks (D-010, D-049).** Pricing and
 regulatory formulas are checked against values produced outside the platform
@@ -89,3 +98,8 @@ It does not prove a figure compliant. It makes the claim *checkable*: every
 figure can be traced to its inputs, model code and environment (D-064), and a
 rule can be traced to what claims to implement it (page 3). Where a layer is
 absent, the tools say so rather than implying coverage.
+
+The guarantee the platform offers is a checked model plus conformance evidence
+for the code. It is never a proof of the Elixir or Julia code (D-127 part 5).
+The status of each link in the chain, with its open gaps, is in the top-level
+`README.md`, section "What is checked, and how far".

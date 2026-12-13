@@ -33,7 +33,7 @@ is a defect, unless it carries `# ordinal-ok: <reason>` (see below).
 
 | Where | Check | Runs in | Negative controls |
 |---|---|---|---|
-| Models (`models/*/*.qnt`) | `ordinal_lint` in `spec-check.nix` (entities block) | `devenv shell -- veridian-spec-check` | 11 self-test controls (10 rejected, 1 accepted) |
+| Models (`models/*/*.qnt`, which also matches `models/generated/`) | `ordinal_lint` in `spec-check.nix` (entities block) | `devenv shell -- veridian-spec-check` | 12 self-test controls (11 rejected, 1 accepted) |
 | Julia, src/ of VeridianResults, VeridianWorker, VeridianCanonical | `julia/ordinal_lint.jl`, included by each `test/ordinal_lint_test.jl` | the package test suites (`runtests.jl`) | 4 rejects, 4 accepts (`ordinal_lint_selftest`) |
 | Julia helpers | `ordinal_test.jl` (round trips, refusals, decode at ordinal 0 and last) | VeridianResults test suite | - |
 | Elixir adapters | bijection tests over the model universes (`control_plane/test/veridian/`) | the control plane test suite | - |
@@ -41,7 +41,7 @@ is a defect, unless it carries `# ordinal-ok: <reason>` (see below).
 The Julia lint rules (regexes in `julia/ordinal_lint.jl`):
 
 - R0: `\[\s*0\s*\]`: a literal index 0. Never allowed, a tag does not excuse it.
-- R1: `(?i)\b\w*(?:ordinal|work_item|workItem|seq|index|position|attempt|rank|id)\w*\s*\[\s*(?:1|end)\s*\]`:
+- R1: `(?i)\b\w*(?:ordinal|work_item|seq|index|position|attempt|rank|id)\w*\s*\[\s*(?:1|end)\s*\]`:
   a literal first or last index on an ordinal-like name, unless the line carries
   `# ordinal-ok: <reason>`.
 - `firstindex`, `lastindex`, `eachindex`, `first(...)`, `last(...)` are the preferred

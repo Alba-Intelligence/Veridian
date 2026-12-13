@@ -14,7 +14,7 @@ stdenv.mkDerivation {
     hash = "sha256-7Z9/wXXjG5BwFGWhYuNX+mbFe3Ijrd1FVkA6QjvuZMQ=";
   };
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [makeWrapper];
 
   installPhase = ''
     runHook preInstall
@@ -36,7 +36,7 @@ stdenv.mkDerivation {
     fi
 
     makeWrapper "$exe" "$out/bin/apalache" \
-      --prefix PATH : ${lib.makeBinPath [ jdk ]}
+      --prefix PATH : ${lib.makeBinPath [jdk]}
 
     runHook postInstall
   '';

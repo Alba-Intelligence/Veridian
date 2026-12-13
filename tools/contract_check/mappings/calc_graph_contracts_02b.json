@@ -1,0 +1,52 @@
+{
+  "spec": "specs/calculation/02b-calculation-node-execution.allium",
+  "model": "models/calculation/calc_graph.qnt",
+  "model_module": "calc_graph",
+  "statuses_from": "tools/contract_check/mappings/calc_graph.json",
+  "instance": {"file": "models/calculation/calc_graph_instances.qnt", "module": "calc_graph_fixed"},
+  "observer": {"module": "calc_graph_fixed_contracts_02b", "out": "models/generated/calc_graph_fixed_contracts_02b.qnt"},
+  "fields": {
+    "graph/CalculationNode.attempts": {"var": "attempts"},
+    "graph/CalculationNode.status": {"var": "calcNodeSt", "status_graph": "CalculationNode.status"},
+    "graph/CalculationNode.result_hash": {"var": "resultHash", "none": "NO_RESULT"},
+    "graph/CalculationNode.dispatch_key": {"dropped": "calc_graph has no fencing keys: D-104 is modelled in calc_store_fence"},
+    "graph/CalculationNode.dispatched_at": {"dropped": "calc_graph has no time (model header: wall-clock time not modelled)"},
+    "graph/CalculationNode.completed_at": {"dropped": "calc_graph has no time"},
+    "graph/CalculationNode.failed_at": {"dropped": "calc_graph has no time"},
+    "graph/CalculationNode.failure_reason": {"dropped": "calc_graph holds no failure reasons"},
+    "graph/CalculationNode.attempt_log": {"dropped": "calc_graph does not model attempt records (model header: attempt records not modelled)"},
+    "graph/CalculationNode.computed_by": {"dropped": "calc_graph does not model attempt records"}
+  },
+  "config": {
+    "graph/config.max_attempts": {"const": "MAX_ATTEMPTS", "note": "spec default 3; the instance calc_graph_fixed binds 2 (plan finding 1.5.1)"},
+    "insp/config.max_log_excerpt": {"dropped": "calc_graph holds no logs"}
+  },
+  "params": {
+    "calculation_node": {"type": "int", "init": "NO_CALC_NODE", "entity": "graph/CalculationNode"},
+    "result_hash": {"type": "int", "init": "NO_RESULT"}
+  },
+  "unmodelled_params": {
+    "worker": "calc_graph has no workers (the worker protocol is bundled_dispatch.qnt)",
+    "key": "calc_graph has no fencing keys: D-104 is modelled in calc_store_fence",
+    "next_key": "calc_graph has no fencing keys: D-104 is modelled in calc_store_fence",
+    "result_ref": "calc_graph has no payload references (model header)",
+    "reason": "calc_graph holds no failure reasons",
+    "log_excerpt": "calc_graph holds no logs"
+  },
+  "bindings": {
+    "dispatch": {"cases": [{"case": "dispatch", "guard": "true", "rules": ["DispatchCalculationNode"], "args": {"calculation_node": "n"}}]},
+    "succeed": {"cases": [{"case": "succeed", "guard": "true", "rules": ["ComputationSucceeds"], "args": {"calculation_node": "n", "result_hash": "computeResult(n)"}}]},
+    "crash": {"cases": [{"case": "crash", "guard": "true", "rules": ["ComputationCrashes"], "args": {"calculation_node": "n"}}]},
+    "reject": {"cases": [{"case": "reject", "guard": "true", "rules": ["ComputationRejects"], "args": {"calculation_node": "n"}}]}
+  },
+  "unbound_tags": {
+    "crash: ComputationTimesOut": "outside the S3a scope (counted): a timeout is a crash in calc_graph; the rule's trigger reads time and its ensures only emits ComputationTimedOut",
+    "cancel: CancelRequest": "outside the S3a scope (counted)"
+  },
+  "creations": {
+    "ret/ResultPayload": "calc_graph holds the payload as its tier (Hot on success), not as a record; the creation is not checked in S3a"
+  },
+  "emissions": {
+    "ComputationDispatched": "a trigger for the worker protocol (07), which calc_graph does not model"
+  }
+}

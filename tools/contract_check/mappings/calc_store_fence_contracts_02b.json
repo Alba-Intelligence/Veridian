@@ -1,0 +1,74 @@
+{
+  "spec": "specs/calculation/02b-calculation-node-execution.allium",
+  "model": "models/compute/calc_store_fence.qnt",
+  "model_module": "calc_store_fence",
+  "statuses_from": "tools/contract_check/mappings/calc_store_fence.json",
+  "instance": {"file": "models/compute/calc_store_fence.qnt", "module": "calc_store_fence"},
+  "observer": {"module": "calc_store_fence_contracts_02b", "out": "models/generated/calc_store_fence_contracts_02b.qnt"},
+  "elixir": {"module": "ContractCheck.Generated.CalcStoreFenceContracts02b", "out": "tools/contract_check/generated/calc_store_fence_contracts_02b.ex"},
+  "fields": {
+    "graph/CalculationNode.status": {"var": "status", "status_graph": "CalculationNode.status"},
+    "graph/CalculationNode.attempts": {"var": "attempts"},
+    "graph/CalculationNode.dispatch_key": {"var": "key", "none": "NO_KEY"},
+    "graph/CalculationNode.result_hash": {"dropped": "calc_store_fence holds no results"},
+    "graph/CalculationNode.dispatched_at": {"dropped": "calc_store_fence has no time (model header: time and the persisted start not modelled)"},
+    "graph/CalculationNode.completed_at": {"dropped": "calc_store_fence has no time"},
+    "graph/CalculationNode.failed_at": {"dropped": "calc_store_fence has no time"},
+    "graph/CalculationNode.failure_reason": {"dropped": "calc_store_fence holds no failure reasons"},
+    "graph/CalculationNode.attempt_log": {"dropped": "calc_store_fence does not model attempt records"},
+    "graph/CalculationNode.computed_by": {"dropped": "calc_store_fence does not model attempt records"}
+  },
+  "config": {
+    "graph/config.max_attempts": {"const": "MAX_ATTEMPTS", "note": "spec default 3; calc_store_fence fixes 2 (plan finding 1.5.1)"},
+    "insp/config.max_log_excerpt": {"dropped": "calc_store_fence holds no logs"}
+  },
+  "params": {
+    "calculation_node": {"type": "int", "init": "NO_CALC_NODE", "entity": "graph/CalculationNode"},
+    "key": {"type": "int", "init": "NO_KEY"},
+    "next_key": {"type": "int", "init": "NO_KEY"}
+  },
+  "unmodelled_params": {
+    "worker": "a calculation store write does not carry the worker",
+    "result_ref": "calc_store_fence holds no results",
+    "result_hash": "calc_store_fence holds no results",
+    "reason": "calc_store_fence holds no failure reasons",
+    "log_excerpt": "calc_store_fence holds no logs"
+  },
+  "case_sets": {
+    "write": [
+      {"case": "not committed", "guard": "s3R == LostUncommitted", "rules": [], "reason": "the write did not commit: the calculation store does not change, no rule fires"},
+      {"case": "release applied", "guard": "s3W.kind == \"release\" and answerOf(s3W) == Applied", "rules": ["DispatchCalculationNode"], "args": {"calculation_node": "s3W.calcNode"}},
+      {"case": "release not applied", "guard": "s3W.kind == \"release\"", "rules": [], "reason": "a replayed or stale release changes nothing (D-104); 02b has no rule for it (see HeldBackCalculationNodeDispatched's comment)"},
+      {"case": "count applied, retried", "guard": "s3W.kind == \"count\" and answerOf(s3W) == Applied and attempts.get(s3W.calcNode) < MAX_ATTEMPTS", "rules": ["ComputationCrashes", "DispatchCalculationNode"], "args": {"calculation_node": "s3W.calcNode", "key": "s3W.key", "next_key": "s3W.next"}},
+      {"case": "count applied, failed", "guard": "s3W.kind == \"count\" and answerOf(s3W) == Applied", "rules": ["ComputationCrashes"], "args": {"calculation_node": "s3W.calcNode", "key": "s3W.key", "next_key": "s3W.next"}},
+      {"case": "count not applied", "guard": "s3W.kind == \"count\"", "rules": ["CrashWriteNotCurrent"], "args": {"calculation_node": "s3W.calcNode", "key": "s3W.key", "next_key": "s3W.next"}},
+      {"case": "commit applied", "guard": "s3W.kind == \"commit\" and answerOf(s3W) == Applied", "rules": ["ComputationSucceeds"], "args": {"calculation_node": "s3W.calcNode", "key": "s3W.key"}},
+      {"case": "commit not applied", "guard": "s3W.kind == \"commit\"", "rules": [], "reason": "a stale or replayed commit changes nothing in the calculation store; 07d BundleCommitted discards it (no rule of 02b)"}
+    ]
+  },
+  "defs": [
+    "// The write workerExits(w, n, r) evaluates (its local val wr): a pending count of the same work item is reused.",
+    "def s3ExitWrite(n: int): Write = if (pend.filter(x => x.kind == \"count\" and x.calcNode == n and x.key == tkey.get(n)).size() == 0) { kind: \"count\", calcNode: n, key: tkey.get(n), next: nextKey } else pend.filter(x => x.kind == \"count\" and x.calcNode == n and x.key == tkey.get(n)).getOnlyElement()"
+  ],
+  "bindings": {
+    "release": {"let": {"s3W": "{ kind: \"release\", calcNode: n, key: nextKey, next: NO_KEY }", "s3R": "r"}, "cases": "write",
+                "only": ["not committed", "release applied", "release not applied"]},
+    "workerExits": {"let": {"s3W": "s3ExitWrite(n)", "s3R": "r"}, "cases": "write",
+                    "only": ["not committed", "count applied, retried", "count applied, failed", "count not applied"]},
+    "timeout": {"let": {"s3W": "{ kind: \"count\", calcNode: n, key: tkey.get(n), next: nextKey }", "s3R": "r"}, "cases": "write",
+                "only": ["not committed", "count applied, retried", "count applied, failed", "count not applied"]},
+    "report": {"let": {"s3W": "{ kind: \"commit\", calcNode: n, key: tkey.get(n), next: 0 }", "s3R": "r"}, "cases": "write",
+               "only": ["not committed", "commit applied", "commit not applied"]},
+    "retry": {"let": {"s3W": "wr", "s3R": "r"}, "cases": "write"}
+  },
+  "unbound_tags": {
+    "release: HeldBackCalculationNodeDispatched": "outside the S3a scope (counted): calc_store_fence does not distinguish a held-back release from a first dispatch"
+  },
+  "creations": {
+    "ret/ResultPayload": "calc_store_fence holds no results or payloads"
+  },
+  "emissions": {
+    "ComputationDispatched": "a trigger for the worker protocol (07): the queued work item (phase), not checked in S3a",
+    "disp/CalcStoreWriteNotApplied": "a trigger for spec 07d (the dispatcher follows the calculation store), not checked in S3a"
+  }
+}

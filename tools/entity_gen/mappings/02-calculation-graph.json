@@ -1,0 +1,86 @@
+{
+  "module": "calculation_graph_types",
+  "import": "../entities",
+  "entities_not_projected": {
+    "ModelVersion": "the protocol has one fixed model; calc_graph does not read model version fields"
+  },
+  "entities": {
+    "CalculationRequest": {
+      "quint": "CalculationRequest",
+      "fields": {
+        "requested_by": {"drop": "user identity is not modelled (calc_graph header: data classes, bitemporal resolution)"},
+        "model": {"drop": "ModelVersion is not projected"},
+        "subjects": {"drop": "input series are not modelled; inputs are one content hash per request (INPUT)"},
+        "pinned_inputs": {"drop": "input versions are not modelled; inputs are one content hash per request (INPUT)"},
+        "data_class": {"drop": "data classes are not modelled (calc_graph header)"},
+        "as_of": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "known_at": {"drop": "time is not modelled (calc_graph header: bitemporal resolution)"},
+        "origin_ref": {"drop": "free text for traceability; not read by the protocol"},
+        "requested_at": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "status": {"keep": "RequestStatus"},
+        "completed_at": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "failure_reason": {"drop": "the model records the outcome only (fulfilled or unfulfilled), not its text"},
+        "plan_expanded": {"drop": "planning and plan expansion are not modelled (calc_graph header)"},
+        "any_abandoned": {"drop": "derived from steps; the model reads step status directly"},
+        "steps": {"drop": "steps are the PlannedStep records that name this request; projected there as PlannedStep.request"}
+      }
+    },
+    "PlannedStep": {
+      "quint": "PlannedStep",
+      "fields": {
+        "request": {"keep": "ReqId"},
+        "model": {"drop": "ModelVersion is not projected"},
+        "inputs": {"drop": "input versions are not modelled; inputs are one content hash per request (INPUT)"},
+        "prerequisites": {"drop": "the two-step shape (A, then B) is fixed in calc_graph; no prerequisite set"},
+        "purpose": {"drop": "planning steps are not modelled (calc_graph header); every modelled step is an evaluation step"},
+        "status": {"keep": "StepStatus"},
+        "calc_id": {"drop": "the model identifies a calculation node by its integer id (stepCalcNode), not by the content id"},
+        "calculation_node": {"keep": "CalcNodeId"},
+        "memo_hit": {"keep": "bool"},
+        "is_ready": {"drop": "derived from prerequisites, which are not projected"}
+      }
+    },
+    "CalculationNode": {
+      "quint": "CalculationNode",
+      "fields": {
+        "calc_id": {"drop": "the model identifies a calculation node by its integer id (calcNodeSt keys), not by the content id"},
+        "model": {"drop": "ModelVersion is not projected"},
+        "as_of": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "inputs": {"drop": "input versions are not modelled; inputs are one content hash per request (INPUT)"},
+        "prerequisite_calculation_nodes": {"drop": "the A to B dependency is fixed in calc_graph (B's id is 100 plus A's result hash)"},
+        "data_class": {"drop": "data classes are not modelled (calc_graph header)"},
+        "created_at": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "attempts": {"keep": "int"},
+        "dispatched_at": {"drop": "time is not modelled; timeouts are crashes (calc_graph header)"},
+        "dispatch_key": {"drop": "the fencing key is modelled in calc_store_fence, not in calc_graph"},
+        "status": {"keep": "NodeStatus"},
+        "result_hash": {"keep": "int"},
+        "completed_at": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "failure_reason": {"drop": "the model records the status only, not the reason text"},
+        "failed_at": {"drop": "time is not modelled (calc_graph header: wall-clock time)"},
+        "reproducible": {"keep": "bool"},
+        "computed_by": {"drop": "attempt records are not modelled (calc_graph header)"},
+        "payload": {"drop": "payload retention is in spec 02c, not parsed in this spike"},
+        "steps": {"drop": "the step-to-node relation is PlannedStep.calculation_node, projected there"},
+        "attempt_log": {"drop": "attempt records are not modelled (calc_graph header; spec 02d)"}
+      }
+    }
+  },
+  "enums": {
+    "RequestStatus": {
+      "from": "CalculationRequest.status",
+      "variants": {"open": "Open", "fulfilled": "Fulfilled", "unfulfilled": "Unfulfilled"},
+      "added": {"NoReq": "none: no request (named negative constant, D-121)"}
+    },
+    "StepStatus": {
+      "from": "PlannedStep.status",
+      "variants": {"waiting": "Waiting", "running": "Running", "done": "Done", "abandoned": "Abandoned", "cancelled": "Cancelled"},
+      "added": {"NoStep": "none: no step (named negative constant, D-121)"}
+    },
+    "NodeStatus": {
+      "from": "CalculationNode.status",
+      "variants": {"pending": "Pending", "computing": "Computing", "complete": "Complete", "failed": "Failed"},
+      "added": {"NoCalcNode": "none: no calculation node (named negative constant, D-121)"}
+    }
+  }
+}

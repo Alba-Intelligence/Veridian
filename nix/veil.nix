@@ -5,7 +5,6 @@
   inputs,
   ...
 }:
-
 # Quint in Lean, through Veil (D-125). Follows Quint's own flake (`devShells.lean`
 # in quint-co/quint) instead of repackaging it: nixpkgs' `elan` (which patches each
 # Lean toolchain it installs to run on NixOS), `libcxxClang` (lean-cvc5 builds its
@@ -28,8 +27,7 @@ let
     unzip
   ];
   work = "${config.devenv.state}/quint-lean";
-in
-{
+in {
   # veridian-lean-build: copies the pinned Quint source to .devenv/state (the source
   # in the Nix store is read-only), installs the npm dependencies and builds the
   # Quint library with Lake (`make -C lean build`). Repeatable: a second run only

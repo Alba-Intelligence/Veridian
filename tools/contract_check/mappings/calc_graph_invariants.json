@@ -1,0 +1,45 @@
+{
+  "spec": "specs/calculation/02b-calculation-node-execution.allium",
+  "model": "models/calculation/calc_graph.qnt",
+  "model_module": "calc_graph",
+  "statuses_from": "tools/contract_check/mappings/calc_graph.json",
+  "instance": {"file": "models/calculation/calc_graph_instances.qnt", "module": "calc_graph_fixed"},
+  "observer": {"module": "calc_graph_fixed_invariants", "out": "models/generated/calc_graph_fixed_invariants.qnt"},
+  "collections": {
+    "graph/CalculationNodes": {
+      "entity": "graph/CalculationNode",
+      "set": "CALC_NODES.filter(n => calcNodeSt.get(n) != NoCalcNode)",
+      "note": "a calculation node exists once its status is not NoCalcNode (the none variant of calc_graph.json)"
+    }
+  },
+  "fields": {
+    "graph/CalculationNode.attempts": {"var": "attempts"},
+    "graph/CalculationNode.status": {"var": "calcNodeSt", "status_graph": "CalculationNode.status"},
+    "graph/CalculationNode.result_hash": {"var": "resultHash", "none": "NO_RESULT"},
+    "graph/CalculationNode.calc_id": {"identity": "calc_graph keys every calculation-node map by calc_id: a calculation node is its calc_id (CalcNodeId)"},
+    "graph/CalculationNode.data_class": {"dropped": "calc_graph does not model data classes (model header: What is not modelled ... data classes)"},
+    "graph/CalculationNode.inputs": {"dropped": "calc_graph does not model input versions: an A calculation node's calc_id stands for its input (model header: bitemporal resolution not modelled)"},
+    "graph/CalculationNode.prerequisite_calculation_nodes": {"dropped": "calc_graph holds no prerequisite set: the B step's dependency on A is in idOf, not on the calculation node"},
+    "graph/CalculationNode.model": {"dropped": "calc_graph does not hold the model version a calculation node runs, nor model releases"}
+  },
+  "config": {
+    "graph/config.max_attempts": {"const": "MAX_ATTEMPTS", "note": "spec default 3; the instance calc_graph_fixed binds 2 (plan finding 1.5.1)"}
+  },
+  "waivers": {},
+  "vacuous": {
+    "OneCalcNodePerCalcId": {
+      "reason": "calc_graph identifies a calculation node by its calc_id, so two distinct calculation nodes never share one: the literal translation is true in every state (DP6: reported vacuous and waived, never a pass)",
+      "abstraction": "map the set of calculation nodes to a multiset counted by the ghost created (calc_graph.oneCalcNodePerCalcId); not taken as the translation (DP6)"
+    }
+  },
+  "mutants": {
+    "AttemptsBounded": {
+      "file": "models/calculation/calc_graph.qnt",
+      "edits": [
+        {"find": "    attempts.get(n) < MAX_ATTEMPTS,\n", "replace": "    attempts.get(n) <= MAX_ATTEMPTS,\n"},
+        {"find": "if (attempts.get(n) < MAX_ATTEMPTS) Pending else Failed", "replace": "if (attempts.get(n) <= MAX_ATTEMPTS) Pending else Failed"}
+      ],
+      "reason": "dispatch guard and crash retry threshold both admit attempts = MAX_ATTEMPTS, so a third dispatch reaches MAX_ATTEMPTS + 1 (the dispatch guard alone is an equivalent mutant: a crash at MAX_ATTEMPTS fails the node)"
+    }
+  }
+}

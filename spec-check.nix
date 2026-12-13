@@ -5,30 +5,27 @@
   pkgs,
   inputs,
   ...
-}:
-let
-  naerskLib = pkgs.callPackage inputs.naersk { };
+}: let
+  naerskLib = pkgs.callPackage inputs.naersk {};
 
   # Allium CLI, built from the crates.io release.
-  alliumCli =
-    let
-      version = "3.7.2";
-      crate = pkgs.fetchurl {
-        url = "https://static.crates.io/crates/allium-cli/allium-cli-${version}.crate";
-        hash = "sha256-zNmulhUcNcattLs02pxQY91GKHNKReJd7XgnQniGLG8=";
-      };
-    in
+  alliumCli = let
+    version = "3.7.2";
+    crate = pkgs.fetchurl {
+      url = "https://static.crates.io/crates/allium-cli/allium-cli-${version}.crate";
+      hash = "sha256-zNmulhUcNcattLs02pxQY91GKHNKReJd7XgnQniGLG8=";
+    };
+  in
     naerskLib.buildPackage {
       pname = "allium-cli";
       inherit version;
-      src = pkgs.runCommand "allium-cli-${version}-src" { } ''
+      src = pkgs.runCommand "allium-cli-${version}-src" {} ''
         mkdir -p "$out"
         tar -xzf ${crate} -C "$out" --strip-components=1
       '';
       singleStep = true;
     };
-in
-{
+in {
   packages = [
     alliumCli
 
@@ -529,6 +526,7 @@ in
     fi
     echo "allium check: clean"
     models/trace_check.sh
+    models/generated_check.sh
     tools/reg-trace.sh --check
     veridian-diagram-check
     veridian-quint-check

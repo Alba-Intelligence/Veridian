@@ -12,8 +12,10 @@ The development and check environment is declared as code with Nix, through
 devenv: `devenv.nix` imports `spec-check.nix` (Allium CLI, Quint,
 `veridian-spec-check`, `veridian-quint-check`) and `code-check.nix` (Elixir,
 Julia, PostgreSQL, `veridian-test`, `veridian-julia-test`, `veridian-dialyzer`,
-`veridian-traces`). The public release tree imports the same two files, so the
-public repository and the working repository run the same checks (D-083).
+`veridian-traces`). `devenv.nix` also imports `nix/veil.nix` (the opt-in Veil
+exhaustive check) and installs the Apalache package from `nix/apalache.nix`
+(D-125). Neither is part of the default gate, which is defined by the two gate
+files alone (D-083).
 Nothing is installed by hand: a gate is "run this script in this shell", and
 the shell is defined, not remembered. The same mechanism built the spike's
 simulated cluster (Postgres, an S3-compatible store, a three-node Slurm) so a
@@ -58,7 +60,13 @@ of the project are the specifications and models. Nix makes it possible to say
   committed for the release, "the same checks" is true of the definitions and
   not provably of the versions. Committing it is a decision for the owner; this
   guide recommends it before the first external reader depends on it.
-- **No exhaustive model checking.** Apalache is not packaged in nixpkgs, so
-  the Quint gate is simulation only (policy section 5).
+- **Exhaustive model checking is not in the default gate.** The gate simulates
+  the models (policy section 5). Apalache 0.63.0 is packaged in
+  `nix/apalache.nix` (D-125), but `quint verify` is run by hand. Veil checks
+  three models exhaustively, only with `VERIDIAN_VEIL=1`.
+- **Two Apalache versions are recorded.** `nix/apalache.nix` pins 0.63.0.
+  `models/README.md` (2026-11-17) says Quint 0.33.1 wants 0.62.4. The repository
+  does not settle which one `quint verify` uses on the models; the 2026-12-10
+  run in `docs/design/open-tasks.md` used 0.63.0.
 - **Nix pins the environment, not the data.** Inputs are pinned by content hash
   in the graph (D-041, D-082), not by Nix.

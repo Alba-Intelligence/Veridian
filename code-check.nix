@@ -2,8 +2,7 @@
 # canonical-form package, with their tests, Dialyzer, the Quint trace fixtures
 # and the calculation store measurements. Imported by devenv.nix in this repository and by
 # the release tree, so both run the same checks (D-083).
-{ pkgs, ... }:
-let
+{pkgs, ...}: let
   # Runs the rest of a script against devenv's postgres service (below): starts
   # it unless it is already up (`devenv up`), and stops it on exit only if this
   # script started it. Server settings changed at run time are undone on exit,
@@ -44,8 +43,7 @@ let
     mix ash_postgres.create --quiet
     mix ash_postgres.migrate --quiet
   '';
-in
-{
+in {
   # The local test gate (D-049): run it before every commit that touches
   # control_plane/. Elixir's type checker reports through compiler warnings,
   # which are errors here. Nice 10 so it does not starve a desktop.
@@ -63,13 +61,13 @@ in
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
-    
+      
     # The Julia worker the :julia tests launch (same offline instantiation as
     # veridian-julia-test). Offline: a package missing from the depot is an
     # error, never a download (downloads need the user's approval).
     export JULIA_PKG_OFFLINE=true
     julia --project="$DEVENV_ROOT/julia/VeridianWorker" -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
-    
+      
     nice -n 10 mix test
   '';
 

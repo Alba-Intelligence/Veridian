@@ -11,7 +11,7 @@ Everything a user, reviewer, approver, developer or operator meets (a name, a
 number base, a default, a unit, a behaviour, an error message) must be what that
 person already expects: from their own field, and from the rest of this system.
 Nobody should have to wonder, and a reader who stops to ask "why is it like
-this?" has found a defect (log it in `docs/dev-log/defects.md`).
+this?" has found a defect (report it as a finding, see `CONTRIBUTING.md`).
 
 - Where two expectations conflict, the owner of the decision chooses once, and
   the choice is written down where the reader meets it (a `Vocabulary:` line, a
@@ -60,7 +60,7 @@ that person:
 Each model and each spec starts with a `Vocabulary:` block that lists its terms,
 for each one the intended reviewer and its meaning. A change that adds a term
 adds its line. A reviewer who has to ask what a word means has found a defect:
-log it in `docs/dev-log/defects.md`.
+report it as a finding (see `CONTRIBUTING.md`).
 
 ## 1. When a protocol needs a model
 
@@ -79,6 +79,11 @@ Allium only.
 | 20 production-operations | recovery, release freeze window, interrupted-run resume | next with 06 (D-059) |
 | 07 julia-workers, the rest | Slurm allocations, hosts joining, retiring, eviction, EOD array | next (D-059) |
 | 05 configuration-release, 21 model-risk-management | four-eyes release gate, withdrawn validation | `release_gate.qnt` (D-057) |
+| 07b, 07c, 07d (hosts and allocations) | a host (a BEAM node on a grid allocation): lifecycle, heartbeats, self-fence, fence orders, loss, rejoin under a new id, allocation capacity and release, one control-plane restart | `host_supply.qnt` (D-102, D-103, D-111 to D-116) |
+| 24 (with the activation rules of 05) | impact run as a gate on a production release, sign-off by someone other than the author, runs stale after another activation | `release_impact.qnt` (D-067) |
+| 25 | scenario versions: draft, submit, approval by someone other than the author, run, retire, replace a scheduled version | `scenario_register.qnt` (D-068) |
+| 26 | P&L run against the prior day, residual and its review, restatement | `pnl_explain.qnt` (D-069) |
+| 23 | promotion of an ephemeral calculation node with its prerequisites, expiry, eviction | `ephemeral_tier.qnt` (D-066) |
 
 The list is the intended scope, not a promise of order. A protocol is added by
 a decision entry when its model is written. Linear workflows (succession,
@@ -92,7 +97,11 @@ representative of the model: each construct of the spec that the model covers
 carries a `-- model:` tag, and each model element carries the matching
 `// spec:` tag (section 3). Allium remains the contract for everything the
 models do not cover, and the only form in which reviewers who do not read
-Quint see the protocol.
+Quint see the protocol. For a modelled protocol, the model is authoritative for
+the transition system (how the protocol moves), and the Allium rule contracts,
+invariants and allowed status transitions are the contract the model is to be
+checked against (section 11, D-127 as amended 2026-12-13; NOT YET IMPLEMENTED
+beyond name tags); a failed contract check is a disagreement, handled below.
 
 When the spec and the model disagree:
 1. the disagreement is a finding, recorded as an `open question` in the
@@ -146,9 +155,14 @@ the only reasons to tag a line.
 ## 5. Limits, stated plainly
 
 - The models are checked by random simulation (default 20000 runs per check),
-  not exhaustively. Apalache is not packaged in nixpkgs; it was tried once
-  by hand (`models/README.md`) and was too slow at the full instance, so
-  `quint verify` is not part of the gate.
+  not exhaustively by default, and `quint verify` is not part of the default
+  gate. Apalache 0.63.0 is packaged in `nix/apalache.nix` (D-125). Recorded
+  runs: by hand on `bundled_dispatch` at depth 10 it was too slow
+  (`models/README.md`); a bounded check of one invariant on `host_supply`
+  (two steps) took 21 s (`open-tasks.md`). Veil (D-125) checks `shared_inputs`,
+  `release_impact` and `scenario_register` exhaustively on their instances only
+  when `VERIDIAN_VEIL=1` is set (opt-in, off by default; `veil-spike.md`).
+  TLC and `--inductive-invariant` are untried.
 - A model covers a small instance (5 nodes, 2 workers, bundle size 2).
   Absence of a violation is evidence, not proof.
 - A model is not the implementation. Nothing yet ties the Elixir control plane
@@ -219,8 +233,9 @@ found in spec 07 (D-056).
 
 Known gaps, tracked and not reasons to switch:
 
-1. `quint verify` is not usable (section 5), so the models give evidence from
-   simulation, not proof.
+1. The default gate gives evidence from simulation, not proof. `quint verify`
+   (Apalache, Veil) is run by hand or through the opt-in `VERIDIAN_VEIL=1`
+   gate (section 5); its results hold for the small instance checked only.
 2. File size caps (specs about 400 lines, models about 500) leave splits
    pending (`open-tasks.md`).
 3. Tests derived from specs (propagate) and drift detection against code
@@ -228,7 +243,7 @@ Known gaps, tracked and not reasons to switch:
    (section 10, D-126). For regulatory figures the golden vectors and EBA/BCBS
    extracts remain the stronger check than any spec language.
 
-Revisit when: Apalache becomes packaged and fast enough to verify the system
+Revisit when: Apalache is fast enough to verify the system
 instance, or a protocol appears that the models cannot express, or propagate
 and weed fail on the first real spec.
 
@@ -306,8 +321,8 @@ Rules:
    aspirational design or intentional gap. The user decides each one that is
    design. A spec bug is fixed in the spec, a code bug in the code, an
    aspirational gap becomes an `open question` in the spec, an intentional gap
-   is written into the spec. Each is recorded in `docs/dev-log/defects.md`
-   (`found by` weed or propagate).
+   is written into the spec. Each is recorded as a finding, noting that weed
+   or propagate found it.
 5. **Order with the models.** Where a rule carries a `-- model:` tag, the model
    stays authoritative (section 2): a weed divergence on that rule is first
    compared with the model, and the user decides as in section 2.
@@ -337,3 +352,110 @@ Limits, stated plainly:
   ran the gate; plan for that. The same run had four unrelated `PortTest`
   failures.
 - Neither tool replaces golden vectors for numbers, or replay for protocols.
+
+## 11. Single sourcing: structure and contracts in Allium, transition system in Quint (D-127, amended 2026-12-13)
+
+Status: D-127 accepted by the user, 2026-12-13; amended the same day after
+D-128 ("Modify D127 to follow your current description"). Only name tags (step
+0) exist and the structure generator is a spike; everything else below is NOT
+YET IMPLEMENTED. The earlier wording of this section (behaviour defined once in
+Quint, Allium rule text shrunk to a domain paragraph) is superseded. Reasons,
+alternatives, limits and history:
+`docs/design/structure-and-behaviour-single-sourcing.md`, section 11 for the
+amendment.
+
+Terms (reviewer, meaning; full list in the design document's `Vocabulary:`):
+**contract** (engineering, audit, domain): what must hold, stated in Allium:
+rule `requires` and `ensures`, invariants, allowed status transitions, entity
+structure. **Transition system** (engineering): the Quint model's state,
+actions, interleavings and faults. **Rule contract** (engineering, domain): the
+`requires` and `ensures` of one rule, as a pre-check and a post-check. **Status
+transition graph** (engineering, domain): an entity's status values and the
+allowed changes between them. **Expression compiler** (engineering): the planned
+translator of Allium expressions into Quint and Elixir predicates. **Trusted
+base (adapter)** (engineering, audit): the hand-written code a check relies on
+unchecked. **Refinement check** (engineering): every behaviour of the model, or
+of the code, satisfies the Allium contract.
+
+What is defined where:
+
+- Structure (entities, their fields, status values, relations between
+  entities, and the vocabulary that names them) is defined once, in the Allium
+  spec. A Quint type module is generated from it. The generated module is a
+  projection: ids are bounded integers, fields the protocol does not read are
+  dropped, and each entity has a declared mapping that lists every kept,
+  renamed or dropped field with its reason. Until the generator exists,
+  `models/entities.qnt` is written by hand.
+- Contracts (what must hold: the `requires` and `ensures` of each rule, the
+  invariants, the allowed status transitions) are defined once, in the Allium
+  spec, including for modelled protocols.
+- The transition system (how a protocol moves: actions, interleavings, faults)
+  is defined once, in the Quint model of section 1. The model is authoritative
+  for it (section 2). The Allium spec refers to it by `-- model:` tags
+  (section 3).
+- Behaviour code is hand-written; no behaviour code is generated (D-128).
+- The contract is compiled into executable checks on both the model and the
+  code, by one expression compiler with a Quint and an Elixir back end. NOT YET
+  IMPLEMENTED.
+- A rule that no model covers stays in Allium and is tested through propagate
+  obligations (section 10), and later through the code-side checks below.
+
+Enforcement ladder, Allium to Quint (weakest to strongest):
+
+| Step | What is enforced | Strength | Status |
+|---|---|---|---|
+| 0 | Names match both ways (`-- model:` and `// spec:` tags, section 3) | names only | exists |
+| 1 | Entity structure: Quint types generated from Allium with a declared mapping, a no-silent-drop check and regenerate-and-diff in the gate | exact for structure | spike exists (tools/entity_gen, 10 tests pass, spec 02 only), not in the gate |
+| 2 | Status transitions: every Quint step is an allowed transition of the Allium status transition graph, and every Allium transition is reached by some trace; a Quint step property, so Apalache or TLC can check it exhaustively on the small instance | trace inclusion; exhaustive on the instance | not built; needs a de-risking spike |
+| 3 | Rule contracts: `requires` and `ensures` of each Allium rule compiled into pre- and post-checks run on every Quint action tagged with that rule | checked on all explored runs | not built; needs a de-risking spike |
+| 4 | Invariants: Allium invariants compiled into Quint `val`s and model-checked, replacing today's hand-copied duplicates | same | not built; needs a de-risking spike |
+
+Steps 1 to 4 are NOT YET IMPLEMENTED in the gate. Steps 2 to 4 need the
+expression compiler, restricted to the fragment of Allium the specs use;
+fragment coverage is unknown until tried. Negative controls are mandatory: a
+deliberately wrong spec or model must fail each check.
+
+Checks of the code against the contract (all NOT YET IMPLEMENTED; there is no
+proof of the Elixir or Julia code):
+
+| Check | What is enforced | Status |
+|---|---|---|
+| 0 | Structure: Allium entities against the Ash resources, the database schema and the Julia structs, field by field, in the gate; exact | planned (check mode first, D-128) |
+| 1 | Transitions: a runtime monitor in property tests; random operation sequences against the real calculation store; every observed status change must be in the Allium status transition graph | planned |
+| 2 | Rule contracts: the compiled `requires` and `ensures` as Elixir predicates; a property test builds a state satisfying `requires`, calls the code, asserts `ensures`; each failing `requires` clause from `allium plan` is an input the code must reject | planned |
+| 3 | Coverage gate: every rule and invariant has a generated check or an explicit waiver; removing a check fails the gate; mutation testing shows the checks bite | planned |
+
+Trusted base: the hand-written adapter per spec that maps the code's state to
+the Allium entities and each rule to a function call, and the expression
+compiler itself; reviewed, not proven. Real concurrency in the code stays
+outside these checks. Everything on the code side is sampled except structure,
+which is exact. Trace replay (section 7) stays as it is.
+
+Workflow for a protocol that gets a model:
+
+1. Draft the concepts and the rule contracts in Allium, in reviewer vocabulary
+   (section 0.1).
+2. Decide whether the protocol needs a model (section 1).
+3. Generate the Quint types of its entities. NOT YET IMPLEMENTED: until the
+   generator exists, the types are written by hand.
+4. Write the actions (the transition system) in Quint. The invariants and rule
+   contracts are to be compiled from Allium (ladder steps 3 and 4), NOT YET
+   IMPLEMENTED: until the compiler exists, the invariants are hand-copied into
+   Quint and tagged (section 3).
+5. Shrink only the explanatory prose of the Allium rules of that protocol; keep
+   the `requires`, `ensures`, invariants and transitions. A rule for a
+   transition only Quint defines stays as a stub with its `-- model:` tag and
+   its `requires` and `ensures` (D-128 Q3, as amended).
+
+No Quint encoding is written for a concept that has no property to check. A
+type module for such a concept adds a type check and no evidence, and it
+imposes engineering names on a concept that domain reviewers read in Allium.
+
+Requirements for the generator (NOT YET IMPLEMENTED):
+
+- a declared mapping for each entity, as above;
+- a check that no field is dropped without a declared line, with a negative
+  control: a spec with an undeclared dropped field must fail the check;
+- regeneration and a diff in the gate, so that a stale generated file fails
+  it. The gate wiring is NOT YET IMPLEMENTED; `veridian-spec-check` does not
+  run the generator today.

@@ -23,6 +23,13 @@ formatter and test layout, carry Documenter docstrings and doctests, keep
 ForwardDiff compatibility, and depend only on what the target package already
 depends on (or justify a new dep in an issue first).
 
+Veridian's reported sensitivities are the prescribed bump-and-reprice figures
+(D-036; `docs/design/structure-and-behaviour-single-sourcing.md` part 4, which
+amends D-032). Automatic differentiation in Veridian is an internal alternative,
+reconciled to those figures within a stated tolerance; it is never the reported
+number. The package capabilities listed below (for example ForwardDiff through
+`fit`, `sensitivities`, vega via AD) describe the packages, not what Veridian reports.
+
 ## Package fit for IRS + FRTB GIRR
 
 | Package | Gives us | Gap |

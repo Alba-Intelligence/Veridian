@@ -2,15 +2,13 @@
   pkgs,
   inputs,
   ...
-}:
-let
+}: let
   llms = inputs.llmpkgs.packages.${pkgs.stdenv.hostPlatform.system};
   # Formal-methods tools live in nix/ (D-125): apalache.nix (a package) and veil.nix
   # (a devenv module following Quint's own lean dev shell; no separate Quint package:
   # Quint's flake has no package output and its Makefile builds the CLI it needs).
-  apalache = pkgs.callPackage ./nix/apalache.nix { };
-in
-{
+  apalache = pkgs.callPackage ./nix/apalache.nix {};
+in {
   # Shared with the release tree, so both run the same checks:
   # spec-check.nix: the specification gate (Allium CLI, Quint,
   #   veridian-spec-check, veridian-quint-check);
@@ -41,8 +39,9 @@ in
 
       alloy6
       quint
+      tlaplus
     ])
-    ++ [ apalache ]
+    ++ [apalache]
     ++ (with llms; [
       claude-code
       icm

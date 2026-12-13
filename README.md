@@ -1,6 +1,6 @@
 # Veridian
 
-**Regulation, formalized. Computation, verified.**
+**Regulation, formalized. Computation, checked.**
 
 Veridian is a platform design, with a first slice of code, for computing a
 bank's market-risk regulatory figures so that every number can be **reproduced,
@@ -32,12 +32,87 @@ tries to answer by construction:
   alongside the calculations.
 - **The design is checkable, not just written down.** Behaviour is specified in a
   language reviewers can read, the protocols that can fail are modelled and
-  simulated, and the code is replayed against the models.
+  checked, and the code is tested against sampled runs of those models.
 - **A rule can be followed from the regulation to the test** that checks it, and
   where the chain stops, the tools say so.
 
 None of this makes a figure compliant. Compliance belongs to the bank; Veridian
-supplies evidence that can be inspected.
+supplies evidence that can be inspected. What each check does and does not
+establish is set out [below](#what-is-checked-and-how-far).
+
+## How specs, models and code are tied
+
+A protocol that can fail (where ordering, retries or crashes decide
+correctness) is described three times, and each description has its own job.
+Other rules have no model; for them the spec and the code are the two
+descriptions.
+
+| Role | Written in | What it says |
+|---|---|---|
+| The contract | Allium (`specs/`), a specification language that reads as structured prose | what must hold: entities and their fields, the allowed status changes, each rule's precondition (`requires`) and postcondition (`ensures`), invariants |
+| The transition system | Quint (`models/`), an executable modelling language | how a protocol moves: its actions, their interleavings, crashes, lost replies and retries |
+| The implementation | Elixir (control plane) and Julia (compute), written by hand | what actually runs |
+
+**Why three, and why different in kind.** Until now a spec and its model were
+tied by name only: a `-- model:` tag in the spec needs its `// spec:` partner in
+the model and the other way round. The check confirms that both sides exist, not
+that they mean the same thing; consistency rested on review. The design now
+under way compiles the contract into executable checks on both the model and the
+code. Allium expressions are already machine-readable: the Allium tool prints a
+spec's syntax tree and its entities as JSON, and lists each precondition as an
+expression (for example `calculation_node.attempts < graph/config.max_attempts`).
+One translator of those expressions, with two outputs (Quint and Elixir), is what
+is to tie the three together. Allium then becomes a contract that is executed,
+not only a document checked for well-formedness. Structure and contracts stay in
+Allium even where a model exists; only the explanatory prose there shrinks. How a
+modelled protocol moves is defined once, in Quint.
+
+Status words below: IMPLEMENTED (in the repository and run by the gate or the
+tests), SPIKE (a prototype exists, not in the gate), PLANNED (not built).
+
+**Contract to model, weakest to strongest**
+
+| Step | What is enforced | Strength | Status |
+|---|---|---|---|
+| 0 | Names match both ways (`-- model:` and `// spec:` tags) | names only; meaning is reviewed | IMPLEMENTED |
+| 1 | Entity structure: Quint types generated from the Allium entities under a declared mapping (identifiers become small integers; a field the protocol does not read is dropped only if the mapping says so), regenerated and compared in the gate | exact, for structure | SPIKE: a spike, not in the gate, tried on one spec; the types in `models/entities.qnt` are still hand-written |
+| 2 | Status changes: every model step is a transition Allium allows, and every allowed transition is reached by some run | inclusion on the runs explored; exhaustive on the small instance if Apalache or TLC checks it | PLANNED; needs a de-risking spike |
+| 3 | Rule contracts: each rule's `requires` and `ensures` checked before and after every model action tagged with that rule | every run explored | PLANNED; needs a de-risking spike |
+| 4 | Invariants: Allium invariants compiled into Quint and model-checked, replacing the copies now written by hand in the models | every run explored | PLANNED; needs a de-risking spike |
+
+Steps 2 to 4 need a translator from Allium expressions to Quint, limited to the
+part of the language the specs use; how much that is will be known only when it
+is tried. Together they form a refinement check: the model's behaviour must
+satisfy the contract. Each check comes with a negative control, a deliberately
+wrong spec or model that the check must reject.
+
+**Contract to code**
+
+| Check | What it does | Strength | Status |
+|---|---|---|---|
+| Trace replay | recorded model runs driven step by step through the real code by an adapter, states compared after each step; for some models, faulty runs (mutants) must diverge | sampled runs | IMPLEMENTED for five models |
+| Structure | Allium entities compared field by field with the Ash resources, the database schema and the Julia structs, in the gate | exact | PLANNED; a test already ties each database constraint of the calculation store to the model and the specs |
+| Status changes | random operation sequences against the real calculation store in property tests; every observed status change must be one Allium allows | sampled | PLANNED |
+| Rule contracts | compiled `requires` and `ensures` as Elixir predicates: build a state that meets `requires`, call the code, assert `ensures`; each failing `requires` clause is an input the code must reject | sampled | PLANNED; two such tests exist, written by hand (`# obligation:`) |
+| Coverage | every rule and invariant has a generated check or an explicit waiver; removing a check fails the gate; mutation testing shows the checks bite | not a check of the code itself | PLANNED |
+
+**Trusted base and limits**
+
+- The translator is not built. A compiled expression means what the translator
+  makes of it, so a translator bug is the main risk; negative controls are how
+  it is caught.
+- Each spec needs a small hand-written adapter that maps the code's state to the
+  Allium entities and each rule to a function call. It is reviewed, not proven.
+- Everything except structure is sampled, unless a model checker explores the
+  instance exhaustively. No Apalache or TLC check has yet given an
+  exhaustive verdict on any model here (one bounded Apalache run, two steps, was
+  made); the exhaustive checks that exist use Veil on three models
+  ([below](#what-is-checked-and-how-far)).
+- The code's own concurrency (real scheduling, timeouts) is outside these checks
+  and needs its own tests.
+
+**The guarantee:** a model checked against its contract, plus evidence that the
+code conforms to both; never a proof of the Elixir or Julia code.
 
 ## How it is built, and why
 
@@ -45,28 +120,21 @@ supplies evidence that can be inspected.
 |---|---|---|---|
 | Calculation graph and calculation store | content-addressed, immutable nodes; memoization; early cutoff when a prerequisite's result is unchanged | reproducibility and explanation by construction | specification, model, replayed tests |
 | Control plane (Veridian Fabric), Elixir | calculation store, scheduling, supervision of workers, release control, audit | built for supervised, failing processes; a worker crash cannot corrupt the calculation store | tests, types, Dialyzer |
-| Compute plane (Veridian Core), Julia | pricing and risk models, calendars, canonical form and hashing | numerics and the JuliaActuary ecosystem; stateless workers | tests, frozen vectors from an independent implementation |
-| Specifications in Allium (`specs/`) | behaviour in domain terms: rules, invariants, surfaces | readable by people who do not read code | `allium check`, human review |
-| Protocol models in [Quint](https://quint-lang.org) (`models/`) | the few protocols where ordering, retries or crashes decide correctness | find what review misses | random simulation on small instances |
+| Compute plane (Veridian Core), Julia | pricing and risk models, calendars, canonical form and hashing | numerics and the JuliaActuary ecosystem; stateless workers | tests, golden vectors from an independent implementation |
+| Specifications in Allium (`specs/`) | the contract in domain terms: entities, fields, rules with their preconditions and postconditions, invariants, surfaces | readable by people who do not read code | `allium check` on every change, human review; see [How specs, models and code are tied](#how-specs-models-and-code-are-tied) |
+| Protocol models in [Quint](https://quint-lang.org) (`models/`) | the behaviour of the few protocols where ordering, retries or crashes decide correctness | find what review misses | random simulation on small instances; an exhaustive check on three models, opt-in; see [Status and limits](#status-and-limits) |
 | Reproducible environment (Nix, devenv) | checkers, compilers and databases declared and pinned | the same checks run the same way for everyone | declarative and rebuildable; not a proof |
 
-Specifications and models are tied together: a rule that a model covers
-carries a `-- model:` tag, the model element carries a `// spec:` tag, and the
-check fails if either side is missing. For what a model covers, the model is
-authoritative and the spec describes it
-(`docs/design/spec-and-model-policy.md`).
-
-The specifications are not written up after the fact. They are written and
-tested sometimes before the code, sometimes as and when the code is written, so
-that they can still change it.
+The roles of specs, models and code, and how far each tie between them is
+enforced today, are set out [above](#how-specs-models-and-code-are-tied); the
+rules are in `docs/design/spec-and-model-policy.md`. Rules that no model covers
+are tested through obligations.
 
 Each layer is cheap where it is strong, and each is used where the one above
 cannot see. A spec can be wrong in ways only a model or a reading of the
 regulation reveals; a model can be right while code drifts from it; code can
 pass tests written by someone who misread the rule. The bugs found so far came
-from different layers. Both the specs and the models were drafted with an LLM
-coding agent and then checked mechanically; getting from an informal idea to a
-precise specification is the effort that used to make this approach rare.
+from different layers.
 
 ## What the models found
 
@@ -92,7 +160,7 @@ A rule in a spec can cite the part of a regulation it implements:
 
 ```
 -- reg: BCBS239.P3
--- reg: MAR21.19-24
+-- reg: MAR21.16
 ```
 
 `tools/reg-trace.sh <id>` joins those tags with the spec-to-model tags and with
@@ -110,9 +178,10 @@ tools/reg-trace.sh --list          # every identifier some spec cites
 tools/reg-trace.sh --check         # fail if a tag names something missing
 ```
 
-Coverage is thin so far: one principle of BCBS 239 and the MAR21 sensitivity
-definitions are traced. A web front end over these relations is planned as a
-read model; the tags in the repository stay authoritative.
+Coverage is thin so far: 37 tag lines in 7 of the 58 spec files, covering one
+BCBS 239 principle (P3), MAR21.16, MAR11.1, RBC25 and CRR articles 34, 104, 104a
+and 105. A web front end over these relations is planned as a read model; the
+tags in the repository stay authoritative.
 
 ## Reading path
 
@@ -144,9 +213,14 @@ devenv shell -- veridian-spec-check
 
 This runs `allium check` on all specs, the two-way spec and model traceability
 check, the regulation-tag check, and the model checks (random simulation, 20000
-runs per check by default; `VERIDIAN_QUINT_RUNS` changes it). Needs
-[devenv](https://devenv.sh) (Nix). All specs are checked together: a single spec
-alone gives spurious unresolved-reference warnings.
+runs per check by default; `VERIDIAN_QUINT_RUNS` changes it). Set
+`VERIDIAN_VEIL=1` to add the exhaustive Veil check on the three models it covers;
+it needs `devenv shell -- veridian-lean-build` first and is off by default.
+Needs [devenv](https://devenv.sh) (Nix). All specs are checked together: a single
+spec alone gives spurious unresolved-reference warnings.
+
+The model checks alone run as `devenv shell -- veridian-quint-check`; the Elixir
+and Julia tests as `veridian-test` and `veridian-julia-test`.
 
 ## The code
 
@@ -158,11 +232,10 @@ alone gives spurious unresolved-reference warnings.
 | `control_plane/` | The Elixir control plane so far: the calculation-graph calculation store in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 
 The calculation store's rules are a pure state machine that replays the traces of
-`models/calculation/calc_graph.qnt` step for step, against the real database as well;
-traces of the dispatch models are replayed through the real dispatcher;
-property tests check bundled operations against the same machine; and every
-database constraint names the model property, model type or spec construct it
-enforces (`docs/design/decisions.md`, D-072 to D-082). The tests use devenv's
+`models/calculation/calc_graph.qnt` step for step; traces of the dispatch models
+are replayed through the real dispatcher; property tests check bundled operations
+against the same machine. Database constraints cite the decisions that define
+them (`docs/design/decisions.md`, D-072 to D-082). The tests use devenv's
 PostgreSQL service, with its data under `.devenv/state/postgres`; the test
 script starts it, and stops it afterwards unless `devenv up` had it running.
 
@@ -173,6 +246,33 @@ roles (a control plane and a compute plane) and name the technology we chose
 for them. See [PORTING.md](PORTING.md) for the mapping and for what an
 implementation must guarantee.
 
+## What is checked, and how far
+
+- **Specs** are checked for well-formedness on every change (`allium check`:
+  structure, names, types). Nothing executes them.
+- **Models** are checked by random simulation in the gate: 20000 runs of up to 60
+  steps per property, on small instances (for example 5 calculation nodes, 2
+  workers, bundles of 2). Absence of a violation is evidence on that instance,
+  not a proof.
+- **Exhaustive checks** exist for three models only (`shared_inputs`,
+  `release_impact`, `scenario_register`), through Veil, and only when
+  `VERIDIAN_VEIL=1` is set. A pilot on `shared_inputs` explored 87,657 states with
+  no violation. They prove the property for that instance only.
+- **Conformance evidence** ties the code to the models: replay tests drive
+  recorded model traces through the real code for five of the models, and for
+  some of them mutant traces must diverge. Replay shows that the code follows the sampled
+  runs, not every behaviour a model allows. Trace validation (checking recorded
+  real runs against a model) and the contract checks on the code listed
+  [above](#how-specs-models-and-code-are-tied) are planned, not built.
+- **Golden vectors** (frozen inputs with outputs from an independent
+  implementation) cover the canonical form and hashes; pricing golden vectors are
+  produced but not yet accepted, and no pricing code exists to test.
+- **Not covered:** the Elixir and Julia code is not proven correct; liveness is
+  shown by example runs, not checked under fairness; time, versioning and
+  retention are abstracted in the models; numerics beyond golden points; governance
+  rules that exist only as prose are reviewed by people. What each model does
+  not cover is listed in `models/README.md`.
+
 ## Status and limits
 
 - The platform is being built against these specifications. Built so far: the
@@ -182,12 +282,19 @@ implementation must guarantee.
   identities and the front ends. No pricing or regulatory calculation is
   implemented, so the regulation chains above end at the specification for
   those.
-- The models are checked by random simulation. A model covers a small instance,
-  so absence of a violation is evidence, not proof. Exhaustive checking with
-  Apalache was tried and is not yet practical at useful depth
-  (`models/README.md`).
+- Apalache 0.63.0 is packaged in the Nix environment, and one bounded check was
+  recorded: a two-step check of one invariant on `host_supply` took 21 seconds
+  (`docs/design/spec-and-model-policy.md`, section 5). By hand on
+  `bundled_dispatch` at depth 10 it was too slow (investigated 2026-11-17,
+  `models/README.md`). It is not part of the default gate. TLC and inductive
+  invariant checks have not been tried.
+- Reported sensitivities are the regulation's prescribed shift-and-revalue
+  (bump-and-reprice) figures. Automatic differentiation is planned as an internal
+  reconciliation, not as the reported figure; no Julia package in the repository
+  depends on an AD library yet (`docs/design/decisions.md`, D-127).
 - The environment is declared in Nix, but the lock file that pins every input
-  is not published, so a fresh clone may resolve different versions.
+  (`devenv.lock`) is git-ignored and not published, so a fresh clone may resolve
+  different versions.
 - Throughput was measured on a shared laptop
   (`docs/design/local-measurements.md`): with bundles of 100, the whole calculation store
   path runs at about 1,200 to 1,400 nodes per second with durable commits (5,200

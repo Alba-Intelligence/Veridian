@@ -1,0 +1,22 @@
+{
+  "spec": "specs/calculation/02-calculation-graph.allium",
+  "model": "models/compute/calc_store_fence.qnt",
+  "instance": {"file": "models/compute/calc_store_fence.qnt", "module": "calc_store_fence"},
+  "observer": {"module": "calc_store_fence_transitions", "out": "models/generated/calc_store_fence_transitions.qnt"},
+  "statuses": {
+    "CalculationNode.status": {
+      "var": "status",
+      "var_type": "int -> CalcStoreSt",
+      "variant_type": "CalcStoreSt",
+      "variants": {"pending": "LPending", "computing": "LComputing", "complete": "LComplete", "failed": "LFailed"},
+      "none": {}
+    }
+  },
+  "graphs_not_observed": {
+    "CalculationRequest.status": "calc_store_fence models calculation store writes about calculation nodes only; it has no requests",
+    "PlannedStep.status": "calc_store_fence models calculation store writes about calculation nodes only; it has no planned steps"
+  },
+  "edges_not_reached": {
+    "CalculationNode.status: computing -> pending":"a counted crash write keeps the calculation node LComputing and requeues its work item (stAfter): ComputationCrashes then DispatchCalculationNode in one atomic write (plan 1.2)"
+  }
+}

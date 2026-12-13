@@ -1,0 +1,48 @@
+{
+  "spec": "specs/calculation/02-calculation-graph.allium",
+  "self_alias": "graph",
+  "model": "models/calculation/calc_graph.qnt",
+  "model_module": "calc_graph",
+  "statuses_from": "tools/contract_check/mappings/calc_graph.json",
+  "instance": {"file": "models/calculation/calc_graph_instances.qnt", "module": "calc_graph_fixed"},
+  "observer": {"module": "calc_graph_fixed_contracts_02", "out": "models/generated/calc_graph_fixed_contracts_02.qnt"},
+  "fields": {
+    "graph/PlannedStep.status": {"var": "stepSt", "status_graph": "PlannedStep.status"},
+    "graph/PlannedStep.request": {"quint": "{o}._1", "entity": "graph/CalculationRequest", "note": "a step id is (request, k)"},
+    "graph/PlannedStep.calculation_node": {"var": "stepCalcNode", "entity": "graph/CalculationNode", "none": "NO_CALC_NODE"},
+    "graph/PlannedStep.calc_id": {"dropped": "calc_graph keeps no calc_id per step: the step's calculation node (stepCalcNode) is its calc_id"},
+    "graph/PlannedStep.memo_hit": {"dropped": "calc_graph keeps memo hits as one global ghost (memoHit), not per step"},
+    "graph/PlannedStep.model": {"dropped": "calc_graph does not model model versions"},
+    "graph/PlannedStep.inputs": {"dropped": "calc_graph does not model input versions per step"},
+    "graph/PlannedStep.prerequisites": {"dropped": "calc_graph has the fixed A -> B dependency in idOf, no prerequisite set"},
+    "graph/CalculationRequest.status": {"var": "reqSt", "status_graph": "CalculationRequest.status"},
+    "graph/CalculationRequest.completed_at": {"dropped": "calc_graph has no time"},
+    "graph/CalculationRequest.failure_reason": {"dropped": "calc_graph holds no failure reasons"},
+    "graph/CalculationRequest.as_of": {"dropped": "calc_graph has no time (bitemporal resolution not modelled)"},
+    "graph/CalculationNode.status": {"var": "calcNodeSt", "status_graph": "CalculationNode.status"},
+    "graph/CalculationNode.reproducible": {"var": "reproducible"},
+    "graph/CalculationNode.payload": {"dropped": "calc_graph holds the payload as the calculation node's tier, not as a record (tier)"}
+  },
+  "params": {
+    "step": {"type": "(int, int)", "init": "(S3_NO_PARAM, S3_NO_PARAM)", "entity": "graph/PlannedStep"},
+    "request": {"type": "int", "init": "S3_NO_PARAM", "entity": "graph/CalculationRequest"}
+  },
+  "bindings": {
+    "bindNew": {"cases": [{"case": "new", "guard": "true", "rules": ["StepBindsToCalculationNode"], "args": {"step": "(r, k)"}}]},
+    "bindExisting": {"cases": [{"case": "existing", "guard": "true", "rules": ["StepBindsToCalculationNode"], "args": {"step": "(r, k)"}}]},
+    "stepDone": {"cases": [{"case": "done", "guard": "true", "rules": ["StepCompletesWithCalculationNode"], "args": {"step": "(r, k)"}}]},
+    "requestFail": {"cases": [{"case": "fail", "guard": "true", "rules": ["RequestFails"], "args": {"request": "r"}}]}
+  },
+  "unbound_tags": {
+    "submit: AcceptCalculationRequest": "outside the S3a scope (counted)",
+    "stepAbandon: StepFailsWithCalculationNode": "outside the S3a scope (counted)",
+    "requestFulfil: RequestCompletes": "outside the S3a scope (counted)",
+    "stepCancel: StepCancelledWithRequest": "outside the S3a scope (counted)"
+  },
+  "creations": {
+    "graph/CalculationNode": "bindNew creates it as NoCalcNode -> Pending at idOf(r, k); its calc_id (calc_id_of) is a black box, so the created object cannot be named (DP4)"
+  },
+  "emissions": {
+    "RematerialisationRequested": "a trigger for spec 02c (rematerialisation), outside this mapping"
+  }
+}

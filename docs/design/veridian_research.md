@@ -2,6 +2,8 @@
 
 # If you know the reference platform of a regulated financial institution, do you kno which Julia libraries exist to reimplement it?
 
+> Note (2026-12-13): this is the research of 2026-11, kept as written. The later decisions on the relation of specs and models (structure in Allium, behaviour in Quint, the assurance chain: "conformance evidence, never a proof of the code") and on AD are in `docs/design/structure-and-behaviour-single-sourcing.md` (D-127) and `docs/design/spec-and-model-policy.md` section 11. Where they differ from this text, they govern.
+
 Yes. **the reference platform is not one library but a regulated financial institution’s proprietary, cross-asset trading/risk/analytics platform**: a distributed object data store, calculation/risk engine, grid scheduler, messaging layer, tables, workflow, and desktop applications. There is no single Julia package that reimplements it; you would assemble a Julia stack, and the hardest parts—object graph, distributed compute, production controls—would largely be custom.[^1_1][^1_2][^1_3]
 
 ## reference-platform-to-Julia map
@@ -177,7 +179,7 @@ Do **not** make Elixir the primary store for large numerical arrays. Keep ETS/Ca
 - **`Dagger.jl`** — task-graph execution; a natural fit for dependency-aware calculations.
 - **`Arrow.jl`** — zero-copy-friendly columnar interchange and IPC with Elixir or other services.[^2_8][^2_9]
 - **`QuantLib.jl`**, `FinancialDerivatives.jl`, `Ito.jl` — pricing/model starting points.
-- **`ForwardDiff.jl` / `FiniteDiff.jl`** — sensitivities and calibration.
+- **`ForwardDiff.jl` / `FiniteDiff.jl`** — calibration, and internal checks of sensitivities. Reported sensitivities are prescribed bump-and-reprice figures (D-036); AD is never the reported number (D-127 part 4, which amends D-032).
 - **`JLD2.jl`** — convenient Julia-native persistence, though less interoperable than Arrow/Parquet.
 - **`PackageCompiler.jl`** — build Julia into a standalone executable or sysimage so deployment does not depend on a full Julia development environment.
 

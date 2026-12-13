@@ -1,20 +1,75 @@
 # From regulation to test
 
-Goal: point at a part of a regulation and see how it flows through the system.
+Goal: point at a part of a regulation and see how it flows through the system,
+and say exactly what evidence supports each step.
+
+Updated 2026-12-13 for D-127. Status words: IMPLEMENTED, PARTLY, SPIKE,
+PLANNED. Anything not
+marked IMPLEMENTED in the text below is not built.
+
+## The chain, and what the claim is
 
 ```
-regulation  ->  spec (Allium)  ->  model (Quint)  ->  replay tests  ->  code
-                      \________________ direct tests ______________/
+regulation clause
+   -> requirement           reg tag in a spec             IMPLEMENTED (traceability)
+   -> spec (Allium)        structure and rules            reviewed by people; allium check
+   -> model (Quint)        behaviour of a protocol        simulation; exhaustive on 3 models (opt-in)
+   -> conformance evidence replay tests                   IMPLEMENTED for 5 models
+                           obligation tests               PARTLY (2 generated tests)
+                           runtime monitors               PLANNED
+                           trace validation              PLANNED
+   -> code
 ```
+
+Two sources of truth, one per kind of fact (D-127 part 1):
+
+| Kind of fact | Defined once in | Derived or checked by |
+|---|---|---|
+| Structure: entities, fields, status values, relations, the words that name them | the Allium spec | a Quint type module generated from it. SPIKE: `tools/entity_gen/` is not run by the gate, and `models/entities.qnt` is still written by hand |
+| Behaviour: actions, interleavings, failures, safety and progress properties | the Quint model, where a model exists | the spec carries `-- model:` tags; `models/trace_check.sh` checks names on both sides |
+| A rule no model covers | the Allium spec | tests written from its obligations (`allium plan`) |
+
+The tests the code must meet come from three places:
+
+1. **Quint traces (replay).** `quint run --mbt` writes traces
+   (`docs/design/spec-and-model-policy.md` section 7). A hand-written adapter
+   per model replays each step through the real Elixir code and compares the
+   state. IMPLEMENTED for five models: `bundled_dispatch`, `calc_graph`,
+   `dispatch_calc_store`, `calc_store_fence`, `host_supply`
+   (`control_plane/test/veridian/*_replay_test.exs`). Creating the test cases
+   from the traces themselves is PLANNED (D-127 part 6).
+2. **Allium obligations.** `allium plan` gives one obligation per `requires`
+   clause and per rule. Two generated tests carry a `# obligation: <id>` tag
+   (`control_plane/test/veridian/calc_store_fence_test.exs`). Generating
+   StreamData properties from obligations, with boundary-biased inputs, and a
+   gate step that counts covered obligations are PLANNED (D-127 stage 0).
+3. **Runtime monitors.** The model's invariants, asserted over the real state
+   during tests. PLANNED (D-127 part 6). Trace validation, the reverse of
+   replay (real-run events checked against the model's step relation), is
+   PLANNED too.
+
+**The claim, in plain words.** The platform offers a checked model plus
+conformance evidence for the code. It is not a proof that the Elixir or Julia
+code is correct (D-127 part 5). A model check covers a small instance
+(`docs/design/spec-and-model-policy.md` section 5: 5 calculation nodes, 2
+workers, bundle size 2). By default it is random simulation of 20,000 runs per
+property, so absence of a violation is evidence, not proof. Conformance
+evidence shows that the code can follow the sampled model runs, not every
+behaviour the model allows. Whether a figure complies with a regulation is for
+the bank to decide. The top-level `README.md` (section "What is checked, and
+how far") gives the status and open gaps of each link.
+
+## The tags
 
 The chain is **derived from tags in the sources**, not kept in a separate table
-that could drift (D-084). Three kinds of tag exist:
+that could drift (D-084). The tags a spec or model carries:
 
 | Tag | Where | Says | Checked by |
 |---|---|---|---|
 | `-- reg: <id>` | in a spec rule, invariant or `@invariant` | this construct is what the cited part of the regulation becomes | `tools/reg-trace.sh --check` |
 | `-- model:` / `// spec:` | spec and model, both sides | this construct is modelled by that action or value | `models/trace_check.sh` (D-055) |
 | `-- test: <path>` | in a spec construct no model covers | this test file checks it directly | `tools/reg-trace.sh --check` |
+| `# obligation: <id>` | in a test file (not in a spec) | this test covers that `allium plan` obligation | PLANNED: a gate count; two tags exist today |
 
 A replay test is linked to its model by naming it (`graph_replay_test.exs`
 names `calc_graph`; `calc_store_replay_test.exs` carries a `# model: calc_graph`
@@ -31,20 +86,18 @@ Nothing quotes the regulation. Paragraph numbers repeat across chapters of the
 Basel Framework (`CRE21.16` is not `MAR21.16`), so the chapter is part of the
 prefix.
 
-**Checked against the source.** The `MAR21` tags were read against the Basel
-Framework as published on 21 November 2026 (the single document of 1,429
-pages that the BIS site serves for all chapters; the copy used is in
-`docs/regulatory/`, not published). MAR21.19 to 21.24 define the delta
-sensitivities (GIRR, CSR, equity, commodity, FX) by their prescribed shift, and
-MAR21.25 the vega sensitivity, as `PrescribedShifts` says. MAR21.17 requires
-sensitivities from the independent risk control unit's pricing models, and the
-FAQ printed under MAR21.16 answers that alternative formulations are acceptable
-if shown to the supervisor to be very close, which is what the invariant
-states. That reading is the one a reviewer should repeat; the tool cannot.
+**Not yet checked against the primary text.** The `MAR21` tags are not verified
+against the Basel Framework in this repository: `docs/regulatory/` holds EU
+texts and extracts, but no BCBS MAR21 text (D-127 part 4 records the same gap
+for the shift sizes in spec 11, `PrescribedShifts`). A reviewer must read the
+primary text before relying on a MAR21 link.
 
 ## Worked example: a principle, with its chain and its gap
 
-The output below is pasted from the tool, not abbreviated.
+The output below is pasted from the tool as it stood on 2026-11-21. It is a
+dated record. Tags have since been added in spec 02 (`-- reg: BCBS239.P3` at
+lines 57, 62 and 68), so the tool now shows more evidence for principle 3
+than this output does. Run the tool for the current output.
 
 ```
 $ tools/reg-trace.sh BCBS239.P3
@@ -110,11 +163,11 @@ SPEC        none: no spec construct cites MAR21.30
 
 The shifts for delta sensitivities exist as a specification and nothing below
 it: no model (not a protocol that fails by interleaving, so none is planned,
-policy section 1), and no code or test yet, because the FRTB calculations are
-not implemented. A reader sees that at once. The second query shows the other
-kind of gap: the paragraph is tied to no spec construct, which may mean it is
-out of scope (D-002) or simply not yet traced. The tool cannot tell which; a
-person decides.
+policy section 1), and no code or test yet, because no FRTB calculation is
+implemented (top-level `README.md`, "Status and limits"). A reader sees that at once.
+The second query shows the other kind of gap: the paragraph is tied to no spec
+construct, which may mean it is out of scope (D-002) or simply not yet traced.
+The tool cannot tell which; a person decides.
 
 ## What the chain does not show
 
@@ -124,13 +177,19 @@ person decides.
 - **Whether the test checks the property.** A test is listed because a tag or a
   name says so. Whether its assertions bear on the rule is again a review item.
   Today the link is to a file, not to a test case or assertion.
+- **Whether the code is correct.** A link is conformance evidence on the cases
+  run. It is never a proof of the code (D-127 part 5).
 - **Name joins miss things.** A replay test that does not name its model is
   invisible to the join until it carries a `# model:` comment (this happened
   with `calc_store_replay_test.exs`). `--check` verifies that what is tagged
   exists; it does not find what should have been tagged.
-- **Coverage is thin.** Seven tags exist: principle 3 on
-  three constructs, and paragraphs 16 and 19 to 25 of MAR21. Every other part of every regulation answers "no spec construct cites
-  it", which is not the same as "not covered".
+- **Coverage is thin.** `-- reg:` tags appear in specs 02, 02b, 11, 28, 28b and
+  29 (a search on 2026-12-13, capped at 20 hits, so not a count).
+  The top-level `README.md` ("From regulation to test") gives a count; it was
+  not recounted here.
+  The MAR21 tags cover paragraphs 16, 17, 19 to 24 and 25. Every other part of
+  every regulation answers "no spec construct cites it", which is not the same
+  as "not covered".
 
 ## Using it
 
@@ -140,9 +199,10 @@ tools/reg-trace.sh --list     every identifier some spec cites, with its constru
 tools/reg-trace.sh --check    fail if a tag names a missing source, test or model element
 ```
 
-`--check` runs in the gate (`veridian-spec-check`), so a tag that names a
-missing source, test or model element fails the commit. It cannot flag a
-construct that should have a tag and has none.
+`--check` runs in the gate (`veridian-spec-check`, `spec-check.nix`), so a tag
+that names a missing source, test or model element fails the gate, and the
+gate must pass before a commit that touches `specs/` or `models/`. It cannot
+flag a construct that should have a tag and has none.
 
 To trace a new rule: add `-- reg: <id>` inside the construct (and a
 `-- test:` line if no model covers it), add the prefix to
@@ -159,6 +219,7 @@ To trace a new rule: add `-- reg: <id>` inside the construct (and a
    paragraph-level links into the official text.
 4. Where the platform has code for a regulatory formula, golden vectors
    from the regulation, so the last link is a number a reader can recompute.
+   Regulator worked examples as golden vectors are PLANNED (D-127 part 5).
 5. Rights: which regulators' texts may be reproduced beside the trace is a
    separate decision (the licence of `docs/regulatory`), and the current design
    avoids needing it.

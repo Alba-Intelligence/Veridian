@@ -11,9 +11,9 @@ stem is the file name without the directory and is unique. `entities.qnt` and
 this README stay at the root. Imports between models use the relative path
 (`from "../entities"` from a group directory).
 
-## Shared entities (`entities.qnt`, D-117)
+## Shared entities (`entities.qnt`, D-117; generated projection, D-127)
 
-`entities.qnt` holds the entity types (ids are `int` aliases; workers and users
+Today `entities.qnt` is written by hand. It holds the entity types (ids are `int` aliases; workers and users
 are `str`), the sentinels, the shared `Life` enum and the universe builders. An
 alias erases to its base type in ITF traces, so the traces do not change.
 Each model imports it and exports it: `import entities.* from "../entities"`,
@@ -28,6 +28,32 @@ The gate is in `spec-check.nix` (`veridian-quint-check`): no `const` in
 `entities_migrated` imports it and declares each registered universe it has as
 `NAME: Set[Type]`. Instance, scenario and timing files import entities through
 their model.
+
+D-127 (`docs/design/structure-and-behaviour-single-sourcing.md`;
+`docs/design/spec-and-model-policy.md` section 11, accepted 2026-12-13) makes the
+Allium spec the source of structure: entities, fields, status values and relations
+are written once, in Allium. The Quint types are meant to be a generated
+projection of them: ids as bounded ints, fields the protocol does not read
+dropped, and each drop declared with a reason in a mapping file. That is not in
+use yet. The generator is a spike (`tools/entity_gen/`; see `tools/README.md`),
+`veridian-spec-check` does not run it, and `entities.qnt` stays hand-written until
+the generator is wired into the gate. The spike's output for spec 02 is
+`models/generated/calculation_graph_types.qnt`. No model imports it yet.
+
+## How a model relates to its Allium spec (D-127)
+
+- Behaviour is written here: the actions, interleavings, fault rules and safety
+  and progress properties of a modelled protocol. For the behaviour a model covers,
+  the model is authoritative (`docs/design/spec-and-model-policy.md` section 2).
+- The spec keeps a short domain paragraph for reviewers who do not read Quint, and
+  `-- model:` tags that name the elements below. Each element here carries a
+  matching `// spec:` tag (policy section 3). `models/trace_check.sh` checks that the
+  tags pair up by name; it does not compare meaning.
+- Structure (the entity types) comes from the spec, not from this README; see
+  "Shared entities" above.
+- A rule that no model covers stays in the spec, tested through propagate
+  obligations (policy section 10).
+- The workflow for a protocol that gets a model is in policy section 11.
 
 ## Ordinals are 0-based (D-121, amended)
 
@@ -196,8 +222,8 @@ behind it is in `docs/design/spec-and-model-policy.md`, section 9.
 
 Run with `devenv shell -- veridian-quint-check` (random simulation, offline;
 `VERIDIAN_QUINT_RUNS` sets the runs per check, default 20000). The simulator
-samples runs; it does not prove anything. Exhaustive checking (`quint verify`)
-needs Apalache; see "Exhaustive checking with Apalache" below.
+samples runs; it does not prove anything. `quint verify` is not part of the gate;
+see "Exhaustive checking (status)" below.
 
 Size: 5 calculation nodes, 2 workers, bundle size 2, 2 crashes per calculation node, at most 2 faults
 per run. Not modelled: priorities, builds, memo hits, time, backpressure, host
@@ -228,44 +254,58 @@ a lost worker's reported-but-uncommitted work items are crashed like the held on
 lost worker is ignored). `dispatch_mutant_no_reap` is the old behaviour kept as
 a negative control: the gate requires it to violate `noOrphanedReport`.
 
-## Exhaustive checking with Apalache (investigated 2026-11-17)
+## Exhaustive checking (status)
 
-User, 2026-11-21: when the time comes, Apalache is available as a flake at
-https://github.com/apalache-mc/apalache/. The investigation below found the
-flake exposed only a build shell. Rechecked 2026-11-22 with `nix flake show`:
-unchanged, the only output is `packages.<system>.dev-shell`, with no `apalache`
-package or app. So the flake does not yet give a ready binary; pin it in the
-lock, and check again, before relying on it. `devenv.lock` is gitignored
-(D-059), so a pin would need that decision revisited.
+The default gate checks by random simulation (`quint run`) and runs the scenarios
+(`quint test`). It calls `quint verify` only for the Veil set, and only when
+`VERIDIAN_VEIL=1` is set (below). A `quint verify` result holds for the instance it
+was run on, and not beyond it.
 
-- **Packaging.** nixpkgs has no Apalache package. The repository's `flake.nix`
-  (github:apalache-mc/apalache) exposes only a development shell for building
-  Apalache (`devShell` and `packages.<system>.dev-shell`), not an Apalache
-  package. The project publishes a prebuilt `apalache-<version>.tgz` (a JVM
-  application, about 190 MB) and a `sha256sum.txt` on each release.
-- **How Quint uses it.** Quint 0.33.1 wants Apalache 0.62.4. If
-  `$QUINT_HOME/apalache-dist-0.62.4/apalache/bin/apalache-mc` is missing it
-  downloads and unpacks the release itself, with no hash check; `QUINT_HOME`
-  defaults to `~/.quint`. A JDK 17 or later is needed (nixpkgs `jdk17_headless`
-  works).
-- **A reproducible install, if wanted.** Fetch the release with Nix `fetchurl`
-  pinned to the hash (0.62.4 `.tgz`:
-  `b781b53bba32fac14ac2e02b0332e1dc2edc64cb7b850c0608d8142cc7aa2ef4`, equal to
-  the value in the release's `sha256sum.txt`; both come from the same host, so
-  this checks integrity, not authenticity), unpack it into a project directory
-  laid out as above, and set `QUINT_HOME` to it in devenv. Not done: nothing
-  is added to `devenv.nix` or the gate.
-- **Tried once, in a scratch `QUINT_HOME` (measured with Syncthing running).**
-  `quint verify models/compute/bundled_dispatch.qnt --main=dispatch --invariant=safety
-  --max-steps=10` works, but the cost grows with depth: after about 13 minutes
-  it had checked states 0 to 7 and was part way through state 8, and each
-  state took longer than the one before (seconds at first, minutes at state 8).
-  It was stopped at that point. A complete run of this model needs 16 or more
-  steps, so exhaustive checking of this size at useful depth is not practical.
-- **What would make it practical.** A smaller instance for `verify` only (for
-  example 3 calculation nodes and one worker), bounded depth, and keeping the 5-node
-  instance for simulation. Not tried. Until then the models are checked by
-  simulation, as stated in the policy.
+**Apalache: packaged, not in the gate.** `nix/apalache.nix` builds Apalache 0.63.0
+from the upstream release zip, pinned by hash, with a JDK on its path (D-125).
+`devenv.nix` adds the package to the shell (lines 11 and 45). Two versions are in
+play and the choice is open: Quint 0.33.1 asks for Apalache 0.62.4, and when its
+own copy under `$QUINT_HOME` (default `~/.quint`) is missing it downloads that
+release with no hash check. Which copy a `quint verify` run inside devenv uses has
+not been checked. Recorded runs:
+
+- 2026-11-17, `quint verify models/compute/bundled_dispatch.qnt --main=dispatch
+  --invariant=safety --max-steps=10`, in a scratch `QUINT_HOME`, with Syncthing
+  running, using Apalache as Quint downloaded it (0.62.4 is the version Quint asks
+  for; the run's version was not logged). It works, but the cost grows with depth:
+  after about 13 minutes it had checked states 0 to 7 and was part way through
+  state 8, each state slower than the last. Stopped there. A complete run of this
+  model needs 16 or more steps, so exhaustive checking of this instance at useful
+  depth is not practical.
+- 2026-12-10 (`docs/design/open-tasks.md`, under "Shared entities (D-117) done;
+  open points"): `quint verify` with Apalache 0.63.0 on `host_supply` with the id
+  aliases, `--invariant=withinArray --max-steps=2`, 21 s. Deeper bounds are not
+  recorded.
+
+Not tried: a smaller instance for `verify` only (for example 3 calculation nodes
+and one worker) at bounded depth; the TLC backend; `--inductive-invariant`.
+
+**Veil: opt-in, `VERIDIAN_VEIL=1`.** The gate then checks the safety property of
+`shared_inputs`, `release_impact` and `scenario_register` exhaustively with
+`quint verify --backend veil` on their instances (`spec-check.nix`, D-125). It needs
+`veridian-lean-build` (`nix/veil.nix`) to have built the Lean side first. A failure
+to give a verdict fails the gate; there is no fallback to simulation. Recorded
+(2026-12-12, `docs/design/veil-spike.md`):
+
+- `shared_inputs`: 87,657 states, no violation; 13 s for a repeated identical check
+  once compiled. Its two mutants each gave a counterexample in 46 s.
+- `release_impact`: 3,145 states, no violation (381 s on the first run).
+- `scenario_register`: 14,553 states, no violation (54 s).
+- Gate with the flag: 2778 s and 2188 s (first and second run, 2026-12-13), against
+  1083 s without it (2026-12-12). The flag stays off by default; use it for
+  exhaustive evidence before a release, not for speed.
+- Refused or not finished: `host_supply` and `bundled_dispatch` are refused
+  (assignments that read each other through a helper definition);
+  `calc_graph_instances` ran 29 minutes at 9.8 GB without finishing;
+  `calc_store_fence`, `release_gate` and `ephemeral_tier` stopped at the 20-minute
+  cap; `pnl_explain` failed to elaborate.
+
+TLC and `--inductive-invariant` are untried.
 
 ## `release_gate.qnt`: the production release gate (specs 05, 21)
 

@@ -46,6 +46,15 @@ Devops readers must be taught these; the words are not bent for them.
 | **restatement** | A corrected re-run replacing the P&L of a day and the next; not a correction of published accounts. |
 | first(d) | Day 1 has no prior run, so its P&L is Unavailable. |
 
+### Sensitivities and golden vectors (D-127)
+
+| Term | Reviewer | Meaning |
+|---|---|---|
+| bump-and-reprice | quant | A sensitivity computed as the change in value under a prescribed shift of one risk factor (finite difference). The reported regulatory sensitivities are of this kind (D-036). |
+| automatic differentiation (AD) | quant, engineering | Derivatives computed by the program transformation of the pricing code (forward or reverse mode). Internal only: reconciled to bump-and-reprice within a stated tolerance, never the reported figure. |
+| complex-step derivative | quant | f'(x) ≈ Im f(x + ih)/h; no subtractive cancellation. A check on AD and on bumps. |
+| golden vector | quant, engineering | A frozen input with its expected output from an independent implementation, for example the QuantLib outputs in `golden/quantlib/` or the canonical-form vectors (D-075). |
+
 ## B. Devops, SRE and distributed-systems reviewers
 
 Concepts they own: hosts, queues, retries, caches, leases, allocations. Finance
@@ -167,3 +176,22 @@ are those of control frameworks.
 | scenario / `*Test` | A scripted run with expected values at fixed points. |
 | **ordinal (0-based)** | A rank, sequence number or entity id counted from 0: the first is 0. Every id universe in `models/` is 0-based (`idsOf`); "none" is a named negative constant (`NO_HOST`, `NO_KEY`, ...), never 0 (D-121). Not "index" or "position" where an ordinal is meant. |
 | gate (CI) | `devenv shell -- veridian-spec-check`, which must pass before a commit touching `specs/` or `models/`. |
+
+### Single sourcing and assurance (D-127)
+
+| Term | Reviewer | Meaning |
+|---|---|---|
+| structure | engineering, domain | Entities, their fields, status values (enums), relations between entities, and the vocabulary that names them. Defined once, in Allium (D-127 part 1). |
+| behaviour | engineering | Actions, guards and effects, interleavings, fault rules, safety and progress properties. Defined once, in Quint where a model exists (D-127 part 1). |
+| single source of truth | engineering | Each fact is written in exactly one file; every other copy is generated from it and checked for staleness. |
+| projection (of an entity) | engineering | The Quint type derived from an Allium entity: ids as bounded integers, fields the protocol does not read dropped, by a declared mapping. `models/entities.qnt` is still hand-written (policy section 11). |
+| model | engineering | A Quint state machine in `models/` (policy section 1). |
+| spec | all | An Allium file in `specs/`. |
+| obligation | engineering | One test obligation produced by `allium plan`, one per `requires` clause and per rule (policy section 10). |
+| conformance evidence | engineering, audit | Tests that show the Elixir or Julia code follows a model or spec on the cases run. Not a proof of the code. |
+| trace replay | engineering | A model trace driven through the real code by an adapter (policy section 7). |
+| trace validation | engineering | The reverse of replay: events recorded from a real run are checked against the model's step relation. Planned, not built (D-127 part 6). |
+| runtime monitor | engineering | A model invariant evaluated as an assertion over the projected real state during a test run. Planned, not built (D-127 part 6). |
+| exhaustive check | engineering | Every reachable state of a bounded instance visited (TLC, Apalache, Veil), as opposed to random simulation. Not in the default gate (policy section 5). |
+| inductive invariant | engineering | An invariant that holds initially and is preserved by every step; proves safety for all depths of the instance. Not yet tried in this repository (D-127 section 1.1). |
+| canonical encoding | engineering | One byte string per value, so equal values hash equal across implementations. `VeridianCanonical` (`sha256_v1`, D-075). |

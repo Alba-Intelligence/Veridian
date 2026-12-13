@@ -1,0 +1,37 @@
+{
+  "spec": "specs/calculation/02-calculation-graph.allium",
+  "model": "models/calculation/calc_graph.qnt",
+  "instance": {"file": "models/calculation/calc_graph_instances.qnt", "module": "calc_graph_fixed"},
+  "observer": {"module": "calc_graph_fixed_transitions", "out": "models/generated/calc_graph_fixed_transitions.qnt"},
+  "statuses": {
+    "CalculationRequest.status": {
+      "var": "reqSt",
+      "var_type": "int -> ReqSt",
+      "variant_type": "ReqSt",
+      "variants": {"open": "Open", "fulfilled": "Fulfilled", "unfulfilled": "Unfulfilled"},
+      "none": {
+        "NoReq": {"creation": ["open"], "reason": "no request yet (named negative constant, D-121); submit creates the request open (AcceptCalculationRequest)"}
+      }
+    },
+    "PlannedStep.status": {
+      "var": "stepSt",
+      "var_type": "(int, int) -> StepSt",
+      "variant_type": "StepSt",
+      "variants": {"waiting": "Waiting", "running": "Running", "done": "Done", "abandoned": "Abandoned", "cancelled": "Cancelled"},
+      "none": {
+        "NoStep": {"creation": ["waiting"], "reason": "no step yet (named negative constant, D-121); submit creates both evaluation steps waiting (planning is not modelled)"}
+      }
+    },
+    "CalculationNode.status": {
+      "var": "calcNodeSt",
+      "var_type": "int -> CalcNodeSt",
+      "variant_type": "CalcNodeSt",
+      "variants": {"pending": "Pending", "computing": "Computing", "complete": "Complete", "failed": "Failed"},
+      "none": {
+        "NoCalcNode": {"creation": ["pending"], "reason": "no calculation node for this calc_id yet (named negative constant, D-121); bindNew creates it pending (StepBindsToCalculationNode)"}
+      }
+    }
+  },
+  "graphs_not_observed": {},
+  "edges_not_reached": {}
+}

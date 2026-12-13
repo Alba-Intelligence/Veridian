@@ -32,6 +32,8 @@ Fits: 02e shared inputs (the bumped curves are computed once, stage 1, and share
 all positions), 03 run instants (Julia), 06 schedules, deadlines and escalation,
 05 releases and review, 24 impact.
 
+D-127: the 06 schedule definition goes to Allium entities; the run and deadline protocol goes to the planned 06 model (D-127 section 3, parts 1 and 2).
+
 ## 0-based ordinals: state it, enforce it (D-121, user 2026-12-11)
 
 Planned after the restructure lands; one small increment, cheap steps first.
@@ -72,6 +74,8 @@ Elixir side has review only (no gate).
    model id 0 maps to the first real entity created.
 First check which ordinals really cross the wire (the Julia scan so far covered
 19 of 34 files and found none; `worker-wire.md` mentions none).
+
+D-127: generated Quint id universes must be 0-based and covered by the ordinal lint (D-127 section 3, part 1, projection).
 
 ## Vocabulary rename of core concepts (D-123, user 2026-12-11)
 
@@ -133,10 +137,12 @@ Bring files into range together with the reorganisation task below, merging
 small files by subject. Do not pad a file, or join unrelated subjects, to reach
 the lower bound. New material goes into a new file rather than pushing one over.
 
+D-127: modelled protocols' Allium text shrinks (D-127 section 3, part 2), so splitting those specs is wasted. Split the models first, since the generator emits their types; split only non-modelled specs.
+
 ## Alloy 6 trial on separation of duties (marked 2026-11-28)
 
 A time-boxed trial of Alloy 6 as an addition to Allium and Quint, not a
-replacement. Not started; no decision to adopt (D-087 stands).
+replacement. Not started; no decision to adopt (D-087 stands). Parked by D-127 (revisit condition in the design document, alternative 3).
 
 Scope: one Alloy model of users, service identity ownership, role grants and the
 four-eyes rules (specs 04, 04b and the approval rules of 05, 06b, 13, 21, 29b,
@@ -328,6 +334,7 @@ Open:
   application passes none, so recovered nodes wait in `needs_recipe`, computing
   with no work item, until enqueued again, and nothing in `lib/` does that. Needs the
   planner's recipe.
+  D-127: BLOCKED-BY the planner (3b); D-127 does not unblock it.
 - A node answered `{:retrying, _}` by enqueue (D-105) is held in memory: if the
   write had not committed and the control plane restarts, the node stays pending
   and nothing dispatches it. Same class as `held_back` below.
@@ -339,6 +346,8 @@ Open:
   with the shared `test/support/timer_contract.ex`; it catches the mutant "start
   timer armed while a work item runs" (checked by a temporary edit, then reverted).
 - `allium check` warnings: see "Review the Allium diagnostics" below.
+
+D-127: this model is the target of D-127 stage 2 (TLC and inductive invariant) and stage 3 (trace validation); settle its open behaviour first.
 
 ## Arrow results (D-100, after increment 5)
 
@@ -409,6 +418,8 @@ count for negative controls (they stop at the first violation), a fast tier befo
 commits, a content-hash cache; (4) a gate stage `veridian-veil-check`, run before
 merges, not on every commit (first compile of a changed spec is about 8 minutes).
 
+D-127: item (1) waits for the stage 2 measurements (TLC and inductive spike, D-127 section 5); item (2) is settled by stage 2 (policy sections 5 and 8 rewritten from results); item (3) feeds the gate-cost argument of D-127 section 4, alternative 6 (commits f76d23a, 44fa521 and 00796a5 cover part of it; not verified in code).
+
 ## Work package 6 (host_supply replay) done; open points (2026-12-10)
 
 - Replay (`host_supply_replay_test.exs`, adapter `host_supply_adapter.ex`) runs 20
@@ -434,7 +445,8 @@ merges, not on every commit (first compile of a changed spec is about 8 minutes)
 - `quint verify` (Apalache 0.63.0, command `apalache`) works on host_supply with
   the id aliases (`--invariant=withinArray --max-steps=2`, 21 s). Not in the gate;
   consider a bounded Apalache check of the key safety properties.
-- Regenerated random traces expose old model gaps (F-086): after any model change,
+  D-127: belongs in D-127 stage 2 (exhaustive spike, section 5), not as a separate gate step.
+- Regenerated random traces expose old model gaps: after any model change,
   read replay diffs before blaming the code.
 
 ## Grace period (D-116) built; gaps (2026-12-10)
@@ -509,6 +521,8 @@ Starting plan, to be checked before building:
   Mermaid version and which renderers (GitHub included) support swimlanes, and
   how large a diagram can be before it must be split.
 
+D-127: state diagrams still come from Allium status enums; transitions of modelled protocols move to Quint (D-127 section 3, part 1), so the sources change. Depends on the Allium diagnostics item below.
+
 ## Review the Allium diagnostics: CRITICAL (user, 2026-12-08)
 
 **Requirement (user, 2026-12-08): `allium check` must be completely clean.**
@@ -574,4 +588,46 @@ Decided (user, 2026-11-21): the app is a read model, not editable; the tags in
 the repository stay authoritative. `reg-trace.sh --check` is in `veridian-spec-check`. Also open: extract paragraph lists of each
 regulation (ids and titles only) so the app can show coverage; tags across
 specs 11, 19, 19c, 22. Not started.
+
+## D-127 follow-up tasks
+
+Tasks created by the D-127 decision (`docs/design/structure-and-behaviour-single-sourcing.md`). Stages are its section 5; "part" means its section 3. None started.
+
+NEXT PRIORITIES (owner, 2026-12-13: "Plan de-risking spikes for steps 2, 3 and 4 as a matter of next priorities"). Plan: `docs/design/contract-compiler-spikes.md` (planned, not run). Ladder steps are section 11.2 of the D-127 document. Recommended order: S2, then S4, then S3; S2 and the S4 front end may run in parallel. None needs the TLC spike (blocked); only the "exhaustive on the instance" strength does.
+
+- Spike S2, status transitions (ladder step 2): an observer module generated from `allium model` `transition_graphs` and a status mapping checks every status change of `calc_graph` and `calc_store_fence` against spec 02's graph, in simulation and on the committed ITF fixtures; reports which edges each model reaches; five negative controls. Depends on: the step 1 mapping format (`tools/entity_gen`). Not on the expression compiler or stage 0.
+- Spike S4, invariants to Quint `val`s (ladder step 4): builds the shared front end (multi-file Allium loader, symbol table, repair of the division parse artefact of `alias/fn()`, Quint emitter); compiles the 5 invariants of 02b; equivalence with the hand-written `val`s; vacuity detection (`OneCalcNodePerCalcId`); waivers. Depends on: the step 1 mapping format; S2's observer module if the `val`s go there. Not on stage 0.
+- Spike S3, rule contracts to pre- and post-checks (ladder step 3), Quint and Elixir back ends: two-state `ensures`, rule bindings (sequences and conditional bindings, as fence's count write and `retry` need), differential check of the two back ends on the 20 fence fixtures; five negative controls including the existing `calc_store_fence_mutant_no_fence`. Depends on: S2; the S4 front end; owner answers to decision points 0 to 4 of the plan.
+- Owner decision points of the plan (section 6): rule bindings, transition coverage per model or over all models, frame, projection gaps, black boxes and time, library home, vacuous invariants, order against stage 0, the parse artefact. Depends on: none; points 0 to 4 are needed before S3.
+
+- Structure generator: generate Quint types from Allium entities; spike on the 02b entities. Stage: part 1; spike after stage 0. Depends on: stage 0.
+- Projection mapping per entity (kept, renamed, dropped with a reason), and a negative control that fails on a silent drop. Stage: part 1, mandatory (section 7, risk 4). Depends on: the structure generator.
+- Regenerate and diff the generated Quint types in `veridian-spec-check`. Stage: part 1. Depends on: the structure generator.
+- Generated names replace abbreviations (`AState`, `Pres`, `LSt`); traces, fixtures and pinned seeds change; migrate model by model. Stage: part 1, section 7 risk 2. Depends on: generated types; seed handling of D-125.
+- Allium-to-Quint translation of guards and effects: spike only. Stage: spikes after stage 0 (open item 3). Depends on: stage 0.
+- Semantic tag check: each tagged Allium invariant maps to a Quint `val` or a waiver, with a negative control. Stage: part 6. Depends on: none.
+- Covered-by-nothing list per spec (no model tag, no obligation test, no golden vector). Stage: open item 2. Depends on: none.
+- Shrink Allium rule text of modelled protocols to a domain paragraph and model pointers. Stage: part 2, step 3; open item 4. Depends on: user answer Q2.
+- Update policy sections 1, 5, 6 and 8 after the owner confirms D-127. Stage: section 8. Depends on: owner confirmation; the decision entry below.
+- Paste the D-127 entry into `docs/design/decisions.md` (it ends at D-126). Stage: section 9. Depends on: none.
+- Trace validation: check events recorded from real runs against the model's step relation, first on `dispatch_calc_store`. Stage: 3 (part 6). Depends on: stage 2.
+- Runtime monitors: model invariants as assertions over the projected real state in integration, property and chaos tests. Stage: 3 (part 6). Depends on: stage 2; the adapter race (intermittent `HostSupplyReplayTest` and `PortTest` failures) fixed first.
+- Exhaustive spike: TLC and `--inductive-invariant` on `calc_store_fence` and `dispatch_calc_store`, compared with Veil. Stage: 2. Depends on: stage 0; D-125 open sizes and caching are part of it.
+- Canonical key encoding: keep `sha256_v1`, or add RFC 8949 or RFC 8785 as a new scheme (D-041), with cross-language vectors. Stage: 1. Depends on: user answer Q7.
+- Coverage gate for obligations: `# obligation:` tags on the StreamData tests, coverage as a gate step with a negative control (closes the gap of the 15 of 43 spec 02b obligations with no test). Stage: 0. Depends on: none.
+- Numerical robustness: BigFloat reference for one formula chain, IntervalArithmetic.jl bounds, metamorphic properties. Stage: 4. Depends on: the primary MAR21 text (not in the repo; D-039).
+- AD reconciliation spec: tolerance, non-differentiable cases, the four checks. Stage: 4, part 4. Depends on: user answer Q11; the primary MAR21 text (D-039).
+- Optional Lean file on FRTB aggregation over the reals. Stage: 5, part 7. Depends on: the owner asking for it.
+- Elixir mutation testing. Stage: open item 5. Depends on: a tool choice; tool maturity uncertain.
+
+Added by D-128 (owner answers, 2026-12-13):
+
+- Structure generators in check mode first: compare the Allium structure data (`allium model` JSON) with the Ash and Julia types, then generate Quint types, Elixir types or an Ash check, Julia structs with JSON schema, and status transition tables. Depends on: D-128 Q1; the structure generator spike.
+- Amend D-018 (Julia owns instrument types) and D-080 (Ash owns schema) by a later decision entry, PENDING; generating Ash resources needs its own decision. Depends on: the check-mode results.
+- Cancel authorisation, option B: the caller checks the permission; the store records who cancelled (`cancelled_by`); a test that every caller path checks; the permission wording moves to the access spec. Depends on: spec 04 (D-082) for a user table.
+- Build the three calculation node fields `completed_at`, `computed_by` and `failure_reason`; until then they stay the open question in spec 02b. Depends on: none.
+- Exact input types for kinds that lose information under the 6-decimal rate rounding (bond prices in 32nds, volumes): a scheme-level ruling and spec, extending the frozen encoding (D-041, D-082). Depends on: stage 1 scheme ruling (`sha256_v1` kept, D-128 Q7).
+- Run cut-off and resume model (spec 06 `StartScheduledRun`, `RunCompletes`, `RunFails`, `DeadlineMissed`; spec 20 `ResumeFromCalcStore`; properties `SameCutoffAndAsOf`, `NoLoss`). Written after the TLC and inductive-invariant spike; the rest of 06 and 20 stay Allium-only. Depends on: stage 2 spike.
+- Autodiff reconciliation spec with the D-128 Q11 defaults: tolerance (0.01 percent or 0.01 in reporting currency, per risk class; an assistant proposal, not a regulatory figure), keep the prescribed bump and alert on mismatch, "autodiff not eligible" flag per calculation node, central difference stays the default (D-039). Depends on: the primary MAR21 text (D-039); stage 4, part 4.
+- Q2 experiment: shrink the Allium text of `calc_store_fence` to a domain paragraph plus model pointers, then have protocol reviewers judge it. Depends on: none; gates the shrinking of other protocol specs.
 
