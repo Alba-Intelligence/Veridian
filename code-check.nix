@@ -1,7 +1,7 @@
 # The code gate: the Elixir control plane (Ash, PostgreSQL) and the Julia
 # canonical-form package, with their tests, Dialyzer, the Quint trace fixtures
-# and the calculation store measurements. Imported by devenv.nix in this repository and by
-# the release tree, so both run the same checks (D-083).
+# and the calculation store measurements. Imported by devenv.nix; kept in its
+# own file, apart from the specification gate (spec-check.nix) (D-083).
 {pkgs, ...}: let
   # Runs the rest of a script against devenv's postgres service (below): starts
   # it unless it is already up (`devenv up`), and stops it on exit only if this

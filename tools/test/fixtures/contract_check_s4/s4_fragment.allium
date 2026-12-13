@@ -1,0 +1,37 @@
+-- allium: 3
+-- s4_fragment.allium (test fixture of tools/test/contract_check_s4_test.exs, not a spec)
+-- Placed at specs/calculation/ in a temporary tree. Exercises the S4 fragment
+-- (in, not in, null, .all, implies), the parse artefact of a lowercase cross-spec
+-- call, and a real division (outside the fragment).
+
+use "./02-calculation-graph.allium" as graph
+use "../compute/07d-job-dispatch.allium" as disp
+
+invariant HasRoom {
+    for n in graph/CalculationNodes:
+        n.attempts > 0 or disp/work_queue_has_room()
+}
+
+invariant RealDivision {
+    for n in graph/CalculationNodes:
+        n.attempts / 2 <= graph/config.max_attempts
+}
+
+invariant ComputingHasAttempt {
+    for n in graph/CalculationNodes:
+        n.status in {computing} implies n.attempts > 0
+}
+
+invariant NotPendingHasAttempt {
+    for n in graph/CalculationNodes:
+        n.status not in {pending} implies n.attempts >= 1
+}
+
+invariant CompleteHasResult {
+    for n in graph/CalculationNodes:
+        n.status = complete implies n.result_hash != null
+}
+
+invariant AllNonNegative {
+    graph/CalculationNodes.all(n => n.attempts >= 0)
+}

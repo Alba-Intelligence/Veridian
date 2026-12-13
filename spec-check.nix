@@ -1,6 +1,6 @@
 # The specification gate (D-055): Allium CLI, Quint, and the two check scripts.
-# Imported by devenv.nix in this repository and by the release tree, so both
-# run the same checks.
+# Imported by devenv.nix; kept in its own file, apart from the code gate
+# (code-check.nix).
 {
   pkgs,
   inputs,

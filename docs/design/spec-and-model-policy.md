@@ -229,7 +229,7 @@ found in spec 07 (D-056).
 | P | failure-heavy distributed protocols | strongest rival, but a second toolchain, and its model-authoritative role would duplicate D-055 |
 | Alloy 6 | structural and relational invariants | does not cover the concurrency and failure protocols the models are for |
 | FizzBee | protocol models | younger, smaller community; no advantage over Quint for us |
-| none found | behavioural specs in domain terms | no alternative to Allium of the same kind; also mandated by project CLAUDE.md |
+| none found | behavioural specs in domain terms | no alternative to Allium of the same kind; also mandated by the project rules |
 
 Known gaps, tracked and not reasons to switch:
 

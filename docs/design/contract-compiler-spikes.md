@@ -25,7 +25,7 @@ Vocabulary:
 | ITF trace | engineering | Informal Trace Format JSON written by `quint run --out-itf`; with `--mbt` each state carries `mbt::actionTaken` and `mbt::nondetPicks` |
 | spike S2, S3, S4 | engineering | the de-risking spike for ladder step 2, 3, 4 (numbered after the ladder steps, not in run order) |
 
-Evidence markers: [measured] a command was run in this worktree on 2026-12-13
+Evidence markers: [measured] a command was run during the spike on 2026-12-13
 and the command is given; [estimate] judgement of the author, method stated;
 [unverified] not checked. Scratch scripts named below live in the session's
 scratch directory, not in the
@@ -46,7 +46,7 @@ and `models/compute/calc_store_fence.qnt`.
 
 ## 1. Evidence gathered now
 
-All commands run from the worktree root with `nice -n 10`; `T` is the scratch
+All commands run from the repository root with `nice -n 10`; `T` is the scratch
 directory above. allium-cli 3.7.2, Quint 0.33.1 [measured: `allium --version`,
 `quint --version`].
 
@@ -573,8 +573,7 @@ in our loader, with no upstream contact. The `if` guards of `ensures` read the p
 - Nothing here is exhaustive: all checks planned are on simulated runs and on
   committed traces. The "exhaustive on the instance" strength needs Apalache or
   TLC, and no exhaustive verdict exists on any model in this repository (TLC
-  spike blocked, `docs/design/tlc-spike.md` on branch `worktree-tlc-spike`, not
-  read here).
+  spike blocked, `docs/design/tlc-spike.md`, not read during this spike).
 - Only specs 02 and 02b and two models were measured; other specs may use other
   forms (for example durations, sums over sets, string operations).
 - The Elixir back end is never a proof of the code; it is sampled evidence over

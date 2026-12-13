@@ -9,8 +9,8 @@ when the task is done and its outcome is recorded elsewhere.
 Goal: define a batch such as "every day at 9 PM, for the bond positions of book BK,
 USD 5-year swap-curve sensitivity for bumps of +/- 1, 5, 10 bp, all results available
 by 3 AM next morning" as code in a release (D-012, D-016), in ONE language (no Python).
-Plan: see the conversation summary below; deliverable of the spike is a design note
-`docs/design/batch-dsl.md`, an Allium delta for 06 (schedule definition: scope,
+Plan: see the summary below; deliverable of the spike is a design note
+(not yet written), an Allium delta for 06 (schedule definition: scope,
 measures, deadline), a small Julia prototype package and tests, then a decision.
 Decided (D-122, user): Julia is the single configuration language, as typed
 constructors evaluated at release verification in a sandbox (spec 31), producing a
@@ -37,16 +37,16 @@ D-127: the 06 schedule definition goes to Allium entities; the run and deadline 
 ## 0-based ordinals: state it, enforce it (D-121, user 2026-12-11)
 
 Planned after the restructure lands; one small increment, cheap steps first.
-Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented on
-`worktree-ordinals-zero-based` and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
+Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented
+and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
 bijection tests) are open; increment B covers the wire and persisted attempt numbers (D-121).
-Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wire work item id is
+Increment B, status: B1 done (awaits the gate): the wire work item id is
 0-based (0 to 2^53-1, `worker-wire.md` section 1.1), in Julia (`Messages.jl`) and Elixir
 (`Wire`, `Dispatcher.Enqueue.queue_work_item/6`, `Host.Pool` worker refs `host/0`), with the golden
 vectors `julia/VeridianWorker/test/fixtures/work_item_vectors.json` read by both test suites.
-B2 (persisted attempt numbers) done (`worktree-ordinals-b2`, commit 2be26d8).
-B3, status: implemented on `worktree-ordinals-b3`, awaits the gate, tests not run in
-this session: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
+B2 (persisted attempt numbers) done.
+B3, status: implemented, awaits the gate, tests not run when this was
+written: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
 (`julia/VeridianResults/src/ordinal.jl`) used at the decoder's Arrow sites; the Julia
 lint `julia/ordinal_lint.jl` in the three packages' test suites (rules and self-test
 controls there); Elixir bijection tests for the calc graph request map, the dispatch
@@ -103,7 +103,14 @@ port. Sequence: after the 0-based ordinals increments A and B.
 1. Done (D-120): `models/` and `specs/` restructured into chapter subdirectories.
 2. Documentation spike: key principles (the principle of minimum surprise, D-124, first, with
    reviewer-first vocabulary and 0-based numbering shown as its consequences), architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
-3. Vocabulary groups 1 to 6 (see `vocabulary-handoff.md` section 4); follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", `tools/test/fixtures/two_terminals/order.allium`, `tools/test/spec_diagrams_test.exs`, and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
+3. Vocabulary groups 1 to 6, each its own commit with the gate green: (1) ticket to
+   "work item"; (2) release (three meanings), allocation, fence/thaw/reap; (3) tier, settle,
+   calculation store gloss, Fulfilled/Unfulfilled, early cutoff, ringfence, closure,
+   stampede control, rematerialise; (4) P&L terms (HPL/RTPL expansion, residual,
+   restatement), gate (four meanings), mutant to negative control, witness, ghost; (5) one
+   name each for the sign-off role, "independent", "open", "current", and aligned node and
+   step state names; (6) a `Vocabulary:` block at the head of every model and spec.
+   Follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
 4. Veridian port of the vocabulary steps 1 and 2 is waiting on the lean-ctx copy guard (user to lift or run the copy).
 
 ## Gap review against a regulated financial institution's internal platform (marked 2026-11-17)

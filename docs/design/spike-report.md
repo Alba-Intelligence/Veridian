@@ -75,7 +75,7 @@ Recommendation: prototype B first. It leaves specs 02, 07 and 11 untouched
 (nodes stay as specified) and changes only how the control plane dispatches.
 A changes what a node is, which touches the memoization semantics (D-003).
 
-**Result of prototyping B** (branch `worktree-bundled-dispatch`, `spike/README.md`
+**Result of prototyping B** (prototype built during the spike, `spike/README.md`
 "Day 7b"): at one node per position, 150,000 nodes, with a per-process cache of
 shared shocked curves and bundles of 25-400 nodes per worker round trip, the plan
 runs at 4.4-4.9k nodes/s against 642 on day 7 (31 s against 234 s), amortised
@@ -122,5 +122,5 @@ on the first signal. The findings behind it:
 - Desk view, what-if latency and concurrency belong to a later spike with the
   front end.
 - A threaded-reduction determinism check, once a model uses threads.
-- Re-run with Syncthing paused (or `.stignore` for the worktree and `spike/data`)
+- Re-run with Syncthing paused (or `.stignore` for the spike's checkout and `spike/data`)
   to separate its effect; the owner has not decided on a `.stignore`.

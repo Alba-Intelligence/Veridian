@@ -9,7 +9,7 @@
   # Quint's flake has no package output and its Makefile builds the CLI it needs).
   apalache = pkgs.callPackage ./nix/apalache.nix {};
 in {
-  # Shared with the release tree, so both run the same checks:
+  # The two gates, each in its own file:
   # spec-check.nix: the specification gate (Allium CLI, Quint,
   #   veridian-spec-check, veridian-quint-check);
   # code-check.nix: the code gate (Elixir, Julia, PostgreSQL, veridian-test,

@@ -1,0 +1,27 @@
+{
+  "module": "order_types",
+  "entities": {
+    "Customer": {
+      "quint": "Customer",
+      "fields": {
+        "name": {"keep": "str"}
+      }
+    },
+    "Order": {
+      "quint": "Order",
+      "fields": {
+        "customer": {"keep": "int"},
+        "amount": {"drop": "amounts are not read by the protocol"},
+        "note": {"drop": "free text, not read by the protocol"},
+        "status": {"keep": "OrderStatus"}
+      }
+    }
+  },
+  "enums": {
+    "OrderStatus": {
+      "from": "Order.status",
+      "variants": {"open": "Open", "paid": "Paid", "cancelled": "Cancelled"},
+      "added": {"NoOrder": "none: no order (named negative constant, D-121)"}
+    }
+  }
+}

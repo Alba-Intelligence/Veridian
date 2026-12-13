@@ -17,7 +17,7 @@ Vocabulary:
 
 ## What was run
 
-All commands from a worktree whose `devenv.nix` lists `tlaplus` (the owner added it to the
+All commands from a checkout whose `devenv.nix` lists `tlaplus` (the owner added it to the
 top-level file). Quint 0.33.1, TLC 2.19-series (`TLC2 Version 2026.12.13`), 8 workers, 8 GB heap.
 
 1. `quint verify models/compute/calc_store_fence.qnt --main=calc_store_fence --invariant=safety --backend=tlc --max-steps=3`

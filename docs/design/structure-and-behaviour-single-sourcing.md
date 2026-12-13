@@ -44,7 +44,7 @@ Vocabulary:
 | canonical encoding | engineering | one byte string per value, so equal values hash equal across implementations |
 
 Evidence markers used on every claim:
-[verified in repo] read in this worktree on 2026-12-13;
+[verified in repo] read in the repository on 2026-12-13;
 [verified on installed tool] seen in the `--help` of the installed binary (Quint 0.33.1, allium-cli 3.7.2), not run on a model;
 [from the discussion, unverified] stated in the 2026-12-13 discussion, not checked here;
 [opinion] judgement of the author of this document (the project advisor).
@@ -655,8 +655,8 @@ that must diverge, exist for `bundled_dispatch`, `dispatch_calc_store` and
 - Steps 2 to 4 and the code-side checks are sampled evidence except where
   Apalache or TLC explores the instance exhaustively. Exhaustive checking of the
   TLC or Apalache kind has not yet produced a verdict at a useful depth on any
-  model in this repo: the TLC spike is blocked (`docs/design/tlc-spike.md` on
-  branch `worktree-tlc-spike`, [from the description, not read here]); Apalache
+  model in this repo: the TLC spike is blocked (`docs/design/tlc-spike.md`,
+  [from the description, not read here]); Apalache
   is recorded only as a two-step bounded check of one invariant on `host_supply`
   (21 s) and a run on `bundled_dispatch` stopped at depth 10 (section 1.1,
   `open-tasks.md`) [verified in repo]. Veil checks three models exhaustively on

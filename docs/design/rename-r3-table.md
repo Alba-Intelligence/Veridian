@@ -3,8 +3,8 @@
 Stage R3 of the five reviewer-facing renames in D-123. Scope: the dispatcher's
 unit of queued work for one calculation (the ticket, D-071) and the dispatcher's
 queue of such units. Read with `rename-r2-table.md` (the method),
-`vocabulary.md` (glossary rows "ticket", "reap"), `vocabulary-handoff.md`
-section 4 item 1, and `spec-and-model-policy.md` sections 0 and 0.1.
+`vocabulary.md` (glossary rows "ticket", "reap"), vocabulary group 1 in
+`open-tasks.md`, and `spec-and-model-policy.md` sections 0 and 0.1.
 
 Evidence: the inventory of 2026-12-13 (1729 lines in 120 files for "ticket", 1016
 lines in 103 files for "queue"). No database column, index, constraint, identity,
