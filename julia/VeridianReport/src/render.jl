@@ -91,8 +91,8 @@ function provenance_section!(out::Vector{String}, r::ReportInputs)
         "simplified templates in docs/regulatory/eba-corep-market-risk list C 18.01 to C 23.01). This is " *
         "inferred from the cell references; it is not mapped to the FRTB templates, and none exists for " *
         "sensitivities or for MAR21.",
-        "- The cell references are those of the EBA list of risk indicators (file downloaded 2026-12-15, " *
-        "sheet 8, Market risk; stored in docs/regulatory/), read for MKR_6, MKR_16 and MKR_19.", "")
+        "- The cell references are those of the EBA list of risk indicators (file downloaded 2026-12-15 " *
+        "from the European Banking Authority, sheet 8, Market risk), read for MKR_6, MKR_16 and MKR_19.", "")
     return out
 end
 

@@ -67,6 +67,6 @@ Published templates: cells used by the EBA risk indicators (codes of EBA list sh
 
 - BCBS MAR21 (FRTB standardised approach, GIRR delta): MAR21.4(3) and MAR21.4(4) (weighted sensitivity, K_b and S_b), MAR21.6 and MAR21.7 (scenarios and charge), MAR21.19 (net delta), MAR21.42 (risk weights).
 - Regulation (EU) No 575/2013 (CRR), Article 92(6)(b): RWEA = 12.5 x the own funds requirement.
-- EBA list of risk indicators, sheet 8 (Market risk): cell references of MKR_6, MKR_16 and MKR_19 (file downloaded 2026-12-15; stored in docs/regulatory/).
+- EBA list of risk indicators, sheet 8 (Market risk): cell references of MKR_6, MKR_16 and MKR_19 (file downloaded 2026-12-15 from the European Banking Authority).
 
 NOT A FILING: a demonstration view for a reader who knows COREP, not a regulatory submission.
