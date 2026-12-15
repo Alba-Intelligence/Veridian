@@ -4,9 +4,10 @@ Reference values for specs 09 (IRS), 17 (bonds) and 18 (equity options),
 produced once by QuantLib 1.44 (C++, from nixpkgs) outside the platform
 runtime. Nothing here is a runtime dependency.
 
-**Status: for review.** The vectors are not golden until you accept them
-(D-049: "reviewed by the user"). The code under test does not exist yet; these
-files are inputs for the spec-first Julia pricing tests.
+**Status: accepted on 2026-12-15 (D-135).** The three IRS cases are reproduced
+by the Julia pricer (`julia/VeridianInstruments`). The bond and option cases
+have no code under test yet. Other libraries are to be added as independent
+cross-checks (`docs/design/open-tasks.md`, "Independent libraries").
 
 ## Reproduce
 
@@ -29,7 +30,7 @@ Past cashflows have `null` discount factors and survival probabilities.
 
 | Spec | Cases |
 |---|---|
-| 09 IRS | 5y overnight swap on a flat curve (near par), on a term structure (off market), and seasoned with past fixings |
+| 09 IRS | 5y overnight swap on a flat curve (near par), on a term structure (off market), seasoned with past fixings, seasoned with a 25 bp spread, and forward-starting (one year after as_of) |
 | 17 bonds | 5y annual bond risk-free, on a flat curve, with 2% hazard; 3y semiannual with a coupon paying on as_of and 1% hazard; 5y Bermudan callable (100 and 400 steps); callable with a call price far above par |
 | 18 options | European calls (at, out of, in the money, with yield); American Leisen-Reimer calls at 201 and 801 steps; European and American calls with cash dividends |
 

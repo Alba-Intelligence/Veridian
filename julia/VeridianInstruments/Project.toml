@@ -1,6 +1,6 @@
 name = "VeridianInstruments"
 uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
-authors = ["Veridian"]
+authors = ["Alba Intelligence Ltd"]
 version = "0.1.0"
 
 [deps]

@@ -69,9 +69,11 @@ contract IrsValuation {
         -- The same rule applies to bonds (17) and options (18).
 
     @invariant PlainVanillaOnly
-        -- v1 (D-033): constant notional, spot-starting, no spread over the
-        -- floating index, standard stubs, overnight indices only (D-034).
-        -- Other terms are a deterministic rejection naming the feature.
+        -- v1 (D-033, amended by D-136): constant notional, standard stubs,
+        -- overnight indices only (D-034). A spread over the floating index
+        -- (simple, added to the compounded rate of each period) and a start
+        -- after the valuation date are allowed. Other terms are a
+        -- deterministic rejection naming the feature.
 }
 
 ------------------------------------------------------------

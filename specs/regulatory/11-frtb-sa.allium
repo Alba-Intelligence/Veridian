@@ -232,8 +232,10 @@ surface FrtbComputation {
 --   - Each book belongs to one legal entity (04); a legal-entity perimeter
 --     holds its books; the consolidated perimeter holds all books with
 --     intra-group trades eliminated.
---   - Delta uses central differences unless the PDF prescribes otherwise
---     (to be confirmed when the formulas are transcribed).
+--   - GIRR delta is the one-sided bump of MAR21.19, (V(r + 0.0001) - V(r)) / 0.0001
+--     per tenor (D-130). Other delta risk classes use central differences
+--     unless the PDF prescribes otherwise (to be confirmed when transcribed).
+--     The GIRR delta charge is specified in 11b.
 --   - RRAO (MAR23) is out of scope for v1.
 --   - One sensitivity calculation node per position until measurements show a need to
 --     group small positions.

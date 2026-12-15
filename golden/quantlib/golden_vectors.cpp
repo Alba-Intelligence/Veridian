@@ -127,13 +127,14 @@ Schedule annual_schedule(const Date& start, const Date& end) {
 // ---------------------------------------------------------------- IRS (09)
 
 std::string irs_case(const std::string& id, const CurveSpec& cs, Real fixed_rate,
-                     bool seasoned) {
+                     bool seasoned, Spread spread = 0.0, int forward_years = 0) {
     auto curve = make_curve(cs);
     Handle<YieldTermStructure> h(curve);
     auto index = ext::make_shared<Sofr>(h);
 
     Date start = seasoned ? cal.advance(as_of, -6, Months)
-                          : as_of;  // spot-starting per D-033 unless seasoned
+                 : forward_years > 0 ? cal.advance(as_of, forward_years, Years)
+                 : as_of;  // spot-starting per D-033 unless seasoned or forward
     Date end = cal.advance(start, 5, Years);
     Schedule sched = annual_schedule(start, end);
 
@@ -142,6 +143,14 @@ std::string irs_case(const std::string& id, const CurveSpec& cs, Real fixed_rate
         "both legs annual, Actual/360, Following, no payment lag, no lookback",
         "overnight leg compounded in arrears (QuantLib default)",
         "cashflows paying on as_of are included"};
+    if (spread != 0.0)
+        assumptions.push_back(
+            "spread on the overnight leg passed as QuantLib's own spread argument "
+            "of OvernightIndexedSwap (7th argument), 25 bp, payer side unchanged");
+    if (forward_years > 0)
+        assumptions.push_back(
+            "forward-starting: effective date is as_of plus 1 year (TARGET), "
+            "5y tenor; no past fixings are needed, so none are added");
     double fixing = 0.031;
     if (seasoned) {
         // Constant fixings for every business day before as_of; the seasoned
@@ -156,7 +165,7 @@ std::string irs_case(const std::string& id, const CurveSpec& cs, Real fixed_rate
     }
 
     OvernightIndexedSwap swap(OvernightIndexedSwap::Payer, 10000000.0, sched,
-                              fixed_rate, Actual360(), index);
+                              fixed_rate, Actual360(), index, spread);
     swap.setPricingEngine(ext::make_shared<DiscountingSwapEngine>(
         h, /*includeSettlementDateFlows=*/true));
 
@@ -192,6 +201,9 @@ std::string irs_case(const std::string& id, const CurveSpec& cs, Real fixed_rate
         .s("start", iso(start))
         .s("end", iso(end))
         .add("curve", curve_json(cs));
+    // Emitted only by the new cases, so the existing cases stay byte-identical.
+    if (spread != 0.0) inputs.n("overnight_spread", spread);
+    if (forward_years > 0) inputs.n("forward_start_years", forward_years);
     Obj out;
     out.n("npv", swap.NPV())
         .n("fair_rate", swap.fairRate())
@@ -509,6 +521,8 @@ int main() {
     cases.push_back(irs_case("irs_5y_flat_near_par", flat_curve, 0.0304, false));
     cases.push_back(irs_case("irs_5y_term_off_market", term_curve, 0.035, false));
     cases.push_back(irs_case("irs_5y_seasoned_with_fixings", term_curve, 0.032, true));
+    cases.push_back(irs_case("irs_5y_seasoned_with_spread", term_curve, 0.032, true, 0.0025));
+    cases.push_back(irs_case("irs_5y_forward_start", term_curve, 0.033, false, 0.0, 1));
 
     // Spec 17
     cases.push_back(bond_case("bond_5y_annual_risk_free", term_curve, {0.04, 5, Annual, 0}, 0.0));

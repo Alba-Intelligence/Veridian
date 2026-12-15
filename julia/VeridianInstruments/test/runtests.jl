@@ -289,7 +289,7 @@ relgap(a, b) = abs(a - b) / abs(b)
         fx = case.seasoned ? constant_fixings("SOFR", case.effective, case.as_of, 0.031, US_CAL) :
             FixingSeries("SOFR", Date[], Float64[])
         swap = make_swap(trade_id = "GOLDEN", eff = case.effective, mat = case.maturity, direction = pay_fixed,
-            rate = case.fixed_rate, spread = 0.0, cur = USD, index = "SOFR", n = case.notional,
+            rate = case.fixed_rate, spread = case.spread, cur = USD, index = "SOFR", n = case.notional,
             float_dc = ACT_360, fixed_dc = ACT_360, pay_cal = "TARGET", fix_cal = "US_GOV")
         cf = cashflows(swap, curve, fx, CALENDARS)
         @test length(cf.fixed) == length(case.fixed)

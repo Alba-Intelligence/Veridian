@@ -1,6 +1,8 @@
-# Golden IRS vectors for the three irs_5y_* cases of golden/quantlib/golden_vectors.json
+# Golden IRS vectors for the irs_5y_* cases of golden/quantlib/golden_vectors.json
 # (QuantLib 1.44, status: for review). Copied once from the JSON, numbers in shortest
 # round-trip form. Only coupons paying on or after as_of are kept (the others are paid).
+# spread is the overnight-leg spread (QuantLib spread argument); a case whose effective
+# date is after as_of is a forward start and needs no fixings.
 
 const GOLDEN_IRS = [
   (
@@ -10,6 +12,7 @@ const GOLDEN_IRS = [
     maturity = Date(2031, 11, 17),
     notional = 10000000.0,
     fixed_rate = 0.0304,
+    spread = 0.0,
     seasoned = false,
     nodes = [(1, 0.03), (30, 0.03)],
     npv = -16833.634872982977,
@@ -39,6 +42,7 @@ const GOLDEN_IRS = [
     maturity = Date(2031, 11, 17),
     notional = 10000000.0,
     fixed_rate = 0.035,
+    spread = 0.0,
     seasoned = false,
     nodes = [(1, 0.025), (2, 0.028), (5, 0.033), (10, 0.038), (30, 0.041)],
     npv = -99272.40909963776,
@@ -68,6 +72,7 @@ const GOLDEN_IRS = [
     maturity = Date(2031, 5, 19),
     notional = 10000000.0,
     fixed_rate = 0.032,
+    spread = 0.0,
     seasoned = true,
     nodes = [(1, 0.025), (2, 0.028), (5, 0.033), (10, 0.038), (30, 0.041)],
     npv = -268.2973040002398,
@@ -86,6 +91,62 @@ const GOLDEN_IRS = [
       (accrual_start = Date(2028, 5, 19), accrual_end = Date(2029, 5, 21), payment = Date(2029, 5, 21), year_fraction = 1.0194444444444444, rate = 0.032424904484206665),
       (accrual_start = Date(2029, 5, 21), accrual_end = Date(2030, 5, 20), payment = Date(2030, 5, 20), year_fraction = 1.011111111111111, rate = 0.03481607962068355),
       (accrual_start = Date(2030, 5, 20), accrual_end = Date(2031, 5, 19), payment = Date(2031, 5, 19), year_fraction = 1.011111111111111, rate = 0.038212687098056655),
+    ],
+  ),
+  (
+    id = "irs_5y_seasoned_with_spread",
+    as_of = Date(2026, 11, 16),
+    effective = Date(2026, 5, 18),
+    maturity = Date(2031, 5, 19),
+    notional = 10000000.0,
+    fixed_rate = 0.032,
+    spread = 0.0025,
+    seasoned = true,
+    nodes = [(1, 0.025), (2, 0.028), (5, 0.033), (10, 0.038), (30, 0.041)],
+    npv = 117464.15414091619,
+    fixed_leg_npv = -1506975.3784949284,
+    overnight_leg_npv = 1624439.5326358445,
+    fixed = [
+      (accrual_start = Date(2026, 5, 19), accrual_end = Date(2027, 5, 19), payment = Date(2027, 5, 19), year_fraction = 1.0138888888888888, amount = 324444.44444444496),
+      (accrual_start = Date(2027, 5, 19), accrual_end = Date(2028, 5, 19), payment = Date(2028, 5, 19), year_fraction = 1.0166666666666666, amount = 325333.333333333),
+      (accrual_start = Date(2028, 5, 19), accrual_end = Date(2029, 5, 21), payment = Date(2029, 5, 21), year_fraction = 1.0194444444444444, amount = 326222.2222222233),
+      (accrual_start = Date(2029, 5, 21), accrual_end = Date(2030, 5, 20), payment = Date(2030, 5, 20), year_fraction = 1.011111111111111, amount = 323555.5555555547),
+      (accrual_start = Date(2030, 5, 20), accrual_end = Date(2031, 5, 19), payment = Date(2031, 5, 19), year_fraction = 1.011111111111111, amount = 323555.5555555547),
+    ],
+    overnight = [
+      (accrual_start = Date(2026, 5, 19), accrual_end = Date(2027, 5, 19), payment = Date(2027, 5, 19), year_fraction = 1.0138888888888888, rate = 0.030696885748003458),
+      (accrual_start = Date(2027, 5, 19), accrual_end = Date(2028, 5, 19), payment = Date(2028, 5, 19), year_fraction = 1.0166666666666666, rate = 0.0297764034829613),
+      (accrual_start = Date(2028, 5, 19), accrual_end = Date(2029, 5, 21), payment = Date(2029, 5, 21), year_fraction = 1.0194444444444444, rate = 0.03492490448420667),
+      (accrual_start = Date(2029, 5, 21), accrual_end = Date(2030, 5, 20), payment = Date(2030, 5, 20), year_fraction = 1.011111111111111, rate = 0.037316079620683555),
+      (accrual_start = Date(2030, 5, 20), accrual_end = Date(2031, 5, 19), payment = Date(2031, 5, 19), year_fraction = 1.011111111111111, rate = 0.04071268709805666),
+    ],
+  ),
+  (
+    id = "irs_5y_forward_start",
+    as_of = Date(2026, 11, 16),
+    effective = Date(2027, 11, 16),
+    maturity = Date(2032, 11, 16),
+    notional = 10000000.0,
+    fixed_rate = 0.033,
+    spread = 0.0,
+    seasoned = false,
+    nodes = [(1, 0.025), (2, 0.028), (5, 0.033), (10, 0.038), (30, 0.041)],
+    npv = 124310.37465086323,
+    fixed_leg_npv = -1475630.5099700426,
+    overnight_leg_npv = 1599940.8846209059,
+    fixed = [
+      (accrual_start = Date(2027, 11, 16), accrual_end = Date(2028, 11, 16), payment = Date(2028, 11, 16), year_fraction = 1.0166666666666666, amount = 335499.9999999997),
+      (accrual_start = Date(2028, 11, 16), accrual_end = Date(2029, 11, 16), payment = Date(2029, 11, 16), year_fraction = 1.0138888888888888, amount = 334583.33333333366),
+      (accrual_start = Date(2029, 11, 16), accrual_end = Date(2030, 11, 18), payment = Date(2030, 11, 18), year_fraction = 1.0194444444444444, amount = 336416.6666666657),
+      (accrual_start = Date(2030, 11, 18), accrual_end = Date(2031, 11, 17), payment = Date(2031, 11, 17), year_fraction = 1.011111111111111, amount = 333666.6666666677),
+      (accrual_start = Date(2031, 11, 17), accrual_end = Date(2032, 11, 16), payment = Date(2032, 11, 16), year_fraction = 1.0138888888888888, amount = 334583.33333333366),
+    ],
+    overnight = [
+      (accrual_start = Date(2027, 11, 16), accrual_end = Date(2028, 11, 16), payment = Date(2028, 11, 16), year_fraction = 1.0166666666666666, rate = 0.031047181550878235),
+      (accrual_start = Date(2028, 11, 16), accrual_end = Date(2029, 11, 16), payment = Date(2029, 11, 16), year_fraction = 1.0138888888888888, rate = 0.03309094281334249),
+      (accrual_start = Date(2029, 11, 16), accrual_end = Date(2030, 11, 18), payment = Date(2030, 11, 18), year_fraction = 1.0194444444444444, rate = 0.03650446445756665),
+      (accrual_start = Date(2030, 11, 18), accrual_end = Date(2031, 11, 17), payment = Date(2031, 11, 17), year_fraction = 1.011111111111111, rate = 0.039915214171260475),
+      (accrual_start = Date(2031, 11, 17), accrual_end = Date(2032, 11, 16), payment = Date(2032, 11, 16), year_fraction = 1.0138888888888888, rate = 0.03922455986990188),
     ],
   ),
 ]

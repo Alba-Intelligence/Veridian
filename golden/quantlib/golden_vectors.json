@@ -456,6 +456,299 @@
     }
   },
   {
+    "id": "irs_5y_seasoned_with_spread",
+    "spec": "09-irs-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["single-curve: the overnight index forecasts on the discount curve", "both legs annual, Actual/360, Following, no payment lag, no lookback", "overnight leg compounded in arrears (QuantLib default)", "cashflows paying on as_of are included", "spread on the overnight leg passed as QuantLib's own spread argument of OvernightIndexedSwap (7th argument), 25 bp, payer side unchanged", "constant past fixing of 3.1% on every valid SOFR fixing date; the index calendar is SOFR's, the swap schedule is TARGET"],
+    "inputs": {
+      "direction": "payer (pays fixed)",
+      "notional": 10000000,
+      "fixed_rate": 0.032000000000000001,
+      "start": "2026-05-18",
+      "end": "2031-05-19",
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    },
+      "overnight_spread": 0.0025000000000000001
+    },
+    "expected": {
+      "npv": 117464.15414091619,
+      "fair_rate": 0.034494302817517447,
+      "fixed_leg_npv": -1506975.3784949284,
+      "overnight_leg_npv": 1624439.5326358445,
+      "fixed_leg_bps": -4709.2980577966518,
+      "fixed_cashflows": [
+        {
+          "accrual_start": "2026-05-18",
+          "accrual_end": "2026-05-19",
+          "payment_date": "2026-05-19",
+          "year_fraction": 0.0027777777777777779,
+          "amount": 888.88888888805081,
+          "discount_factor": null,
+          "occurred": true
+        },
+        {
+          "accrual_start": "2026-05-19",
+          "accrual_end": "2027-05-19",
+          "payment_date": "2027-05-19",
+          "year_fraction": 1.0138888888888888,
+          "amount": 324444.44444444496,
+          "discount_factor": 0.98747634223321412,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2027-05-19",
+          "accrual_end": "2028-05-19",
+          "payment_date": "2028-05-19",
+          "year_fraction": 1.0166666666666666,
+          "amount": 325333.33333333302,
+          "discount_factor": 0.96083151371843034,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2028-05-19",
+          "accrual_end": "2029-05-21",
+          "payment_date": "2029-05-21",
+          "year_fraction": 1.0194444444444444,
+          "amount": 326222.2222222233,
+          "discount_factor": 0.93008712232955748,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2029-05-21",
+          "accrual_end": "2030-05-20",
+          "payment_date": "2030-05-20",
+          "year_fraction": 1.0111111111111111,
+          "amount": 323555.55555555469,
+          "discount_factor": 0.89845874650581969,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2030-05-20",
+          "accrual_end": "2031-05-19",
+          "payment_date": "2031-05-19",
+          "year_fraction": 1.0111111111111111,
+          "amount": 323555.55555555469,
+          "discount_factor": 0.86503611057049445,
+          "occurred": false
+        }
+      ],
+      "overnight_cashflows": [
+        {
+          "accrual_start": "2026-05-18",
+          "accrual_end": "2026-05-19",
+          "payment_date": "2026-05-19",
+          "year_fraction": 0.0027777777777777779,
+          "rate": 0.033499999999963281,
+          "discount_factor": null
+        },
+        {
+          "accrual_start": "2026-05-19",
+          "accrual_end": "2027-05-19",
+          "payment_date": "2027-05-19",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.030696885748003458,
+          "discount_factor": 0.98747634223321412
+        },
+        {
+          "accrual_start": "2027-05-19",
+          "accrual_end": "2028-05-19",
+          "payment_date": "2028-05-19",
+          "year_fraction": 1.0166666666666666,
+          "rate": 0.029776403482961299,
+          "discount_factor": 0.96083151371843034
+        },
+        {
+          "accrual_start": "2028-05-19",
+          "accrual_end": "2029-05-21",
+          "payment_date": "2029-05-21",
+          "year_fraction": 1.0194444444444444,
+          "rate": 0.034924904484206667,
+          "discount_factor": 0.93008712232955748
+        },
+        {
+          "accrual_start": "2029-05-21",
+          "accrual_end": "2030-05-20",
+          "payment_date": "2030-05-20",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.037316079620683555,
+          "discount_factor": 0.89845874650581969
+        },
+        {
+          "accrual_start": "2030-05-20",
+          "accrual_end": "2031-05-19",
+          "payment_date": "2031-05-19",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.040712687098056657,
+          "discount_factor": 0.86503611057049445
+        }
+      ]
+    }
+  },
+  {
+    "id": "irs_5y_forward_start",
+    "spec": "09-irs-pricing",
+    "as_of": "2026-11-16",
+    "assumptions": ["single-curve: the overnight index forecasts on the discount curve", "both legs annual, Actual/360, Following, no payment lag, no lookback", "overnight leg compounded in arrears (QuantLib default)", "cashflows paying on as_of are included", "forward-starting: effective date is as_of plus 1 year (TARGET), 5y tenor; no past fixings are needed, so none are added"],
+    "inputs": {
+      "direction": "payer (pays fixed)",
+      "notional": 10000000,
+      "fixed_rate": 0.033000000000000002,
+      "start": "2027-11-16",
+      "end": "2032-11-16",
+      "curve": {
+      "name": "term_structure",
+      "interpolation": "linear on continuously compounded zero rates",
+      "day_count": "Actual/365 Fixed",
+      "node_dates_calendar": "TARGET, the node date is as_of plus N years",
+      "nodes": [
+      {
+        "years": 1,
+        "zero_rate_continuous": 0.025000000000000001
+      },
+      {
+        "years": 2,
+        "zero_rate_continuous": 0.028000000000000001
+      },
+      {
+        "years": 5,
+        "zero_rate_continuous": 0.033000000000000002
+      },
+      {
+        "years": 10,
+        "zero_rate_continuous": 0.037999999999999999
+      },
+      {
+        "years": 30,
+        "zero_rate_continuous": 0.041000000000000002
+      }
+    ]
+    },
+      "forward_start_years": 1
+    },
+    "expected": {
+      "npv": 124310.37465086323,
+      "fair_rate": 0.035779992915409273,
+      "fixed_leg_npv": -1475630.5099700426,
+      "overnight_leg_npv": 1599940.8846209059,
+      "fixed_leg_bps": -4471.6076059698244,
+      "fixed_cashflows": [
+        {
+          "accrual_start": "2027-11-16",
+          "accrual_end": "2028-11-16",
+          "payment_date": "2028-11-16",
+          "year_fraction": 1.0166666666666666,
+          "amount": 335499.99999999971,
+          "discount_factor": 0.9454666041634161,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2028-11-16",
+          "accrual_end": "2029-11-16",
+          "payment_date": "2029-11-16",
+          "year_fraction": 1.0138888888888888,
+          "amount": 334583.33333333366,
+          "discount_factor": 0.91477539633180505,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2029-11-16",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0194444444444444,
+          "amount": 336416.6666666657,
+          "discount_factor": 0.88195411470278362,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "amount": 333666.66666666768,
+          "discount_factor": 0.84774040018301589,
+          "occurred": false
+        },
+        {
+          "accrual_start": "2031-11-17",
+          "accrual_end": "2032-11-16",
+          "payment_date": "2032-11-16",
+          "year_fraction": 1.0138888888888888,
+          "amount": 334583.33333333366,
+          "discount_factor": 0.81531582356624199,
+          "occurred": false
+        }
+      ],
+      "overnight_cashflows": [
+        {
+          "accrual_start": "2027-11-16",
+          "accrual_end": "2028-11-16",
+          "payment_date": "2028-11-16",
+          "year_fraction": 1.0166666666666666,
+          "rate": 0.031047181550878235,
+          "discount_factor": 0.9454666041634161
+        },
+        {
+          "accrual_start": "2028-11-16",
+          "accrual_end": "2029-11-16",
+          "payment_date": "2029-11-16",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.033090942813342489,
+          "discount_factor": 0.91477539633180505
+        },
+        {
+          "accrual_start": "2029-11-16",
+          "accrual_end": "2030-11-18",
+          "payment_date": "2030-11-18",
+          "year_fraction": 1.0194444444444444,
+          "rate": 0.036504464457566652,
+          "discount_factor": 0.88195411470278362
+        },
+        {
+          "accrual_start": "2030-11-18",
+          "accrual_end": "2031-11-17",
+          "payment_date": "2031-11-17",
+          "year_fraction": 1.0111111111111111,
+          "rate": 0.039915214171260475,
+          "discount_factor": 0.84774040018301589
+        },
+        {
+          "accrual_start": "2031-11-17",
+          "accrual_end": "2032-11-16",
+          "payment_date": "2032-11-16",
+          "year_fraction": 1.0138888888888888,
+          "rate": 0.039224559869901879,
+          "discount_factor": 0.81531582356624199
+        }
+      ]
+    }
+  },
+  {
     "id": "bond_5y_annual_risk_free",
     "spec": "17-bond-pricing",
     "as_of": "2026-11-16",
