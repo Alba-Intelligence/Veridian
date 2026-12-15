@@ -1,6 +1,6 @@
 # The specification gate (D-055): Allium CLI, Quint, and the two check scripts.
-# Imported by devenv.nix; kept in its own file, apart from the code gate
-# (code-check.nix).
+# Imported by devenv.nix in this repository and by the release tree, so both
+# run the same checks.
 {
   pkgs,
   inputs,
@@ -528,7 +528,9 @@ in {
     models/trace_check.sh
     models/generated_check.sh
     veridian-instrument-check
+    veridian-frtb-check
     tools/reg-trace.sh --check
+    tools/spec-index.sh --check
     veridian-diagram-check
     veridian-quint-check
   '';

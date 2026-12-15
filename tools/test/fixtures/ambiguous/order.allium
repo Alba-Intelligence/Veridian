@@ -1,0 +1,27 @@
+-- allium: 3
+
+entity Order {
+    amount: Integer
+    status: open | paid
+
+    transitions status {
+        open -> paid
+        terminal: paid
+    }
+}
+
+rule OpenOrder {
+    when: OrderPlaced(amount)
+    ensures: Order.created(amount: amount, status: open)
+}
+
+rule OpenPrepaidOrder {
+    when: PrepaidOrderPlaced(amount)
+    ensures: Order.created(amount: amount, status: paid)
+}
+
+rule PayOrder {
+    when: OrderPaid(order)
+    requires: order.status = open
+    ensures: order.status = paid
+}

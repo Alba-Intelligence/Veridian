@@ -9,8 +9,8 @@ when the task is done and its outcome is recorded elsewhere.
 Goal: define a batch such as "every day at 9 PM, for the bond positions of book BK,
 USD 5-year swap-curve sensitivity for bumps of +/- 1, 5, 10 bp, all results available
 by 3 AM next morning" as code in a release (D-012, D-016), in ONE language (no Python).
-Plan: see the summary below; deliverable of the spike is a design note
-(not yet written), an Allium delta for 06 (schedule definition: scope,
+Plan: see the conversation summary below; deliverable of the spike is a design note
+`docs/design/batch-dsl.md`, an Allium delta for 06 (schedule definition: scope,
 measures, deadline), a small Julia prototype package and tests, then a decision.
 Decided (D-122, user): Julia is the single configuration language, as typed
 constructors evaluated at release verification in a sandbox (spec 31), producing a
@@ -37,16 +37,16 @@ D-127: the 06 schedule definition goes to Allium entities; the run and deadline 
 ## 0-based ordinals: state it, enforce it (D-121, user 2026-12-11)
 
 Planned after the restructure lands; one small increment, cheap steps first.
-Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented
-and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
+Status: increment A (steps 1 and 2: models, the lint, the adapters' id maps) is implemented on
+`worktree-ordinals-zero-based` and awaits the gate. Steps 3 to 6 (wire, Julia, Elixir, adapters'
 bijection tests) are open; increment B covers the wire and persisted attempt numbers (D-121).
-Increment B, status: B1 done (awaits the gate): the wire work item id is
+Increment B, status: B1 done on `worktree-ordinals-b` (awaits the gate): the wire work item id is
 0-based (0 to 2^53-1, `worker-wire.md` section 1.1), in Julia (`Messages.jl`) and Elixir
 (`Wire`, `Dispatcher.Enqueue.queue_work_item/6`, `Host.Pool` worker refs `host/0`), with the golden
 vectors `julia/VeridianWorker/test/fixtures/work_item_vectors.json` read by both test suites.
-B2 (persisted attempt numbers) done.
-B3, status: implemented, awaits the gate, tests not run when this was
-written: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
+B2 (persisted attempt numbers) done (`worktree-ordinals-b2`, commit 2be26d8).
+B3, status: implemented on `worktree-ordinals-b3`, awaits the gate, tests not run in
+this session: the one Julia conversion pair `ordinal_to_index` and `index_to_ordinal`
 (`julia/VeridianResults/src/ordinal.jl`) used at the decoder's Arrow sites; the Julia
 lint `julia/ordinal_lint.jl` in the three packages' test suites (rules and self-test
 controls there); Elixir bijection tests for the calc graph request map, the dispatch
@@ -103,14 +103,7 @@ port. Sequence: after the 0-based ordinals increments A and B.
 1. Done (D-120): `models/` and `specs/` restructured into chapter subdirectories.
 2. Documentation spike: key principles (the principle of minimum surprise, D-124, first, with
    reviewer-first vocabulary and 0-based numbering shown as its consequences), architecture, whys and why-nots per area (mine D-001 to D-120; mark gaps), generated API docs, `veridian-docs` local script before commit.
-3. Vocabulary groups 1 to 6, each its own commit with the gate green: (1) ticket to
-   "work item"; (2) release (three meanings), allocation, fence/thaw/reap; (3) tier, settle,
-   calculation store gloss, Fulfilled/Unfulfilled, early cutoff, ringfence, closure,
-   stampede control, rematerialise; (4) P&L terms (HPL/RTPL expansion, residual,
-   restatement), gate (four meanings), mutant to negative control, witness, ghost; (5) one
-   name each for the sign-off role, "independent", "open", "current", and aligned node and
-   step state names; (6) a `Vocabulary:` block at the head of every model and spec.
-   Follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
+3. Vocabulary groups 1 to 6 (see `vocabulary-handoff.md` section 4); follow-ups out of step 2's scope: `julia/VeridianWorker/src/Loop.jl:6` docstring "charges", `tools/test/fixtures/two_terminals/order.allium`, `tools/test/spec_diagrams_test.exs`, and the docs worker-wire, bcbs239-mapping, data-sources, representativeness, test-plan, guide/01.
 4. Veridian port of the vocabulary steps 1 and 2 is waiting on the lean-ctx copy guard (user to lift or run the copy).
 
 ## Gap review against a regulated financial institution's internal platform (marked 2026-11-17)
@@ -489,6 +482,7 @@ rerun.
   state that id format.
 - `ash` upgraded to 3.40.1 (and its dependency `spark` to 2.7.12) for advisory
   EEF-CVE-2026-118894 (user approved 2026-12-09); the audit reports none.
+`increment6-plan.md` also still describes the deleted restart counter (D-113).
 
 ## Increment 6, left from work package 1 (audit, 2026-12-09)
 
@@ -617,10 +611,10 @@ NEXT PRIORITIES (owner, 2026-12-13: "Plan de-risking spikes for steps 2, 3 and 4
 - Update policy sections 1, 5, 6 and 8 after the owner confirms D-127. Stage: section 8. Depends on: owner confirmation; the decision entry below.
 - Paste the D-127 entry into `docs/design/decisions.md` (it ends at D-126). Stage: section 9. Depends on: none.
 - Trace validation: check events recorded from real runs against the model's step relation, first on `dispatch_calc_store`. Stage: 3 (part 6). Depends on: stage 2.
-- Runtime monitors: model invariants as assertions over the projected real state in integration, property and chaos tests. Stage: 3 (part 6). Depends on: stage 2; the adapter race (intermittent `HostSupplyReplayTest` and `PortTest` failures) fixed first.
+- Runtime monitors: model invariants as assertions over the projected real state in integration, property and chaos tests. Stage: 3 (part 6). Depends on: stage 2; the adapter race fixed first.
 - Exhaustive spike: TLC and `--inductive-invariant` on `calc_store_fence` and `dispatch_calc_store`, compared with Veil. Stage: 2. Depends on: stage 0; D-125 open sizes and caching are part of it.
 - Canonical key encoding: keep `sha256_v1`, or add RFC 8949 or RFC 8785 as a new scheme (D-041), with cross-language vectors. Stage: 1. Depends on: user answer Q7.
-- Coverage gate for obligations: `# obligation:` tags on the StreamData tests, coverage as a gate step with a negative control (closes the gap of the 15 of 43 spec 02b obligations with no test). Stage: 0. Depends on: none.
+- Coverage gate for obligations: `# obligation:` tags on the StreamData tests, coverage as a gate step with a negative control (closes that gap). Stage: 0. Depends on: none.
 - Numerical robustness: BigFloat reference for one formula chain, IntervalArithmetic.jl bounds, metamorphic properties. Stage: 4. Depends on: the primary MAR21 text (not in the repo; D-039).
 - AD reconciliation spec: tolerance, non-differentiable cases, the four checks. Stage: 4, part 4. Depends on: user answer Q11; the primary MAR21 text (D-039).
 - Optional Lean file on FRTB aggregation over the reals. Stage: 5, part 7. Depends on: the owner asking for it.
@@ -634,10 +628,61 @@ Added by D-128 (owner answers, 2026-12-13):
 - Build the three calculation node fields `completed_at`, `computed_by` and `failure_reason`; until then they stay the open question in spec 02b. Depends on: none.
 - Exact input types for kinds that lose information under the 6-decimal rate rounding (bond prices in 32nds, volumes): a scheme-level ruling and spec, extending the frozen encoding (D-041, D-082). Depends on: stage 1 scheme ruling (`sha256_v1` kept, D-128 Q7).
 - Run cut-off and resume model (spec 06 `StartScheduledRun`, `RunCompletes`, `RunFails`, `DeadlineMissed`; spec 20 `ResumeFromCalcStore`; properties `SameCutoffAndAsOf`, `NoLoss`). Written after the TLC and inductive-invariant spike; the rest of 06 and 20 stay Allium-only. Depends on: stage 2 spike.
-- Autodiff reconciliation spec with the D-128 Q11 defaults: tolerance (0.01 percent or 0.01 in reporting currency, per risk class; an assistant proposal, not a regulatory figure), keep the prescribed bump and alert on mismatch, "autodiff not eligible" flag per calculation node, central difference stays the default (D-039). Depends on: the primary MAR21 text (D-039); stage 4, part 4.
+- Autodiff reconciliation spec with the D-128 Q11 defaults: tolerance (0.01 percent or 0.01 in reporting currency, per risk class; an assistant proposal, not a regulatory figure), keep the prescribed bump and alert on mismatch, "autodiff not eligible" flag per node, central difference stays the default (D-039). Depends on: the primary MAR21 text (D-039); stage 4, part 4.
 - Q2 experiment: shrink the Allium text of `calc_store_fence` to a domain paragraph plus model pointers, then have protocol reviewers judge it. Depends on: none; gates the shrinking of other protocol specs.
 
 
 ## Swaption prototype (user, 2026-12-15; after the IRS demonstration, D-129)
 
 Build the test of `composed-instruments.md` section 6.
+
+## Independent libraries for cross-checking (user, 2026-12-15, D-135)
+
+Look for libraries similar to QuantLib to cross-check each other and to add to the validation process
+(golden values, model validation, spec 21). QuantLib is the first. For each candidate: what it
+covers (swaps, curves, bonds, options, FRTB or sensitivities), licence, how it is run offline and
+reproducibly (Nix), whether it is independent of QuantLib code, and which of our cases it can
+reference. Candidates to evaluate, named from memory and not checked: FinanceModels.jl (already our
+stack), Open Source Risk Engine, OpenGamma Strata. Rule: no cloud or API-key calls.
+
+## IRS demonstration: where it stands (2026-12-15, D-129)
+
+Done: instrument definition from Allium; pricing incl. started swaps, spread and forward start; QuantLib cases (5, accepted D-135);
+GIRR delta (one-sided) and charge (`julia/VeridianFRTB`, spec 11b); book netting (`VeridianIRSBook`); batch definition and
+backward planner (`VeridianBatch`); worker models `irs:price_chunk` and `irs:charge`; distributed run test (20 chunks on 4 workers,
+3 tests pass); report with the FRTB charge and EBA MKR_6/16/19 over invented denominators (`VeridianReport`).
+Run: `devenv shell -- veridian-demo-irs [n_positions] [output.md]` (one process, prints the report).
+Also done (later the same day): the distributed run builds the report (`irs:value_chunk`, `build_report_from_chunks`, test
+`irs_report_test.exs`: byte for byte equal to the single-process report); the speed-up measured (see the distributed run entry);
+root README, generated spec index (`tools/spec-index.sh`, checked by the gate).
+Next: (1) stage 0 (adapter race, 15 untested obligations of spec 02b); (2) decide on warming workers before `ready`;
+(3) `build_report_from_chunks` converts rows with `Float64`, which decoded Money and YearFraction do not support; the test
+script converts them itself, so the package path with real decoded rows is untested (make the function accept decoded rows).
+Open for the owner: reduced GIRR risk weights (MAR21.44, off by default); inflation and cross-currency basis factors (out of scope);
+whether MKR_6 row 0540 is the right cell under FRTB (it may be the older standardised approach).
+
+## Result codec: records containing Money (2026-12-15)
+
+`VeridianResults` cannot read back a record with a Money field when JSON is loaded
+(`JSONArrowExt._convert`, "Cannot convert ... to MoneyWire"). Fix with a failing round-trip
+test first; then the IRS results can become records. Until then they are row vectors.
+
+## Distributed IRS run: runs, 3 tests pass (2026-12-15)
+
+`control_plane/test/veridian/worker/irs_distributed_test.exs` (helpers `test/support/irs_e2e.ex`,
+`read_result.jl`): 20 chunk nodes on 4 real Julia workers, then the charge node (equals the
+single-process charge within 1e-9); rerun is all memo hits; a rejected chunk. Run with
+`devenv up` (Postgres), then `cd control_plane && MIX_ENV=test mix test --only julia test/veridian/worker/irs_distributed_test.exs`
+inside `devenv shell` (setup script: create and migrate the test database first).
+MEASURED (2026-12-15, `irs_scaling_test.exs`, run with `--only scaling`; one laptop, ready workers, timer from enqueue):
+a worker's first job takes about 20 s (compilation of the pricer and the result codec), and each later 50-swap chunk
+about 43 ms (pricing 50 swaps warm is 19 ms in one process; generating the 1000-swap book 11 ms). 100 chunks:
+1 worker 24.9 s (first result 20.6 s), 4 workers 23.0 s (first result 21.5 s), a 1.08x speed-up. So at this size the
+time is the one-off warm-up of each worker, not the work, and 4 workers cannot help. A speed-up shows only when the work
+per worker is well above 20 s (on the order of 10^5 swaps per worker at today's speed) or when the warm-up is removed
+(workers that warm up before reporting `ready`, or a precompiled image). Do not claim a distributed speed-up from the
+1000-swap demonstration. Decision for the owner: leave as is (honest), or warm workers up before `ready`.
+Gap found by reading (control plane, not changed): when a prerequisite fails, the dependent
+charge bind returns `{:error, :not_ready}` and records no reason naming the failed chunk. The
+test asserts what is observed. Decide whether a failed prerequisite should be recorded on the dependent.
+Also: no Elixir reader for Arrow results; the test reads the charge through Julia.

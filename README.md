@@ -38,7 +38,7 @@ tries to answer by construction:
 
 None of this makes a figure compliant. Compliance belongs to the bank; Veridian
 supplies evidence that can be inspected. What each check does and does not
-establish is set out [below](#what-is-checked-and-how-far).
+establish is set out in [ASSURANCE.md](ASSURANCE.md).
 
 ## How specs, models and code are tied
 
@@ -185,15 +185,17 @@ tags in the repository stay authoritative.
 
 ## Reading path
 
-1. `specs/access/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
-2. `specs/config/05-configuration-release.allium` and
+1. [ASSURANCE.md](ASSURANCE.md): what is proven, what is tested, what is reviewed
+   and what is not covered, with the status of each link.
+2. `specs/access/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
+3. `specs/config/05-configuration-release.allium` and
    `specs/model-risk/21-model-risk-management.allium`: release control and model validation.
-3. `specs/calculation/02-calculation-graph.allium`: the calculation store (memoization).
-4. `specs/compute/07-julia-workers.allium`: workers, bundles, host supply.
-5. `specs/regulatory/11-frtb-sa.allium` and `specs/regulatory/22-simplified-standardised-approach.allium`:
+4. `specs/calculation/02-calculation-graph.allium`: the calculation store (memoization).
+5. `specs/compute/07-julia-workers.allium`: workers, bundles, host supply.
+6. `specs/regulatory/11-frtb-sa.allium` and `specs/regulatory/22-simplified-standardised-approach.allium`:
    regulatory calculations.
-6. `models/README.md`: what each model covers and what it does not.
-7. `docs/design/decisions.md`: the decision log, with the reasoning.
+7. `models/README.md`: what each model covers and what it does not.
+8. `docs/design/decisions.md`: the decision log, with the reasoning.
 
 For a picture first, `docs/diagrams/` holds a state diagram of every state
 machine in the specs. They are generated from the specs, and the checks fail when
@@ -222,13 +224,23 @@ spec alone gives spurious unresolved-reference warnings.
 The model checks alone run as `devenv shell -- veridian-quint-check`; the Elixir
 and Julia tests as `veridian-test` and `veridian-julia-test`.
 
+To see the demonstration (a book of 1000 interest rate swaps, its FRTB general
+interest rate risk delta charge and a report) run
+`devenv shell -- veridian-demo-irs`. It runs in one process and prints the report;
+the report's bank-wide denominators are invented and say so.
+
 ## The code
 
 | Path | What it is | Check |
 |---|---|---|
 | `julia/VeridianCanonical/` | The canonical form of results and input content, and their hashes (scheme `sha256_v1`): typed money, rates, discount factors and year fractions, exact half-even rounding; frozen vectors from an independent Python implementation | `devenv shell -- veridian-julia-test` |
 | `julia/VeridianResults/` | Result files in Arrow, read back to exactly the value whose hash names them | `devenv shell -- veridian-julia-test` |
-| `julia/VeridianWorker/` | The worker process that runs jobs for the control plane (so far with test models only) | `devenv shell -- veridian-julia-test` |
+| `julia/VeridianWorker/` | The worker process that runs jobs for the control plane; besides test models it runs `irs:price_chunk` and `irs:charge` of the demonstration | `devenv shell -- veridian-julia-test` |
+| `julia/VeridianInstruments/` | Overnight index swaps: types and validation generated from `specs/instruments/ois-swap.allium` by `tools/instrument_gen`, pricing (started swaps, spread, forward start; calendars and fixings are data), and the one-sided GIRR delta; reproduces five QuantLib cases | `devenv shell -- veridian-instrument-check` |
+| `julia/VeridianFRTB/` | The FRTB sensitivities-based GIRR delta capital charge as MAR21 states it (risk weights, correlations, three scenarios, aggregation), specified in `specs/regulatory/11b-girr-delta-charge.allium` | `devenv shell -- veridian-frtb-check` |
+| `julia/VeridianIRSBook/` | A deterministic book of swaps, netting of their deltas, and the charge of the book | `devenv shell -- veridian-frtb-check` |
+| `julia/VeridianBatch/` | Typed batch definitions in Julia with a canonical hash, and the plan worked backward from the deadline (critical path, list scheduling); a prototype, not connected to the scheduler | `devenv shell -- veridian-frtb-check` |
+| `julia/VeridianReport/` | The demonstration report: the charge tables with MAR21 paragraph ids, and three EBA risk indicators over invented bank-wide denominators | `devenv shell -- veridian-demo-irs` |
 | `control_plane/` | The Elixir control plane so far: the calculation-graph calculation store in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
 
 The calculation store's rules are a pure state machine that replays the traces of
@@ -270,8 +282,8 @@ implementation must guarantee.
 - **Not covered:** the Elixir and Julia code is not proven correct; liveness is
   shown by example runs, not checked under fairness; time, versioning and
   retention are abstracted in the models; numerics beyond golden points; governance
-  rules that exist only as prose are reviewed by people. What each model does
-  not cover is listed in `models/README.md`.
+  rules that exist only as prose are reviewed by people. The full list, with the
+  status of each link, is in [ASSURANCE.md](ASSURANCE.md).
 
 ## Status and limits
 
@@ -279,9 +291,15 @@ implementation must guarantee.
   canonical-form package, the calculation store, input versions, dispatch and the workers
   of a single host. Not built: distribution across hosts, the planner (so a
   restarted control plane cannot yet rebuild its unfinished jobs by itself),
-  identities and the front ends. No pricing or regulatory calculation is
-  implemented, so the regulation chains above end at the specification for
-  those.
+  identities and the front ends. One calculation chain is implemented end to
+  end: overnight index swaps, their GIRR delta and the FRTB GIRR delta charge
+  (specs 09, 11b and `specs/instruments`), priced against QuantLib reference
+  values and runnable as 20 chunk jobs on four real workers (a control-plane test,
+  `irs_distributed_test.exs`). The rest of the regulation chains end at the
+  specification: no vega, curvature, other risk class, other instrument or
+  report template is implemented. The demonstration's report built from the
+  distributed results equals the one built in a single process, byte for byte
+  (`irs_report_test.exs`).
 - Apalache 0.63.0 is packaged in the Nix environment, and one bounded check was
   recorded: a two-step check of one invariant on `host_supply` took 21 seconds
   (`docs/design/spec-and-model-policy.md`, section 5). By hand on
@@ -289,9 +307,9 @@ implementation must guarantee.
   `models/README.md`). It is not part of the default gate. TLC and inductive
   invariant checks have not been tried.
 - Reported sensitivities are the regulation's prescribed shift-and-revalue
-  (bump-and-reprice) figures. Automatic differentiation is planned as an internal
-  reconciliation, not as the reported figure; no Julia package in the repository
-  depends on an AD library yet (`docs/design/decisions.md`, D-127).
+  (bump-and-reprice) figures; GIRR delta is the one-sided bump of MAR21.19
+  (D-130). Automatic differentiation is used only in tests, as a cross-check
+  against a central difference (D-133), not as the reported figure.
 - The environment is declared in Nix, but the lock file that pins every input
   (`devenv.lock`) is git-ignored and not published, so a fresh clone may resolve
   different versions.

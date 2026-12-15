@@ -1,0 +1,17 @@
+-- allium: 3
+
+entity Order {
+    amount: Integer
+    status: open | paid
+
+    transitions status {
+        open -> paid
+        terminal: paid
+    }
+}
+
+rule PayOrder {
+    when: OrderPaid(order)
+    requires: order.status = open
+    ensures: order.status = paid
+}

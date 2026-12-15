@@ -377,3 +377,15 @@ instrument from its Allium definition (D-132): `specs/instruments/ois-swap.alliu
   checks the generated file, the generator tests and the Julia tests of the package.
 - Limits: invariants cannot sit inside a variant (Allium 3.7.2), so rules of a subtype are
   top-level; a field typed by an abstract type is refused (see `docs/design/composed-instruments.md`).
+
+## Spec index: `tools/spec-index.sh`
+
+`tools/spec-index.sh` writes `docs/spec-index.md`, a generated index of every spec under `specs/`:
+its path, its Scope header, the models that mention it or carry its `-- model:` tags, and its
+`-- reg:` ids. The output is deterministic (no dates), so a stale index is a diff.
+
+    tools/spec-index.sh            write docs/spec-index.md
+    tools/spec-index.sh --check    exit 1 if docs/spec-index.md differs from the generated text
+
+- Gate: `veridian-spec-check` runs `tools/spec-index.sh --check`. Never edit the index by hand.
+- Test: `tools/test/spec_index_test.sh` (negative controls run on a copy of the tree).

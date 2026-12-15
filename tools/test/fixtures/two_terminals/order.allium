@@ -1,0 +1,37 @@
+-- allium: 3
+
+entity Order {
+    amount: Integer
+    status: open | paid | cancelled | refunded
+
+    transitions status {
+        open -> paid
+        open -> cancelled
+        paid -> refunded
+        terminal: cancelled
+        terminal: refunded
+    }
+}
+
+rule OpenOrder {
+    when: OrderPlaced(amount)
+    ensures: Order.created(amount: amount, status: open)
+}
+
+rule PayOrder {
+    when: OrderPaid(order)
+    requires: order.status = open
+    ensures: order.status = paid
+}
+
+rule CancelOrder {
+    when: OrderCancelled(order)
+    requires: order.status = open
+    ensures: order.status = cancelled
+}
+
+rule RefundOrder {
+    when: OrderRefunded(order)
+    requires: order.status = paid
+    ensures: order.status = refunded
+}

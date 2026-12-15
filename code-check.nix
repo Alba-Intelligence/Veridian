@@ -1,7 +1,7 @@
 # The code gate: the Elixir control plane (Ash, PostgreSQL) and the Julia
 # canonical-form package, with their tests, Dialyzer, the Quint trace fixtures
-# and the calculation store measurements. Imported by devenv.nix; kept in its
-# own file, apart from the specification gate (spec-check.nix) (D-083).
+# and the calculation store measurements. Imported by devenv.nix in this repository and by
+# the release tree, so both run the same checks (D-083).
 {pkgs, ...}: let
   # Runs the rest of a script against devenv's postgres service (below): starts
   # it unless it is already up (`devenv up`), and stops it on exit only if this
@@ -98,6 +98,51 @@ in {
     nice -n 10 julia --project=test test/runtests.jl
   '';
 
+  # The FRTB sensitivities-based method (specs 11, 11b): the GIRR delta charge
+  # against the formulas of MAR21 and the transcribed Table 2.
+  scripts.veridian-frtb-check.exec = ''
+    set -eu
+    export JULIA_PKG_OFFLINE=true
+    cd "$DEVENV_ROOT/julia/VeridianFRTB"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
+    # The book of swaps netted into the charge (spec 11b, D-129).
+    cd "$DEVENV_ROOT/julia/VeridianIRSBook"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
+    # The report of the demonstration book (golden layout test).
+    cd "$DEVENV_ROOT/julia/VeridianReport"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
+    # The committed example deliverables must be what the demonstration produces now.
+    cd "$DEVENV_ROOT"
+    example_tmp="$(mktemp -d)"
+    veridian-demo-irs 1000 "$example_tmp/irs-demo-report.md" "$example_tmp/irs-demo-submission.md" "$example_tmp/irs-demo-submission.csv" >&2
+    for f in irs-demo-report.md irs-demo-submission.md irs-demo-submission.csv; do
+      cmp "$example_tmp/$f" "docs/examples/$f" || {
+        echo "docs/examples/$f is stale: run veridian-demo-irs 1000 docs/examples/irs-demo-report.md docs/examples/irs-demo-submission.md docs/examples/irs-demo-submission.csv" >&2
+        exit 1
+      }
+    done
+    rm -rf "$example_tmp"
+    # The batch definition and its backward plan (D-122; docs/design/batch-dsl.md).
+    cd "$DEVENV_ROOT/julia/VeridianBatch"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
+  '';
+
+  # The IRS demonstration (D-129): book, batch definition and plan, GIRR delta
+  # charge, report. `veridian-demo-irs [n_positions] [output.md]`; prints the
+  # report when no file is given. The distributed run is a control-plane test
+  # (control_plane/test/veridian/worker/irs_distributed_test.exs).
+  scripts.veridian-demo-irs.exec = ''
+    set -eu
+    export JULIA_PKG_OFFLINE=true
+    cd "$DEVENV_ROOT"
+    julia --project=julia/VeridianReport/test -e 'using Pkg; Pkg.instantiate()' >&2
+    julia --project=julia/VeridianReport/test julia/VeridianReport/bin/demo.jl "$@"
+  '';
+
   # The canonical-form and hash package (D-075, D-082): frozen vectors from the
   # independent Python generator, property tests, Aqua and JET.
   scripts.veridian-julia-test.exec = ''
@@ -107,6 +152,7 @@ in {
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     julia --project=test test/runtests.jl
     veridian-instrument-check
+    veridian-frtb-check
     cd "$DEVENV_ROOT/julia/VeridianWorker"
     julia --project=. -e 'using Pkg; Pkg.instantiate()'
     julia --project=test -e 'using Pkg; Pkg.instantiate()'

@@ -1,0 +1,6 @@
+-- allium: 3
+
+rule OpenOrder {
+    when: OrderPlaced(amount)
+    ensures: Order.created(amount: amount, status: open)
+}

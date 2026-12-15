@@ -1,0 +1,35 @@
+-- allium: 3
+
+entity WorkItem {
+    status: state | end | note | open
+
+    transitions status {
+        state -> end
+        end -> note
+        note -> open
+        terminal: open
+    }
+}
+
+rule RaiseWorkItem {
+    when: WorkItemRaised(work_item)
+    ensures: WorkItem.created(status: state)
+}
+
+rule EndWorkItem {
+    when: WorkItemEnded(work_item)
+    requires: work_item.status = state
+    ensures: work_item.status = end
+}
+
+rule NoteWorkItem {
+    when: WorkItemNoted(work_item)
+    requires: work_item.status = end
+    ensures: work_item.status = note
+}
+
+rule ReopenWorkItem {
+    when: WorkItemReopened(work_item)
+    requires: work_item.status = note
+    ensures: work_item.status = open
+}

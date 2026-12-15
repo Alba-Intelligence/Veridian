@@ -34,11 +34,17 @@ D-127 (`docs/design/structure-and-behaviour-single-sourcing.md`;
 Allium spec the source of structure: entities, fields, status values and relations
 are written once, in Allium. The Quint types are meant to be a generated
 projection of them: ids as bounded ints, fields the protocol does not read
-dropped, and each drop declared with a reason in a mapping file. That is not in
-use yet. The generator is a spike (`tools/entity_gen/`; see `tools/README.md`),
-`veridian-spec-check` does not run it, and `entities.qnt` stays hand-written until
-the generator is wired into the gate. The spike's output for spec 02 is
-`models/generated/calculation_graph_types.qnt`. No model imports it yet.
+dropped, and each drop declared with a reason in a mapping file. The entity
+generator (`tools/entity_gen/`; see `tools/README.md`) is run by the gate
+(`models/generated_check.sh`, part of `veridian-spec-check`), but only to check
+that its output for spec 02, `models/generated/calculation_graph_types.qnt`, is
+fresh. `entities.qnt` is still hand-written and no model imports the generated
+types yet. Generated files all start with the marker line `// GENERATED FROM
+ALLIUM: do not edit`; the gate fails if one is stale, edited by hand, or if the
+marker appears elsewhere. The other generated files in `models/generated/`
+(`*_transitions.qnt`, `*_contracts_*.qnt`, `*_invariants.qnt`) come from
+`tools/contract_check/` (see `tools/README.md`) and are checked the same way. No
+generator is proven: the gate checks freshness, not correctness.
 
 ## How a model relates to its Allium spec (D-127)
 
