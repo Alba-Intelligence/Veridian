@@ -1,0 +1,8 @@
+[deps]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+VeridianBatch = "5f2c9d1e-7a3b-4c8e-9d61-2b4e8f0a6c35"
+VeridianCanonical = "3b854208-4964-4d80-9ead-b902ffac3818"
+
+[sources]
+VeridianBatch = {path = ".."}
+VeridianCanonical = {path = "../../VeridianCanonical"}

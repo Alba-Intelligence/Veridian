@@ -1,0 +1,135 @@
+-- allium: 3
+-- 11b-girr-delta-charge.allium
+
+-- Scope: the FRTB standardised approach delta capital requirement for general
+--   interest rate risk (GIRR), as the Basel text MAR21 defines it (chapter
+--   MAR21 as supplied by the owner on 2026-12-15, docs/regulatory/). Formulas
+--   and parameters are transcribed here, each with its paragraph.
+-- Includes: net and weighted sensitivities, risk weights, correlations, the
+--   three correlation scenarios, within-bucket and across-bucket aggregation,
+--   the delta risk charge of the risk class.
+-- Excludes: vega and curvature (spec 11), inflation and cross-currency basis
+--   risk factors (not in the interest rate swap demonstration, D-129), the
+--   sensitivity itself (09, instruments: one-sided bump, MAR21.19, D-130),
+--   the sum over risk classes and the choice of desks (11, MAR21.7).
+-- Vocabulary:
+--   bucket: all GIRR risk factors of one currency (MAR21.41).
+--   net sensitivity: sum of the sensitivities of all instruments to one risk
+--     factor, so opposite positions offset (MAR21.4(2)).
+--   weighted sensitivity: net sensitivity times the risk weight (MAR21.4(3)).
+--   scenario: a set of correlation parameters (medium, high, low), MAR21.6.
+-- Dependencies: 09, 11, instruments/ois-swap.
+
+value TenorPoint {
+    tenor_years: Decimal
+    amount: Decimal
+}
+
+-- Net sensitivities (PV change per unit rate, MAR21.19) of one currency, one
+-- per prescribed tenor, in the order of MAR21.42 Table 1.
+value GirrBucket {
+    currency: String
+    sensitivities: List<TenorPoint>
+}
+
+-- The result of the aggregation under one correlation scenario (MAR21.6).
+value ScenarioCharge {
+    scenario: medium | high | low
+    amount: Decimal
+}
+
+contract GirrDeltaCharge {
+    -- One entry per scenario, in the order medium, high, low.
+    girr_delta_scenarios: (buckets: List<GirrBucket>) -> List<ScenarioCharge>
+    -- The largest of the three (MAR21.7).
+    girr_delta_charge: (buckets: List<GirrBucket>) -> Decimal
+
+    @invariant PrescribedTenors
+        -- reg: MAR21.8 MAR21.42
+        -- The risk factors of a bucket are the ten tenors 0.25, 0.5, 1, 2, 3,
+        -- 5, 10, 15, 20 and 30 years of its risk-free yield curve. A bucket
+        -- with another set of tenors is a deterministic rejection naming the
+        -- tenor, never interpolated or dropped.
+
+    @invariant RiskWeights
+        -- reg: MAR21.42
+        -- Table 1, in percent, by tenor: 0.25y 1.7, 0.5y 1.7, 1y 1.6, 2y 1.3,
+        -- 3y 1.2, 5y 1.1, 10y 1.1, 15y 1.1, 20y 1.1, 30y 1.1. These are the
+        -- numbers of the table; they are divided by sqrt(2) only when the
+        -- configuration says so and the currency is a specified one (see
+        -- ReducedRiskWeights).
+
+    @invariant ReducedRiskWeights
+        -- reg: MAR21.44
+        -- For the specified currencies (EUR, USD, GBP, AUD, JPY, SEK, CAD and
+        -- the bank's domestic reporting currency) the risk weights may, at the
+        -- bank's discretion, be divided by sqrt(2). The discretion is a
+        -- configuration value, off by default until the owner decides (open question).
+
+    @invariant WeightedSensitivity
+        -- reg: MAR21.4
+        -- WS_k = RW_k * s_k, with s_k the net sensitivity of risk factor k.
+
+    @invariant WithinBucketCorrelation
+        -- reg: MAR21.46 MAR21.45
+        -- For two tenors Tk and Tl of the same curve:
+        --   rho_kl = max( exp( -3% * |Tk - Tl| / min(Tk, Tl) ), 40% ),
+        -- which reproduces Table 2 (footnote 13). Same tenor on a different
+        -- curve is 99.9% (MAR21.45); different tenor on different curves is
+        -- Table 2 times 99.9% (MAR21.47). Only one curve per currency exists
+        -- in the demonstration, so only the first applies there.
+
+    @invariant WithinBucketCharge
+        -- reg: MAR21.4
+        -- K_b = sqrt( max( 0, sum_k WS_k^2 + sum_k sum_{l != k} rho_kl WS_k WS_l ) ):
+        -- the quantity under the root is floored at zero.
+
+    @invariant AcrossBucketCharge
+        -- reg: MAR21.4 MAR21.50
+        -- With S_b = sum_k WS_k over the risk factors of bucket b:
+        --   charge = sqrt( sum_b K_b^2 + sum_b sum_{c != b} gamma_bc S_b S_c ),
+        -- gamma_bc = 50% between two currencies (MAR21.50). If the quantity
+        -- under the root is negative, S_b is replaced by
+        -- max( min( sum_k WS_k, K_b ), -K_b ) for every bucket and the
+        -- formula is applied again.
+
+    @invariant CorrelationScenarios
+        -- reg: MAR21.6
+        -- The aggregation is repeated for three scenarios. Medium: the
+        -- correlations as above. High: every correlation multiplied by 1.25
+        -- and capped at 100%. Low: every correlation replaced by
+        -- max( 2 * rho - 100%, 75% * rho ).
+
+    @invariant ChargeIsLargestScenario
+        -- reg: MAR21.7
+        -- The delta risk charge of GIRR is the largest of the three
+        -- scenario results. It is not negative.
+
+    @invariant SensitivityDefinition
+        -- reg: MAR21.19
+        -- Each input sensitivity is the PV01: the change in the value of the
+        -- instrument when the zero rate of one tenor of the risk-free curve
+        -- rises by 0.0001, divided by 0.0001 (one-sided, D-130).
+}
+
+actor ReportingEngine {
+    identified_by: GirrBucket
+}
+
+surface GirrDeltaCapital {
+    facing engine: ReportingEngine
+
+    context bucket: GirrBucket
+
+    exposes:
+        bucket.currency
+        bucket.sensitivities
+
+    contracts:
+        fulfils GirrDeltaCharge
+
+    @guarantee TranscriptionCrossCheck
+        -- The correlation matrix of Table 2 is transcribed as numbers and
+        -- recomputed from the formula of footnote 13; the two must agree to
+        -- the table's one decimal place. A transcription slip fails the test.
+}

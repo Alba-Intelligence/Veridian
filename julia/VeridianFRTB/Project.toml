@@ -1,0 +1,7 @@
+name = "VeridianFRTB"
+uuid = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
+authors = ["Alba Intelligence Ltd"]
+version = "0.1.0"
+
+[compat]
+julia = "1.11"

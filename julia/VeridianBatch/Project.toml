@@ -1,0 +1,14 @@
+name = "VeridianBatch"
+uuid = "5f2c9d1e-7a3b-4c8e-9d61-2b4e8f0a6c35"
+authors = ["Alba Intelligence Ltd"]
+version = "0.1.0"
+
+[deps]
+VeridianCanonical = "3b854208-4964-4d80-9ead-b902ffac3818"
+
+[compat]
+VeridianCanonical = "0.1"
+julia = "1.10"
+
+[sources]
+VeridianCanonical = {path = "../VeridianCanonical"}

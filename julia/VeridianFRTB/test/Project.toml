@@ -1,0 +1,11 @@
+[deps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+VeridianFRTB = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
+
+[sources]
+VeridianFRTB = {path = ".."}
+
+[compat]
+ForwardDiff = "1"
+julia = "1.11"
