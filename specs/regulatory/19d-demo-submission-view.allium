@@ -1,0 +1,137 @@
+-- allium: 3
+-- 19d-demo-submission-view.allium
+
+-- Scope: the demonstration submission view of the swap report (D-129): the
+--   figures of the report laid out as COREP-style templates (template code, row
+--   code, column code, cell value), a list of validation checks, and the flat
+--   list of cells. It shows what a deliverable looks like to a reader who
+--   knows COREP. It is NOT a filing.
+-- Includes: the header, two demonstration templates (sensitivities and charge)
+--   with their row and column codes, the cells of the published templates that
+--   the EBA risk indicators MKR_6, MKR_16 and MKR_19 read, the checks, the cell
+--   list with its order and number formats.
+-- Excludes: any published FRTB template (none is published, or none is in
+--   docs/regulatory/eba-corep-market-risk, which holds the CRR3 simplified
+--   standardised approach templates C 18.01 to C 23.01 only), the file format of
+--   a filing (XBRL), the taxonomy identifiers of cells, the validation rules of
+--   the EBA (spec 19c), the calculation of the figures (09, 11b).
+-- Vocabulary:
+--   template: a COREP template identified by a code such as C 02.00.
+--   row, column: the four-digit codes of a template's rows and columns.
+--   cell: one value at a template, row and column.
+--   demonstration template: a template invented for this view. Its code has
+--     the form "C DEMO.nn" so that it cannot be mistaken for a published one.
+-- Dependencies: 09, 11b, 19.
+
+value SubmissionHeader {
+    entity: String
+    reference_date: String
+    currency: String
+    framework: String
+}
+
+value SubmissionCell {
+    template: String
+    row: String
+    column: String
+    value: Decimal
+    source: String
+}
+
+contract SubmissionView {
+    -- The cells of the view, in the order of CellOrder.
+    submission_cells: (report: String) -> List<SubmissionCell>
+    -- The view as text: header, templates, checks, sources.
+    render_submission: (report: String) -> String
+    -- The cells as comma-separated lines with a header line.
+    cells_csv: (report: String) -> String
+
+    @invariant NotAFiling
+        -- The text says in its first lines, and the file header says, that the
+        -- view is a demonstration, that the entity is invented, that no EBA
+        -- taxonomy version applies, and that the bank-wide figures are INVENTED.
+
+    @invariant DemonstrationTemplates
+        -- Two demonstration templates, never given a published code:
+        --   C DEMO.01 "FRTB general interest rate risk, delta: sensitivities"
+        --     rows 0010 to 0100: the ten tenors 0.25, 0.5, 1, 2, 3, 5, 10, 15,
+        --     20, 30 years (MAR21.8), in that order;
+        --     columns 0010 net delta (USD per unit rate, MAR21.19), 0020 risk
+        --     weight (MAR21.42, a fraction), 0030 weighted sensitivity (MAR21.4(3)).
+        --   C DEMO.02 "FRTB general interest rate risk, delta: capital requirement"
+        --     rows 0010 medium, 0020 high, 0030 low correlation scenario
+        --     (MAR21.6), 0040 delta risk capital requirement (MAR21.7);
+        --     columns 0010 within-bucket requirement K_b, 0020 net weighted
+        --     sensitivity S_b, 0030 capital requirement of the scenario.
+        --     Row 0040 has column 0030 only: the largest of rows 0010 to 0030.
+
+    @invariant PublishedTemplateCells
+        -- reg: MAR21.7
+        -- The cells that the EBA risk indicators read, at the codes of the EBA
+        -- list of risk indicators (sheet 8):
+        --   C 02.00 r0540 c0010  risk exposure amount, traded debt instruments and
+        --                        interest rate derivatives (MKR_6 numerator):
+        --                        12.5 x the charge (CRR Article 92(6)(b))
+        --   C 02.00 r0010 c0010  total risk exposure amount (INVENTED)
+        --   F 10.00 r0010 c0010  derivatives held for trading, assets: the sum of
+        --                        positive trade fair values
+        --   F 10.00 r0010 c0020  the same, liabilities: absolute sum of negative
+        --   F 10.00 r0020 c0010 and c0020  derivatives that are economic hedges:
+        --                        0 (assumption: no swap is a hedge)
+        --   F 11.01 r0010 c0010 and c0020, F 11.02 r0010 c0005 and c0007
+        --                        hedge accounting derivatives: 0 (assumption)
+        --   F 01.01 r0380 c0010  total assets (INVENTED)
+        --   F 01.02 r0300 c0010  total liabilities (INVENTED)
+        -- The row and column labels of these published templates are not
+        -- transcribed here; only their codes, as the indicator list gives them.
+
+    @invariant Checks
+        -- Each check is printed as PASS or FAIL with its expression:
+        --   CHK1 C DEMO.02 r0040 c0030 equals the largest of r0010..r0030 c0030
+        --   CHK2 C 02.00 r0540 c0010 equals 12.5 x C DEMO.02 r0040 c0030
+        --   CHK3 per scenario, C DEMO.02 c0020 equals the sum of C DEMO.01 c0030
+        --   CHK4 every capital requirement and K_b is not negative
+        --   CHK5 each of MKR_6, MKR_16, MKR_19 is within [0, 1]
+        -- A failing check is shown, never hidden, and the CSV still lists the cells.
+
+    @invariant CellOrder
+        -- Cells sort by template code, then row code, then column code, as text.
+
+    @invariant NumberFormats
+        -- Amounts in USD, rounded half-even to whole units, no thousands
+        -- separator in the CSV and with a separator in the text view. Risk
+        -- weights as a fraction with four decimals. Ratios with four decimals.
+
+    @invariant Determinism
+        -- The same report gives the same text and the same CSV, byte for byte:
+        -- no clock, no host name, no random number.
+
+    @invariant CsvShape
+        -- Header line: template,row,column,value,source. One line per cell,
+        -- fields separated by a comma, no quoting needed (no field contains a
+        -- comma or a quote). The source column cites the MAR21 paragraph, the
+        -- CRR article, the EBA list cell reference, or the word INVENTED.
+}
+
+actor ReportingEngine {
+    identified_by: SubmissionHeader
+}
+
+surface DemonstrationSubmission {
+    facing engine: ReportingEngine
+
+    context header: SubmissionHeader
+
+    exposes:
+        header.entity
+        header.reference_date
+        header.currency
+        header.framework
+
+    contracts:
+        fulfils SubmissionView
+
+    @guarantee CellsAreFromTheReport
+        -- Every amount in the view equals the figure of the report it names
+        -- (09, 11b); the view recomputes nothing.
+}

@@ -1,0 +1,25 @@
+name = "VeridianReport"
+uuid = "8e1f3c2a-5b7d-4f9e-a3c6-2d8b4e1f7a09"
+authors = ["Alba Intelligence Ltd"]
+version = "0.1.0"
+
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+VeridianBatch = "5f2c9d1e-7a3b-4c8e-9d61-2b4e8f0a6c35"
+VeridianFRTB = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
+VeridianInstruments = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
+VeridianIRSBook = "b7e2d4a1-9c3f-4a6e-8d52-0f1e7c9a3b64"
+
+[sources]
+VeridianBatch = {path = "../VeridianBatch"}
+VeridianFRTB = {path = "../VeridianFRTB"}
+VeridianInstruments = {path = "../VeridianInstruments"}
+VeridianIRSBook = {path = "../VeridianIRSBook"}
+
+[compat]
+Dates = "1"
+VeridianBatch = "0.1"
+VeridianFRTB = "0.1"
+VeridianInstruments = "0.1"
+VeridianIRSBook = "0.1"
+julia = "1.11"
