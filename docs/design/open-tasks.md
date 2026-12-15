@@ -637,3 +637,7 @@ Added by D-128 (owner answers, 2026-12-13):
 - Autodiff reconciliation spec with the D-128 Q11 defaults: tolerance (0.01 percent or 0.01 in reporting currency, per risk class; an assistant proposal, not a regulatory figure), keep the prescribed bump and alert on mismatch, "autodiff not eligible" flag per calculation node, central difference stays the default (D-039). Depends on: the primary MAR21 text (D-039); stage 4, part 4.
 - Q2 experiment: shrink the Allium text of `calc_store_fence` to a domain paragraph plus model pointers, then have protocol reviewers judge it. Depends on: none; gates the shrinking of other protocol specs.
 
+
+## Swaption prototype (user, 2026-12-15; after the IRS demonstration, D-129)
+
+Build the test of `composed-instruments.md` section 6.
