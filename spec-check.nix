@@ -527,6 +527,7 @@ in {
     echo "allium check: clean"
     models/trace_check.sh
     models/generated_check.sh
+    veridian-instrument-check
     tools/reg-trace.sh --check
     veridian-diagram-check
     veridian-quint-check

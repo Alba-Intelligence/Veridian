@@ -1,0 +1,11 @@
+name = "VeridianInstruments"
+uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
+authors = ["Veridian"]
+version = "0.1.0"
+
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+
+[compat]
+Dates = "1"
+julia = "1.11"

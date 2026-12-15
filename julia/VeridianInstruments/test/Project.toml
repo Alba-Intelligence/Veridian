@@ -1,0 +1,13 @@
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+VeridianInstruments = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
+
+[sources]
+VeridianInstruments = {path = ".."}
+
+[compat]
+Dates = "1"
+ForwardDiff = "1"
+julia = "1.11"

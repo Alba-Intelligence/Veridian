@@ -11,7 +11,8 @@
 --   and ratings.
 -- Excludes:
 --   - Versioning (01), source approval and adapters (10): reused as is.
---   - Payload content and validation (instrument schemas): Julia (D-018).
+--   - Payload content and validation (instrument schemas): specs/instruments,
+--     run as generated Julia (D-132).
 --   - General-ledger reconciliation: later; v1 reconciles with the source
 --     systems and the front-office valuations.
 -- Dependencies: 01, 02, 06, 10, 13. Book designation and purpose: 28.

@@ -1,0 +1,201 @@
+-- allium: 3
+-- ois-swap.allium
+
+-- Authoritative for the swap's fields and rules (D-132). First version, built
+--   as a prototype on 2026-12-15.
+-- Scope: the single hand-written definition of a single-currency overnight
+--   index swap: fields, field rules, and what the swap must be able to do in
+--   the risk reporting flow. Julia types and validation are generated from it
+--   (tools/instrument_gen).
+-- Excludes: pricing formulas (hand-written Julia), schedule generation (03),
+--   curves (08). Calendars and fixings are inputs here: versioned data, never
+--   code (D-017, D-024).
+-- Vocabulary:
+--   GIRR delta: general interest rate risk sensitivity, MAR21.19.
+--   capability: a contract an instrument type fulfils; its functions must
+--     exist in Julia for every concrete subtype.
+--   rate: a decimal fraction, 0.01 means one percent.
+--   date: a Timestamp at midnight UTC.
+--   seasoned swap: one whose effective date is before the valuation date.
+--   fixing: the published overnight rate of one business day.
+
+enum Currency { EUR | USD | GBP }
+
+enum DayCount { `ACT/360` | `ACT/365F` }
+
+value Money {
+    amount: Decimal
+    currency: Currency
+}
+
+value ZeroCurve {
+    as_of: Timestamp
+    currency: Currency
+    tenor_years: List<Decimal>
+    zero_rates: List<Decimal>
+}
+
+-- Holidays and weekend days are data. valid_from and valid_to bound what
+-- the list covers; a date outside them is rejected, never assumed open.
+value Calendar {
+    name: String
+    valid_from: Timestamp
+    valid_to: Timestamp
+    weekend_days: List<Integer>
+    holidays: List<Timestamp>
+}
+
+value FixingSeries {
+    index_name: String
+    dates: List<Timestamp>
+    rates: List<Decimal>
+}
+
+value TenorSensitivity {
+    tenor_years: Decimal
+    amount: Money
+}
+
+------------------------------------------------------------
+-- Capabilities and calendar functions
+------------------------------------------------------------
+
+-- Calendars are matched by the names the trade states. A past fixing that is
+-- missing rejects the valuation, naming the index and the date (spec 09,
+-- SeasonedTradesUseFixings).
+contract Valuation {
+    present_value: (instrument: RatesInstrument, curve: ZeroCurve, fixings: FixingSeries, calendars: List<Calendar>) -> Money
+    accrued_interest: (instrument: RatesInstrument, curve: ZeroCurve, fixings: FixingSeries, calendars: List<Calendar>) -> Money
+}
+
+contract GirrDeltaCapability {
+    girr_delta: (instrument: RatesInstrument, curve: ZeroCurve, fixings: FixingSeries, calendars: List<Calendar>) -> List<TenorSensitivity>
+}
+
+contract CalendarRules {
+    is_business_day: (date: Timestamp, calendar: Calendar) -> Boolean
+}
+
+------------------------------------------------------------
+-- Instrument tree
+------------------------------------------------------------
+
+entity Instrument {
+    kind: RatesInstrument
+    trade_id: String
+    effective_date: Timestamp
+    maturity_date: Timestamp
+
+    invariant HasTradeId { trade_id != "" }
+    invariant MaturityAfterEffective { maturity_date > effective_date }
+}
+
+variant RatesInstrument : Instrument {
+    rates_kind: OisSwap
+    -- Inline: allium 3.7.2 reports a named enum used only by a variant as unused.
+    direction: pay_fixed | receive_fixed
+    -- Calendar of accrual and payment dates (following adjustment).
+    payment_calendar: String
+}
+
+variant OisSwap : RatesInstrument {
+    fixed: FixedLeg
+    floating: OvernightLeg
+}
+
+------------------------------------------------------------
+-- Legs: parts of an instrument, not instruments
+------------------------------------------------------------
+
+entity Leg {
+    kind: FixedLeg | OvernightLeg
+    notional: Money
+    day_count: DayCount
+
+    invariant PositiveNotional { notional.amount > 0 }
+}
+
+variant FixedLeg : Leg {
+    rate: Decimal
+}
+
+variant OvernightLeg : Leg {
+    index_name: String
+    spread: Decimal
+    -- Calendar of the index's fixing dates.
+    fixing_calendar: String
+}
+
+------------------------------------------------------------
+-- Rules of a subtype. Allium 3.7.2 rejects an invariant block inside a
+-- variant, so these are top-level.
+------------------------------------------------------------
+
+invariant SameCurrency {
+    for swap in OisSwaps:
+        swap.fixed.notional.currency = swap.floating.notional.currency
+}
+
+invariant SameNotional {
+    for swap in OisSwaps:
+        swap.fixed.notional.amount = swap.floating.notional.amount
+}
+
+-- effective_date and maturity_date are unadjusted: the schedule adjusts them
+-- on the payment calendar, so neither needs to be a business day.
+invariant HasPaymentCalendar {
+    for swap in OisSwaps:
+        swap.payment_calendar != ""
+}
+
+invariant HasFixingCalendar {
+    for leg in OvernightLegs:
+        leg.fixing_calendar != ""
+}
+
+invariant HasIndexName {
+    for leg in OvernightLegs:
+        leg.index_name != ""
+}
+
+invariant DollarFloatingUsesAct360 {
+    for leg in OvernightLegs:
+        leg.notional.currency = USD implies leg.day_count = `ACT/360`
+}
+
+------------------------------------------------------------
+-- Which instrument must be able to do what
+------------------------------------------------------------
+
+actor RiskEngine {
+    identified_by: Instrument
+}
+
+-- A capability attached to a type applies to every concrete type below it.
+surface RatesRisk {
+    facing _: RiskEngine
+
+    context instrument: RatesInstrument
+
+    exposes:
+        instrument.trade_id
+        instrument.effective_date
+        instrument.maturity_date
+        instrument.direction
+        instrument.kind
+        instrument.rates_kind
+        instrument.payment_calendar
+        for swap in OisSwaps:
+            swap.fixed.kind
+            swap.fixed.notional
+            swap.fixed.day_count
+            swap.fixed.rate
+            swap.floating.spread
+            swap.floating.index_name
+            swap.floating.fixing_calendar
+
+    contracts:
+        fulfils Valuation
+        fulfils GirrDeltaCapability
+        fulfils CalendarRules
+}

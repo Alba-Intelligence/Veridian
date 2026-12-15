@@ -83,6 +83,21 @@ in {
     nice -n 10 mix dialyzer
   '';
 
+  # Instrument definitions (D-132): the generated Julia matches the Allium
+  # definition, the generator rejects what `allium check` lets through, and
+  # every concrete instrument type has the functions its capabilities require.
+  # Called by veridian-spec-check and veridian-julia-test.
+  scripts.veridian-instrument-check.exec = ''
+    set -eu
+    export JULIA_PKG_OFFLINE=true
+    cd "$DEVENV_ROOT"
+    elixir tools/instrument_gen/instrument_gen.exs --check
+    nice -n 10 elixir tools/test/instrument_gen_test.exs
+    cd "$DEVENV_ROOT/julia/VeridianInstruments"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
+  '';
+
   # The canonical-form and hash package (D-075, D-082): frozen vectors from the
   # independent Python generator, property tests, Aqua and JET.
   scripts.veridian-julia-test.exec = ''
@@ -91,6 +106,7 @@ in {
     cd "$DEVENV_ROOT/julia/VeridianCanonical"
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     julia --project=test test/runtests.jl
+    veridian-instrument-check
     cd "$DEVENV_ROOT/julia/VeridianWorker"
     julia --project=. -e 'using Pkg; Pkg.instantiate()'
     julia --project=test -e 'using Pkg; Pkg.instantiate()'

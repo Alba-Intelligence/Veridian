@@ -352,3 +352,28 @@ nice -n 10 elixir tools/test/contract_check_s3b_test.exs
 Limits: the predicates run over the adapter's projection of the model's trace states, not over the
 code's state; applying them to the implementation needs the runtime monitor or property tests
 (projection of the real dispatcher and calculation store, and a binding from code events to rules).
+
+## Instrument definitions: `tools/instrument_gen`
+
+`tools/instrument_gen/instrument_gen.exs` generates the Julia types and validation of an
+instrument from its Allium definition (D-132): `specs/instruments/ois-swap.allium` becomes
+`julia/VeridianInstruments/src/generated/instruments.jl` (line 1 says GENERATED; never edit it).
+
+    elixir tools/instrument_gen/instrument_gen.exs [--spec P] [--out P] [--check]
+    elixir tools/test/instrument_gen_test.exs
+
+- It reads `allium parse`, because `allium model` drops variants and contracts. `--check`
+  regenerates in memory and fails if the file differs or is missing.
+- `allium check` accepts misspelt functions, fields, contracts and signature types, so the
+  generator checks every name and type itself and refuses any construct it does not handle
+  (never skips it). Each refusal has a test on a mutated copy of the spec.
+- Types: a type with subtypes becomes an abstract type, a leaf a struct with the inherited fields
+  copied in; Decimal fields of value types are type parameters (autodiff needs them).
+- Rules become `validate(x)`, which returns the names of the violated invariants.
+- A contract function whose first parameter is an instrument type is required for every concrete
+  type below the surface's `context` type: `missing_implementations()` lists the ones without a
+  Julia method. A contract function without such a parameter (calendar rules) must exist once.
+- Gate: `veridian-instrument-check` (run by `veridian-spec-check` and `veridian-julia-test`)
+  checks the generated file, the generator tests and the Julia tests of the package.
+- Limits: invariants cannot sit inside a variant (Allium 3.7.2), so rules of a subtype are
+  top-level; a field typed by an abstract type is refused (see `docs/design/composed-instruments.md`).

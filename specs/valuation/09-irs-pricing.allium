@@ -7,7 +7,8 @@
 -- Includes: what a valuation needs, what it must return, how life-cycle
 --   events and fixings are handled, how the planner expands an IRS request.
 -- Excludes:
---   - The trade payload fields: generated from the Julia types (D-018).
+--   - The trade payload fields: specs/instruments, from which the Julia types
+--     are generated (D-132).
 --   - Curves (08), calendars and conventions (03), sensitivities and FRTB
 --     (later spec, see F-2).
 -- Dependencies: 01, 02, 03, 08.
