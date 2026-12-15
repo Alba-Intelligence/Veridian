@@ -159,14 +159,14 @@ Limits:
   types. Id types (bounded ints in the design) are chosen by hand in the mapping.
   Only the tests' `quint typecheck` checks the output, and it covers the fixture and
   spec 02 only.
-- Output is types only: no behaviour, no traces, no gate wiring, no staleness check.
+- Output is types only: no behaviour and no traces. The gate checks that the generated file is fresh (`models/generated_check.sh`); no model imports the types yet.
 
 ## Contract check (S2 spike)
 
 `tools/contract_check/contract_check.exs` checks that every status change a Quint model
 makes is allowed by the Allium transition graphs (`transitions status { ... }`) of a
 spec: ladder step 2 of D-127, plan `docs/design/contract-compiler-spikes.md` section 2.
-Spike code: not wired into the gate. Run from the repository root, at `nice -n 10`:
+Spike code: the gate checks only that the generated files are fresh (`models/generated_check.sh`); the checks themselves are run by hand. Run from the repository root, at `nice -n 10`:
 
     elixir tools/contract_check/contract_check.exs generate --mapping tools/contract_check/mappings/calc_graph.json
     elixir tools/contract_check/contract_check.exs simulate --mapping tools/contract_check/mappings/calc_store_fence.json --runs 2000 --steps 60
@@ -217,7 +217,7 @@ bindings, loader, states, ensures, compiler, report, observer, check, replay). T
 `tools/contract_check/invariants.exs` compiles the Allium invariants of a spec into Quint `val`s
 and checks them on a model: ladder step 4 of D-127, plan `docs/design/contract-compiler-spikes.md`
 section 4. It extends the S2 library (same mapping conventions, same loaders; see Layout above). Spike code:
-not wired into the gate. Run from the repository root, at `nice -n 10`:
+Spike code: the gate checks only that the generated files are fresh (`models/generated_check.sh`); the checks themselves are run by hand. Run from the repository root, at `nice -n 10`:
 
     elixir tools/contract_check/invariants.exs compile  --mapping tools/contract_check/mappings/calc_graph_invariants.json
     elixir tools/contract_check/invariants.exs generate --mapping tools/contract_check/mappings/calc_graph_invariants.json
@@ -260,7 +260,7 @@ Limits: simulation only, nothing exhaustive; vacuity is detected by syntactic si
 bound to Quint actions into pre-checks and post-checks run on every bound action: the Quint back
 end of ladder step 3 of D-127, plan `docs/design/contract-compiler-spikes.md` section 3 (the
 Elixir back end is S3b). It reuses the S2 instance-import rewriting and the S4 front end and
-compiler (`lib/invariants/`). Spike code: not wired into the gate. Run from the repository root,
+compiler (`lib/invariants/`). Spike code: the gate checks only that the generated files are fresh (`models/generated_check.sh`); the checks themselves are run by hand. Run from the repository root,
 at `nice -n 10`:
 
     elixir tools/contract_check/contracts.exs compile  --mapping tools/contract_check/mappings/calc_store_fence_contracts_02b.json

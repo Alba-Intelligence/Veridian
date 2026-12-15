@@ -75,14 +75,14 @@ tests), SPIKE (a prototype exists, not in the gate), PLANNED (not built).
 | Step | What is enforced | Strength | Status |
 |---|---|---|---|
 | 0 | Names match both ways (`-- model:` and `// spec:` tags) | names only; meaning is reviewed | IMPLEMENTED |
-| 1 | Entity structure: Quint types generated from the Allium entities under a declared mapping (identifiers become small integers; a field the protocol does not read is dropped only if the mapping says so), regenerated and compared in the gate | exact, for structure | SPIKE: a spike, not in the gate, tried on one spec; the types in `models/entities.qnt` are still hand-written |
-| 2 | Status changes: every model step is a transition Allium allows, and every allowed transition is reached by some run | inclusion on the runs explored; exhaustive on the small instance if Apalache or TLC checks it | PLANNED; needs a de-risking spike |
-| 3 | Rule contracts: each rule's `requires` and `ensures` checked before and after every model action tagged with that rule | every run explored | PLANNED; needs a de-risking spike |
-| 4 | Invariants: Allium invariants compiled into Quint and model-checked, replacing the copies now written by hand in the models | every run explored | PLANNED; needs a de-risking spike |
+| 1 | Entity structure: Quint types generated from the Allium entities under a declared mapping (identifiers become small integers; a field the protocol does not read is dropped only if the mapping says so), regenerated and compared in the gate | exact, for structure | IMPLEMENTED for spec 02: the generator runs in the gate, which fails if `models/generated/calculation_graph_types.qnt` is stale; no model imports the types yet and `models/entities.qnt` is still hand-written |
+| 2 | Status changes: every model step is a transition Allium allows, and every allowed transition is reached by some run | inclusion on the runs explored; exhaustive on the small instance if Apalache or TLC checks it | SPIKE: the observer is generated for two models and the gate checks that it is fresh; the check itself (`tools/contract_check`) is run by hand, not in the gate |
+| 3 | Rule contracts: each rule's `requires` and `ensures` checked before and after every model action tagged with that rule | every run explored | SPIKE: pre- and post-checks are generated for two specs and the gate checks that they are fresh; the check itself is run by hand, not in the gate |
+| 4 | Invariants: Allium invariants compiled into Quint and model-checked, replacing the copies now written by hand in the models | every run explored | SPIKE: invariants are compiled for one spec and the gate checks that the output is fresh; the check itself is run by hand, not in the gate |
 
-Steps 2 to 4 need a translator from Allium expressions to Quint, limited to the
-part of the language the specs use; how much that is will be known only when it
-is tried. Together they form a refinement check: the model's behaviour must
+Steps 2 to 4 rest on a translator from Allium expressions to Quint, limited to the
+part of the language the specs use; `tools/README.md` lists what it supports and
+what it refuses. Together they form a refinement check: the model's behaviour must
 satisfy the contract. Each check comes with a negative control, a deliberately
 wrong spec or model that the check must reject.
 
