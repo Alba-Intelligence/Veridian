@@ -1,333 +1,392 @@
-# Veridian
+# Can an institution trust a number that an AI helped write?
 
-**Regulation, formalized. Computation, checked.**
+Formal methods applied to regulatory calculation, shown on one concrete case: the Basel capital charge for 1,000 interest rate swaps, built with Allium, Quint, Julia and Elixir.
 
-Veridian is a platform design, with a first slice of code, for computing a
-bank's market-risk regulatory figures so that every number can be **reproduced,
-explained and traced**: back to its inputs, to the code and environment that
-produced it, and to the part of the regulation it answers to.
+This repository is Veridian. The first part explains the idea and walks through the worked example; the [repository guide](#repository-guide) that follows says where things are and how to run them.
 
-This repository holds the specifications and executable protocol models that
-define it, the code built against them so far, and the tools that keep the
-three consistent.
+## The question
 
-## Why
+Formal models applied to regulatory texts are attractive and not new ^[1976: Reflections on TAXMAN: An Experiment in Artificial Intelligence and Legal Reasoning, Harvard Law Review Vol. 90, No. 5 (Mar., 1977), pp. 837-893. https://doi.org/10.2307/1340132]. The question here is how such guarantees can be maintained all the way to production, with an agentic workflow doing much of the writing:
 
-A regulatory figure (a capital charge, a sensitivity, a report cell) is the end
-of a long computation over market data, trades and reference data, run by code
-of a particular version in a particular environment. Supervisors, validators
-and auditors ask why it is what it is, and they ask again two years later.
-Most platforms answer by convention: careful people, logs, a wiki. Veridian
-tries to answer by construction:
+- How can a regulatory requirement be formalised, and shown to internal reviewers, regulators or auditors to be enforced?
+- How can one make sure that the code implementing the requirement is correct, and stays correct in production?
 
-- **The same inputs, code and environment give the same result**, and a result
-  is never silently replaced. Every figure is a node in one calculation graph,
-  identified by a hash of what it depends on (model version, as-of date, the
-  content hashes of its inputs, the results of its prerequisites), recorded in a
-  calculation store. An identical request is answered from the calculation store, not recomputed.
-- **Time is explicit.** Inputs are bitemporal: what was true on a date and what
-  was known when. A figure can be restated or reproduced as of any past moment.
-- **Control is part of the system.** Identity and rights, a hash-chained audit
-  log, four-eyes release control and independent model validation are specified
-  alongside the calculations.
-- **The design is checkable, not just written down.** Behaviour is specified in a
-  language reviewers can read, the protocols that can fail are modelled and
-  checked, and the code is tested against sampled runs of those models.
-- **A rule can be followed from the regulation to the test** that checks it, and
-  where the chain stops, the tools say so.
+A formal representation of the legal text is only one side. The other is the formalisation of the execution protocol, the calculation graph and the control plane. The models and the code must check each other, and the code must be able to replay traces generated from the models. The aim is to run it on a real compute grid, with the failure modes and concurrency of a production system. That last step is not done yet (see [What this does not do](#what-this-does-not-do)).
 
-None of this makes a figure compliant. Compliance belongs to the bank; Veridian
-supplies evidence that can be inspected. What each check does and does not
-establish is set out in [ASSURANCE.md](ASSURANCE.md).
+For the project description in full (the tie between specifications, models and code, what is checked and how far, the roles of the control plane and the compute plane), see [PROJECT.md](PROJECT.md); for what is proven, tested and reviewed, [ASSURANCE.md](ASSURANCE.md).
 
-## How specs, models and code are tied
+The rest of this part gives the idea (why now, what formal methods are, how the pieces connect), then follows one calculation through five layers.
 
-A protocol that can fail (where ordering, retries or crashes decide
-correctness) is described three times, and each description has its own job.
-Other rules have no model; for them the spec and the code are the two
-descriptions.
+## Why now: regulators are formalising, and agents can help keep up
 
-| Role | Written in | What it says |
+Regulatory requirements keep getting more elaborate: more risk classes, more parameters, more reports, more precise data definitions. Regulators and supervisors are moving in the same direction as formal methods: official machine-readable taxonomies, ontologies, data point models and reporting templates with identified cells. A cell that has an identifier and a definition is a statement that can be checked, which is a natural match for specifications.
+
+Writing a precise specification of hundreds of pages of text is tedious, the volume makes it error-prone, and few people can do it. AI agents help here, with a caveat: an agent that writes code and specifications very quickly is also wrong very quickly, and confidently. What makes it usable is the harness placed around it. Formal specifications, models that can say no, independent cross-checks and commit gates are that harness: the agent proposes, the harness disposes. Agents make formalisation affordable. Formalisation makes agent output trustworthy.
+
+## What formal methods are
+
+Formal methods are mathematical logic applied to software engineering (including hardware description languages).
+
+The first hurdle is to choose the right logic for the problem. The formal verification of a communication protocol needs an understanding of time (temporal logic, implemented via state machines). Recent spectacular mathematical results use Lean, which formalises proofs of theorems (dependent type theory). Different problem, different logic, different specification language, different guarantees.
+
+A formal language describes external _behaviour_, as distinct from _implementation_: the data, its properties, and invariants (what must remain true no matter what).
+
+Here, Allium describes the overall behaviour of the system: what a model, an instrument, a calculation, a regulation or a report is. Once a batch is requested, it is sent for distributed calculation, which has to be synchronised, stored safely and made available. That requires extensive communication between systems, and ordering, retries and crashes decide whether it is correct. That protocol is modelled in Quint.
+
+## From formalisation to code
+
+Formalisation is separate from implementation: the code still has to be shown to enforce the specifications. Each interface where two sources of knowledge connect is another place where statements have to be kept in sync, so the number of interfaces is kept small. The flow is:
+
+- Allium is drafted by agents and reviewed by the owner, as a high-level description of the system behaviour taken from the regulations, with tags that refer back to the regulation.
+- Quint (the coordination protocol): contracts, transitions and invariants are generated from Allium for the main protocols. The protocol behaviour itself is written by hand, with agent help, and tied to the specification by tags.
+- Quint simulates random runs and produces traces, which are replayed through the Elixir control plane. The Julia numerical code is checked by tests.
+- Results are further verified against QuantLib, an independent library.
+
+```mermaid
+flowchart TD
+
+  subgraph REG["`Regulation`"]
+    R[MAR21 text, EBA lists]
+  end
+
+  subgraph SPEC["`**ALLIUM**
+                  What must hold`"]
+    S["Rules tagged reg:"]
+    I["Instrument definitions"]
+  end
+
+  subgraph MOD["`**QUINT**
+                 How it moves`"]
+    G["Generated contracts, transitions, invariants"]
+    M["Protocol models"]
+  end
+
+  subgraph DEF["`Definition of a run (_Julia_)`"]
+    BD["`**Batch definition**
+         book, scenarios, sensitivities`"]
+    PL["`**Plan**
+         dependency graph, critical path, chunks`"]
+  end
+
+  subgraph RUN["`EXECUTION`"]
+    E["`**Elixir control plane**
+        dispatcher`"]
+    H{"`Hash of model version, as-of date and inputs already in the store?`"}
+    J["`**Julia workers**
+        price, value, charge`"]
+    DB[("`**Calculation store**
+          result per hash`")]
+    A[("`**Result files**
+         referenced by hash`")]
+  end
+
+  subgraph OUT["`OUTPUT`"]
+    REP["Report and submission-style view"]
+  end
+
+  R -->|"drafted by agent, reviewed by owner"| S
+  S --> I
+  S -->|generated| G
+  G --- M
+  I -->|generated types| J
+  I --> BD
+  BD --> PL
+  PL -->|"chunks, with dependencies"| E
+  E --> H
+  H -->|"`**YES**: memo hit, no compute`"| DB
+  H -->|"`**NO**: dispatch chunk`"| J
+  J -->|"result by hash"| A
+  J -->|"commit when the bundle completes"| DB
+  DB -->|"dependants read results"| E
+  A --> REP
+  DB --> REP
+
+  M -.->|"traces replayed through the real code"| E
+  S -.->|"tests, QuantLib values, printed Basel tables"| J
+  S -.->|"tags checked both ways"| M
+  REP -.->|"distributed run equals single-process run"| BD
+
+  subgraph LEGEND["LEGEND"]
+    direction LR
+    L0[Source]
+    L1[Written by developers, with agents]
+    L2[Drafted by agents, reviewed by a person]
+    L3[Generated]
+    L4[(Data store)]
+    L5{Decision}
+  end
+
+  classDef source fill:#fff,stroke:#000,stroke-dasharray: 4 3
+  class L0,R source
+
+  classDef human fill:#fde,stroke:#a36
+  class L1,M,E,J,BD,PL human
+
+  classDef agent fill:#ffe,stroke:#aa3
+  class L2,S,I agent
+
+  classDef gen fill:#eee,stroke:#888,stroke-dasharray: 4 3
+  class L3,G gen
+```
+
+Solid arrows produce, dotted arrows verify.
+
+## The case: a capital charge for 1,000 swaps
+
+The example is deliberately small and complete. A book of 1,000 interest rate swaps (random but reproducible) is priced, its sensitivities to interest rates are computed, the Basel market risk capital charge for general interest rate risk (the delta charge of the FRTB standardised approach, chapter MAR21 of the Basel framework) is calculated, and a report is produced in the shape of a regulatory submission. Five layers follow.
+
+### Layer 1: the Allium specification says what must hold
+
+The rules are written in Allium, a specification language for behaviour that is designed for agents to draft and cross-check. Each rule carries the paragraph of the Basel text it comes from. Two examples, reduced: one defines the correlation between two points of a curve, the other states that the delta charge is the largest of three scenarios.
+
+```
+@invariant WithinBucketCorrelation
+    -- reg: MAR21.46 MAR21.45
+    -- For two tenors Tk and Tl of the same curve:
+    --   rho_kl = max( exp( -3% * |Tk - Tl| / min(Tk, Tl) ), 40% )
+
+@invariant ChargeIsLargestScenario
+    -- reg: MAR21.7
+    -- The delta risk charge is the largest of the three scenario
+    -- results (medium, high, low). It is not negative.
+```
+
+A reviewer from risk or compliance can read this without learning a programming language. The `reg:` tags are checked: every tag must name a registered regulatory source, and for any paragraph the chain from the paragraph to the rule, the model and the test can be listed (`tools/reg-trace.sh`). The tags show where a rule comes from. They do not prove that the rule says what the regulation says: that stays a human review. The whole set of Allium specifications (some 60 files, of the order of 15,000 lines) is mechanically checked for consistency and for undefined behaviour before any commit.
+
+### Layer 2: the Quint model says how the system moves, and can be wrong in useful ways
+
+Rules about calculation do not say what happens when a compute host dies halfway through, or when a result is committed but the acknowledgement is lost. Those are protocol questions, modelled in Quint, a language for state machines. The models are checked mainly by simulating many random runs and probing for violations. For three small models, an exhaustive checker built on Lean (Veil) is also available as an option. One property of the model that guards the calculation store against counting a failed attempt twice:
+
+```
+// A work item is counted at most once, however often its crash write is retried.
+val countedOncePerKey = counts.keys().forall(k => counts.get(k) <= 1)
+```
+
+It looks trivial. But each model also contains deliberately broken variants (mutants), written by hand, and the gate requires the simulator to find each of them violating the property. A check that cannot fail proves nothing, so every important check has a negative control. There are about a dozen such models. Traces generated from them are replayed through the real Elixir code, where they found errors that reading and unit tests had missed. In one case the replay showed that the model was too coarse and the code was right.
+
+### Layer 3: the code is ordinary, readable and tested against the specification
+
+The numerical code is written in Julia, on top of the JuliaActuary packages. The correlation of the specification above is computed as:
+
+```julia
+const TENOR_DECAY = 0.03        # footnote 13 of Table 2
+const CORRELATION_FLOOR = 0.4   # Table 2 minimum
+
+"""
+    base_correlation(tk, tl)
+
+The medium-scenario correlation between two tenors of the same curve:
+max(exp(-3% * |Tk - Tl| / min(Tk, Tl)), 40%) (MAR21.46, footnote 13).
+"""
+base_correlation(tk::Real, tl::Real) =
+    max(exp(-TENOR_DECAY * abs(tk - tl) / min(tk, tl)), CORRELATION_FLOOR)
+```
+
+The constants and the documentation cite the table and paragraph that define them. A test suite reproduces the correlation table printed in the Basel text from this formula. Swap pricing is tested against an independent library, QuantLib, and replicates it to better than 10 parts per billion.
+
+### Layer 4: the calculation graph makes every number traceable
+
+Each calculation is a node identified by a hash of the model version, the as-of date and its inputs. The same inputs give the same identity and the same result, so a result is computed once and looked up afterwards. A reviewer who asks "where does this number come from?" gets a chain of nodes, and an auditor can replay any one of them and obtain the same hash and the same chain of results.
+
+The Elixir control plane spreads the work over Julia workers and commits the results to a database. The 1,000 swaps were run in chunks over several parallel worker processes: the report built from the distributed results is byte-for-byte identical to the one built in a single process.
+
+### Layer 5: the report is shaped like what a supervisor expects
+
+The report shows the sensitivities by tenor, the three scenario charges and the final charge in cells with row and column identifiers, with consistency checks between cells. It is marked as not a filing: the denominators are invented, and the supervisor's real templates for this charge are not yet mapped (the repository holds the CRR3 simplified-approach templates, not templates for sensitivities). The full output of the demonstration follows, as generated by `veridian-demo-irs` and stored in [docs/examples](docs/examples/).
+
+#### Submission view (demonstration): DEMO ENTITY (invented), reference date 2026-12-15
+
+_NOT A FILING. This is a demonstration layout of COREP-style templates; no EBA taxonomy version applies. The bank-wide figures are INVENTED._
+
+- Entity: DEMO ENTITY (invented)
+- Reference date: 2026-12-15
+- Currency: USD
+- Framework: a demonstration layout of COREP-style templates; no EBA taxonomy version applies
+- Batch: IRS-OVERNIGHT-DEMO; definition hash e0bd12083e10e68ea58a570b7b1af8969dd6f9e54a05181297f6908b261a496f
+
+##### C DEMO.01 - FRTB general interest rate risk, delta: sensitivities
+
+| Row | 0010 Net delta (USD per unit rate) | 0020 Risk weight | 0030 Weighted sensitivity (USD per unit rate) |
+|---|---|---|---|
+| 0010 Tenor 0.25 years | 18,347,466 | 0.0170 | 311,907 |
+| 0020 Tenor 0.5 years | 162,411,318 | 0.0170 | 2,760,992 |
+| 0030 Tenor 1 years | 48,128,154 | 0.0160 | 770,050 |
+| 0040 Tenor 2 years | 157,287,278 | 0.0130 | 2,044,735 |
+| 0050 Tenor 3 years | 207,981,030 | 0.0120 | 2,495,772 |
+| 0060 Tenor 5 years | -3,036,387,260 | 0.0110 | -33,400,260 |
+| 0070 Tenor 10 years | -3,780,290,899 | 0.0110 | -41,583,200 |
+| 0080 Tenor 15 years | -5,149,836,571 | 0.0110 | -56,648,202 |
+| 0090 Tenor 20 years | -5,046,251,413 | 0.0110 | -55,508,766 |
+| 0100 Tenor 30 years | -8,095,851,709 | 0.0110 | -89,054,369 |
+
+##### C DEMO.02 - FRTB general interest rate risk, delta: capital requirement
+
+| Row | 0010 K_b (USD) | 0020 S_b (USD) | 0030 Capital requirement (USD) |
+|---|---|---|---|
+| 0010 Medium correlation scenario (MAR21.6) | 265,776,316 | -267,811,340 | 265,776,316 |
+| 0020 High correlation scenario (MAR21.6) | 269,505,452 | -267,811,340 | 269,505,452 |
+| 0030 Low correlation scenario (MAR21.6) | 261,994,106 | -267,811,340 | 261,994,106 |
+| 0040 Delta risk capital requirement, largest (MAR21.7) |  |  | 269,505,452 |
+
+Published templates: cells used by the EBA risk indicators (codes of EBA list sheet 8; row and column labels not transcribed)
+
+| Template | Row | Column | Value | Source |
+|---|---|---|---|---|
+| C 02.00 | 0010 | 0010 | 20,000,000,000 | INVENTED |
+| C 02.00 | 0540 | 0010 | 3,368,818,152 | CRR Article 92(6)(b) EBA list sheet 8 MKR_6 |
+| F 01.01 | 0380 | 0010 | 50,000,000,000 | INVENTED |
+| F 01.02 | 0300 | 0010 | 50,000,000,000 | INVENTED |
+| F 10.00 | 0010 | 0010 | 866,189,612 | EBA list sheet 8 MKR_16 MKR_19 |
+| F 10.00 | 0010 | 0020 | 1,033,954,648 | EBA list sheet 8 MKR_16 MKR_19 |
+| F 10.00 | 0020 | 0010 | 0 | EBA list sheet 8; assumed 0 no hedge |
+| F 10.00 | 0020 | 0020 | 0 | EBA list sheet 8; assumed 0 no hedge |
+| F 11.01 | 0010 | 0010 | 0 | EBA list sheet 8; assumed 0 no hedge |
+| F 11.01 | 0010 | 0020 | 0 | EBA list sheet 8; assumed 0 no hedge |
+| F 11.02 | 0010 | 0005 | 0 | EBA list sheet 8; assumed 0 no hedge |
+| F 11.02 | 0010 | 0007 | 0 | EBA list sheet 8; assumed 0 no hedge |
+
+##### Reporting checks
+
+| Check | Result | Expression | Left | Right |
+|---|---|---|---|---|
+| CHK1 | PASS | C DEMO.02 r0040 c0030 = largest of r0010 to r0030 c0030 | 269,505,452 | 269,505,452 |
+| CHK2 | PASS | C 02.00 r0540 c0010 = 12.5 x C DEMO.02 r0040 c0030 | 3,368,818,152 | 3,368,818,152 |
+| CHK3 | PASS | C DEMO.02 r0010 c0020 = sum of C DEMO.01 c0030 (medium scenario) | -267,811,340 | -267,811,340 |
+| CHK3 | PASS | C DEMO.02 r0020 c0020 = sum of C DEMO.01 c0030 (high scenario) | -267,811,340 | -267,811,340 |
+| CHK3 | PASS | C DEMO.02 r0030 c0020 = sum of C DEMO.01 c0030 (low scenario) | -267,811,340 | -267,811,340 |
+| CHK4 | PASS | every K_b and capital requirement (C DEMO.02 c0010 and c0030) is not negative | 261,994,106 | 0 |
+| CHK5 | PASS | MKR_6 ratio is within [0, 1] | 0.1684 | [0.0000, 1.0000] |
+| CHK5 | PASS | MKR_16 ratio is within [0, 1] | 0.0190 | [0.0000, 1.0000] |
+| CHK5 | PASS | MKR_19 ratio is within [0, 1] | 0.0190 | [0.0000, 1.0000] |
+
+##### Sources
+
+- BCBS MAR21 (FRTB standardised approach, GIRR delta): MAR21.4(3) and MAR21.4(4) (weighted sensitivity, K_b and S_b), MAR21.6 and MAR21.7 (scenarios and charge), MAR21.19 (net delta), MAR21.42 (risk weights).
+- Regulation (EU) No 575/2013 (CRR), Article 92(6)(b): RWEA = 12.5 x the own funds requirement.
+- EBA list of risk indicators, sheet 8 (Market risk): cell references of MKR_6, MKR_16 and MKR_19 (file downloaded 2026-12-15 from the European Banking Authority).
+
+_NOT A FILING: a demonstration view for a reader who knows COREP, not a regulatory submission._
+
+## What the checks caught, and who caught it
+
+Agents did a large share of the work: drafting specifications, writing tests, implementing models, and cross-checking. Three rules keep that safe. The author of a piece of work is never its auditor. Tests are written first and seen to fail. And every finding (an error caught before it reached anything that matters) is written down, with how it was found: about a hundred so far, by review, reading, tests, model checking, replay and the gates.
+
+One example. An agent was briefed to build the report's risk indicator cells and given a summary of the supervisor's formulas. It implemented the summary faithfully, and the summary was wrong about the denominators of two indicators. Reading the code against the supervisor's published indicator list, not against a summary of it, caught the error. The lesson is now a rule: a brief quotes the formula and the data points from the source, never a paraphrase. In another instance, a gate check passed only by chance because the run it was meant to examine had produced nothing. That is why the negative controls exist: a check is trusted only once it has been seen to fail.
+
+## What this does not do
+
+This is not an end-to-end formally verified system. The gaps:
+
+- **Allium to Quint is code generation, and the generators are not proven.** Contracts, transitions and invariants (and a first projection of the entity types) are generated from the specification into Quint, and the gate fails if a generated file is stale or edited by hand. Nothing proves that the generators are right, and the protocol behaviour in the models is still written by hand, tied to the specification by tags checked by name, not by meaning.
+- **Quint produces simulations, not proofs.** Random runs find bugs. They do not show that the runs were exhaustive. An exhaustive checker (Veil, built on Lean) is available as an option and runs on three small models, but the main protocols are too large for it at the depth needed.
+- **The Julia implementation is written by developers, with agents.** There is no automated, proven translation from the regulatory text to the code. The link is a chain of checks: tagged paragraph, specification rule, test, independent library.
+- **Not yet on a real compute grid.** The distributed run uses real worker processes on one machine; the integration with a real scheduler (Slurm) has so far only been simulated. On this small book, distribution does not make anything faster either: starting a worker costs about 20 seconds, the 1,000 swaps take well under a second once warm, and the speed-up measured on 100 chunks from 1 to 4 workers was 1.08x.
+
+Fully formal code generation from legal text is not possible today. What is possible is adding layers of provability at several points, so that a failure at any one of them is likely to be visible at another.
+
+## What is next
+
+More regulatory reporting templates (FRTB); more risk classes and risk measures; derivatives such as the swaption as a composed instrument; the real compute grid. The research question of most interest is how far a regulator's own formal data model (taxonomy, data points, validation rules) can be used directly as the source of the specification.
+
+## Discussion
+
+Code is now cheap to produce, and agents make it cheaper. What is scarce is the ability to show a regulator, an auditor or a model validator why a number is right and where it came from. A specification that reviewers can read, a model that can say no, and a gate that stops a commit are what make agent-speed development acceptable in a regulated setting.
+
+Conversations are welcome with teams building risk, regulatory reporting or model validation platforms, and with universities teaching formal methods or quantitative finance in practice. The specifications, models and code are in this repository.
+
+---
+
+# Repository guide
+
+This part says where things are and how to run the demonstration.
+
+**Start here.** To see what the platform produces, read the example report
+[docs/examples/irs-demo-report.md](docs/examples/irs-demo-report.md) and its
+submission-style view [irs-demo-submission.md](docs/examples/irs-demo-submission.md).
+To see why it is built this way, read `docs/guide/`. To see one regulation
+paragraph traced through the whole chain, run `tools/reg-trace.sh MAR21.46`.
+
+Design intent: `docs/design/veridian_research.md`. Decisions:
+`docs/design/decisions.md` (D-nnn). Open work: `docs/design/open-tasks.md`.
+
+## The flow, from regulation to a report
+
+```
+regulation (docs/regulatory)         MAR21, CRR, EBA lists: the sources
+   -> specs/ (Allium)                the contract: entities, rules, invariants, each tagged -- reg: <id>
+   -> models/ (Quint)                the transition system of protocols that can fail
+   -> tools/instrument_gen           Julia types and validation generated from specs/instruments
+   -> julia/ (Julia)                 pricing, sensitivities, the FRTB charge, the report
+   -> tests, QuantLib golden values  golden/quantlib, julia/*/test, control_plane/test
+```
+
+What each arrow guarantees, and what it does not:
+
+| Link | Checked by | Not proven |
 |---|---|---|
-| The contract | Allium (`specs/`), a specification language that reads as structured prose | what must hold: entities and their fields, the allowed status changes, each rule's precondition (`requires`) and postcondition (`ensures`), invariants |
-| The transition system | Quint (`models/`), an executable modelling language | how a protocol moves: its actions, their interleavings, crashes, lost replies and retries |
-| The implementation | Elixir (control plane) and Julia (compute), written by hand | what actually runs |
+| regulation -> spec | `-- reg:` tags name a registered source; `tools/reg-trace.sh` lists the chain | that a rule says what the paragraph says (human review) |
+| spec -> model | tags checked both ways; contracts, transitions and invariants are generated from the spec (`models/generated/`, freshness checked by `models/generated_check.sh`) | the generators; tags are paired by name, not meaning |
+| model -> code | traces from the models are replayed through the Elixir dispatcher | that the sampled traces are exhaustive (random simulation; exhaustive checking only on three small models) |
+| spec -> Julia | tests, independent QuantLib values, checks against the printed Basel tables | any automatic translation from text to code |
 
-**Why three, and why different in kind.** Until now a spec and its model were
-tied by name only: a `-- model:` tag in the spec needs its `// spec:` partner in
-the model and the other way round. The check confirms that both sides exist, not
-that they mean the same thing; consistency rested on review. The design now
-under way compiles the contract into executable checks on both the model and the
-code. Allium expressions are already machine-readable: the Allium tool prints a
-spec's syntax tree and its entities as JSON, and lists each precondition as an
-expression (for example `calculation_node.attempts < graph/config.max_attempts`).
-One translator of those expressions, with two outputs (Quint and Elixir), is what
-is to tie the three together. Allium then becomes a contract that is executed,
-not only a document checked for well-formedness. Structure and contracts stay in
-Allium even where a model exists; only the explanatory prose there shrinks. How a
-modelled protocol moves is defined once, in Quint.
+The result is layers of checks, not a formally verified system.
 
-Status words below: IMPLEMENTED (in the repository and run by the gate or the
-tests), SPIKE (a prototype exists, not in the gate), PLANNED (not built).
-
-**Contract to model, weakest to strongest**
-
-| Step | What is enforced | Strength | Status |
-|---|---|---|---|
-| 0 | Names match both ways (`-- model:` and `// spec:` tags) | names only; meaning is reviewed | IMPLEMENTED |
-| 1 | Entity structure: Quint types generated from the Allium entities under a declared mapping (identifiers become small integers; a field the protocol does not read is dropped only if the mapping says so), regenerated and compared in the gate | exact, for structure | IMPLEMENTED for spec 02: the generator runs in the gate, which fails if `models/generated/calculation_graph_types.qnt` is stale; no model imports the types yet and `models/entities.qnt` is still hand-written |
-| 2 | Status changes: every model step is a transition Allium allows, and every allowed transition is reached by some run | inclusion on the runs explored; exhaustive on the small instance if Apalache or TLC checks it | SPIKE: the observer is generated for two models and the gate checks that it is fresh; the check itself (`tools/contract_check`) is run by hand, not in the gate |
-| 3 | Rule contracts: each rule's `requires` and `ensures` checked before and after every model action tagged with that rule | every run explored | SPIKE: pre- and post-checks are generated for two specs and the gate checks that they are fresh; the check itself is run by hand, not in the gate |
-| 4 | Invariants: Allium invariants compiled into Quint and model-checked, replacing the copies now written by hand in the models | every run explored | SPIKE: invariants are compiled for one spec and the gate checks that the output is fresh; the check itself is run by hand, not in the gate |
-
-Steps 2 to 4 rest on a translator from Allium expressions to Quint, limited to the
-part of the language the specs use; `tools/README.md` lists what it supports and
-what it refuses. Together they form a refinement check: the model's behaviour must
-satisfy the contract. Each check comes with a negative control, a deliberately
-wrong spec or model that the check must reject.
-
-**Contract to code**
-
-| Check | What it does | Strength | Status |
-|---|---|---|---|
-| Trace replay | recorded model runs driven step by step through the real code by an adapter, states compared after each step; for some models, faulty runs (mutants) must diverge | sampled runs | IMPLEMENTED for five models |
-| Structure | Allium entities compared field by field with the Ash resources, the database schema and the Julia structs, in the gate | exact | PLANNED; a test already ties each database constraint of the calculation store to the model and the specs |
-| Status changes | random operation sequences against the real calculation store in property tests; every observed status change must be one Allium allows | sampled | PLANNED |
-| Rule contracts | compiled `requires` and `ensures` as Elixir predicates: build a state that meets `requires`, call the code, assert `ensures`; each failing `requires` clause is an input the code must reject | sampled | PLANNED; two such tests exist, written by hand (`# obligation:`) |
-| Coverage | every rule and invariant has a generated check or an explicit waiver; removing a check fails the gate; mutation testing shows the checks bite | not a check of the code itself | PLANNED |
-
-**Trusted base and limits**
-
-- The translator is not built. A compiled expression means what the translator
-  makes of it, so a translator bug is the main risk; negative controls are how
-  it is caught.
-- Each spec needs a small hand-written adapter that maps the code's state to the
-  Allium entities and each rule to a function call. It is reviewed, not proven.
-- Everything except structure is sampled, unless a model checker explores the
-  instance exhaustively. No Apalache or TLC check has yet given an
-  exhaustive verdict on any model here (one bounded Apalache run, two steps, was
-  made); the exhaustive checks that exist use Veil on three models
-  ([below](#what-is-checked-and-how-far)).
-- The code's own concurrency (real scheduling, timeouts) is outside these checks
-  and needs its own tests.
-
-**The guarantee:** a model checked against its contract, plus evidence that the
-code conforms to both; never a proof of the Elixir or Julia code.
-
-## How it is built, and why
-
-| Layer | What | Why this choice | How far it is checked |
-|---|---|---|---|
-| Calculation graph and calculation store | content-addressed, immutable nodes; memoization; early cutoff when a prerequisite's result is unchanged | reproducibility and explanation by construction | specification, model, replayed tests |
-| Control plane (Veridian Fabric), Elixir | calculation store, scheduling, supervision of workers, release control, audit | built for supervised, failing processes; a worker crash cannot corrupt the calculation store | tests, types, Dialyzer |
-| Compute plane (Veridian Core), Julia | pricing and risk models, calendars, canonical form and hashing | numerics and the JuliaActuary ecosystem; stateless workers | tests, golden vectors from an independent implementation |
-| Specifications in Allium (`specs/`) | the contract in domain terms: entities, fields, rules with their preconditions and postconditions, invariants, surfaces | readable by people who do not read code | `allium check` on every change, human review; see [How specs, models and code are tied](#how-specs-models-and-code-are-tied) |
-| Protocol models in [Quint](https://quint-lang.org) (`models/`) | the behaviour of the few protocols where ordering, retries or crashes decide correctness | find what review misses | random simulation on small instances; an exhaustive check on three models, opt-in; see [Status and limits](#status-and-limits) |
-| Reproducible environment (Nix, devenv) | checkers, compilers and databases declared and pinned | the same checks run the same way for everyone | declarative and rebuildable; not a proof |
-
-The roles of specs, models and code, and how far each tie between them is
-enforced today, are set out [above](#how-specs-models-and-code-are-tied); the
-rules are in `docs/design/spec-and-model-policy.md`. Rules that no model covers
-are tested through obligations.
-
-Each layer is cheap where it is strong, and each is used where the one above
-cannot see. A spec can be wrong in ways only a model or a reading of the
-regulation reveals; a model can be right while code drifts from it; code can
-pass tests written by someone who misread the rule. The bugs found so far came
-from different layers.
-
-## What the models found
-
-So far, the formal specifications and models, above all of the control plane's
-distribution protocol, have caught possible bugs early in places that review
-easily misses:
-
-- **Failure between doing work and recording it:** results or pending work left
-  with no owner when a machine is lost or a process restarts.
-- **A write that succeeds while its reply is lost:** the same failure counted
-  twice, so that healthy work could be given up.
-- **Work done many times over,** where once was intended.
-- **A control stricter than intended,** blocking changes it had no reason to
-  block.
-
-Where a model keeps faulty behaviour as a *negative control* (a `mutant`
-instance), the gate requires the checks to still catch it. `models/README.md`
-says what each model covers.
-
-## From regulation to test
-
-A rule in a spec can cite the part of a regulation it implements:
+The demonstration (interest rate swaps, D-129):
 
 ```
--- reg: BCBS239.P3
--- reg: MAR21.16
+book of 1000 swaps -> batch definition + plan (VeridianBatch) -> control plane -> workers
+   -> chunk results (irs:price_chunk) -> net delta -> charge (irs:charge) -> report
 ```
 
-`tools/reg-trace.sh <id>` joins those tags with the spec-to-model tags and with
-the tests that replay or name each model, and prints the chain with what each
-link is worth (reviewed by people, random simulation, replay of sampled traces,
-direct test). Where the chain ends it says so, for example a paragraph whose
-specification has no model and no test yet. The tool cites and links the
-regulations; it never quotes them. It checks that what is tagged exists; it
-cannot check that a spec says what the regulation says or that a test bears on
-the rule. Those are review steps.
-
-```
-tools/reg-trace.sh BCBS239.P3      # follow one identifier
-tools/reg-trace.sh --list          # every identifier some spec cites
-tools/reg-trace.sh --check         # fail if a tag names something missing
-```
-
-Coverage is thin so far: 37 tag lines in 7 of the 58 spec files, covering one
-BCBS 239 principle (P3), MAR21.16, MAR11.1, RBC25 and CRR articles 34, 104, 104a
-and 105. A web front end over these relations is planned as a read model; the
-tags in the repository stay authoritative.
-
-## Reading path
-
-1. [ASSURANCE.md](ASSURANCE.md): what is proven, what is tested, what is reviewed
-   and what is not covered, with the status of each link.
-2. `specs/access/04-identity-access-audit.allium`: identity, rights, hash-chained audit.
-3. `specs/config/05-configuration-release.allium` and
-   `specs/model-risk/21-model-risk-management.allium`: release control and model validation.
-4. `specs/calculation/02-calculation-graph.allium`: the calculation store (memoization).
-5. `specs/compute/07-julia-workers.allium`: workers, bundles, host supply.
-6. `specs/regulatory/11-frtb-sa.allium` and `specs/regulatory/22-simplified-standardised-approach.allium`:
-   regulatory calculations.
-7. `models/README.md`: what each model covers and what it does not.
-8. `docs/design/decisions.md`: the decision log, with the reasoning.
-
-For a picture first, `docs/diagrams/` holds a state diagram of every state
-machine in the specs. They are generated from the specs, and the checks fail when
-one is out of date.
-
-Large specs are split into parts that sit beside the main file and share its
-number: `02-calculation-graph.allium` is continued in `02b-calculation-node-execution`,
-`02c-payload-retention`, `02d-attempts-and-inspection` and `02e-shared-inputs`,
-and likewise for 01, 04, 06, 07, 10, 13, 19, 20, 21, 25 and 26. Read the main
-file first.
-
-## Run the checks
-
-```
-devenv shell -- veridian-spec-check
-```
-
-This runs `allium check` on all specs, the two-way spec and model traceability
-check, the regulation-tag check, and the model checks (random simulation, 20000
-runs per check by default; `VERIDIAN_QUINT_RUNS` changes it). Set
-`VERIDIAN_VEIL=1` to add the exhaustive Veil check on the three models it covers;
-it needs `devenv shell -- veridian-lean-build` first and is off by default.
-Needs [devenv](https://devenv.sh) (Nix). All specs are checked together: a single
-spec alone gives spurious unresolved-reference warnings.
-
-The model checks alone run as `devenv shell -- veridian-quint-check`; the Elixir
-and Julia tests as `veridian-test` and `veridian-julia-test`.
-
-To see the demonstration (a book of 1000 interest rate swaps, its FRTB general
-interest rate risk delta charge and a report) run
-`devenv shell -- veridian-demo-irs`. It runs in one process and prints the report;
-the report's bank-wide denominators are invented and say so.
-
-## The code
-
-| Path | What it is | Check |
+| Step | Where | Status |
 |---|---|---|
-| `julia/VeridianCanonical/` | The canonical form of results and input content, and their hashes (scheme `sha256_v1`): typed money, rates, discount factors and year fractions, exact half-even rounding; frozen vectors from an independent Python implementation | `devenv shell -- veridian-julia-test` |
-| `julia/VeridianResults/` | Result files in Arrow, read back to exactly the value whose hash names them | `devenv shell -- veridian-julia-test` |
-| `julia/VeridianWorker/` | The worker process that runs jobs for the control plane; besides test models it runs `irs:price_chunk` and `irs:charge` of the demonstration | `devenv shell -- veridian-julia-test` |
-| `julia/VeridianInstruments/` | Overnight index swaps: types and validation generated from `specs/instruments/ois-swap.allium` by `tools/instrument_gen`, pricing (started swaps, spread, forward start; calendars and fixings are data), and the one-sided GIRR delta; reproduces five QuantLib cases | `devenv shell -- veridian-instrument-check` |
-| `julia/VeridianFRTB/` | The FRTB sensitivities-based GIRR delta capital charge as MAR21 states it (risk weights, correlations, three scenarios, aggregation), specified in `specs/regulatory/11b-girr-delta-charge.allium` | `devenv shell -- veridian-frtb-check` |
-| `julia/VeridianIRSBook/` | A deterministic book of swaps, netting of their deltas, and the charge of the book | `devenv shell -- veridian-frtb-check` |
-| `julia/VeridianBatch/` | Typed batch definitions in Julia with a canonical hash, and the plan worked backward from the deadline (critical path, list scheduling); a prototype, not connected to the scheduler | `devenv shell -- veridian-frtb-check` |
-| `julia/VeridianReport/` | The demonstration report: the charge tables with MAR21 paragraph ids, and three EBA risk indicators over invented bank-wide denominators | `devenv shell -- veridian-demo-irs` |
-| `control_plane/` | The Elixir control plane so far: the calculation-graph calculation store in PostgreSQL through Ash (bundled writes, row locks, memo hits, writes safe to repeat), bitemporal input versions, typed identifiers, the dispatcher, supervision of the workers on one host, and a log of every attempt | `devenv shell -- veridian-test` (and `veridian-dialyzer`) |
+| Instrument definition (fields, rules) | `specs/instruments/ois-swap.allium` -> `julia/VeridianInstruments` | built, checked by `veridian-instrument-check` |
+| Pricing, GIRR delta | `julia/VeridianInstruments` | built; five QuantLib cases reproduced |
+| GIRR delta charge | `specs/regulatory/11b-girr-delta-charge.allium`, `julia/VeridianFRTB` | built |
+| Book, netting | `julia/VeridianIRSBook` | built |
+| Batch definition, backward plan | `julia/VeridianBatch`, `docs/design/batch-dsl.md` | prototype, not connected to the scheduler |
+| Distributed run | `julia/VeridianWorker`, `control_plane/test/veridian/worker/irs_distributed_test.exs` | built, needs the database; 1.08x from 1 to 4 workers at 100 chunks, because a worker's first job takes about 20 s (`docs/design/open-tasks.md`) |
+| Report | `julia/VeridianReport`, `control_plane/test/veridian/worker/irs_report_test.exs` | built; the report built from the distributed results equals the single-process report byte for byte |
+| Submission-style view | `specs/regulatory/19d-demo-submission-view.allium`, `julia/VeridianReport` | built; demonstration templates `C DEMO.nn`, invented denominators, not a filing; real templates for sensitivities not yet mapped |
 
-The calculation store's rules are a pure state machine that replays the traces of
-`models/calculation/calc_graph.qnt` step for step; traces of the dispatch models
-are replayed through the real dispatcher; property tests check bundled operations
-against the same machine. Database constraints cite the decisions that define
-them (`docs/design/decisions.md`, D-072 to D-082). The tests use devenv's
-PostgreSQL service, with its data under `.devenv/state/postgres`; the test
-script starts it, and stops it afterwards unless `devenv up` had it running.
+## Run it
 
-## Implement it in your language
+Everything runs inside devenv (`devenv shell -- <command>`); prefix with `nice -n 10`.
 
-The specs describe behaviour, not a programming language, but they assume two
-roles (a control plane and a compute plane) and name the technology we chose
-for them. See [PORTING.md](PORTING.md) for the mapping and for what an
-implementation must guarantee.
+| Command | What it does |
+|---|---|
+| `veridian-demo-irs [n [report.md [submission.md submission.csv]]]` | the demonstration in one process (default 1000 swaps); prints the report, and writes the files when paths are given |
+| `veridian-spec-check` | the full gate: Allium, traceability, models, generators, Julia (about 25 minutes) |
+| `veridian-julia-test` | the Julia packages' tests |
+| `veridian-instrument-check`, `veridian-frtb-check` | the instrument and FRTB parts of the above |
+| `veridian-test` | the Elixir tests (needs PostgreSQL: start `devenv up` in this directory first) |
+| `veridian-golden-quantlib` | regenerates the QuantLib reference values (`golden/quantlib`) |
+| `tools/reg-trace.sh <id>` | follows one regulation id through spec, model and tests |
 
-## What is checked, and how far
+The distributed run is a control-plane test; see the entry "Distributed IRS run"
+in `docs/design/open-tasks.md` for its command.
 
-- **Specs** are checked for well-formedness on every change (`allium check`:
-  structure, names, types). Nothing executes them.
-- **Models** are checked by random simulation in the gate: 20000 runs of up to 60
-  steps per property, on small instances (for example 5 calculation nodes, 2
-  workers, bundles of 2). Absence of a violation is evidence on that instance,
-  not a proof.
-- **Exhaustive checks** exist for three models only (`shared_inputs`,
-  `release_impact`, `scenario_register`), through Veil, and only when
-  `VERIDIAN_VEIL=1` is set. A pilot on `shared_inputs` explored 87,657 states with
-  no violation. They prove the property for that instance only.
-- **Conformance evidence** ties the code to the models: replay tests drive
-  recorded model traces through the real code for five of the models, and for
-  some of them mutant traces must diverge. Replay shows that the code follows the sampled
-  runs, not every behaviour a model allows. Trace validation (checking recorded
-  real runs against a model) and the contract checks on the code listed
-  [above](#how-specs-models-and-code-are-tied) are planned, not built.
-- **Golden vectors** (frozen inputs with outputs from an independent
-  implementation) cover the canonical form and hashes; pricing golden vectors are
-  produced but not yet accepted, and no pricing code exists to test.
-- **Not covered:** the Elixir and Julia code is not proven correct; liveness is
-  shown by example runs, not checked under fairness; time, versioning and
-  retention are abstracted in the models; numerics beyond golden points; governance
-  rules that exist only as prose are reviewed by people. The full list, with the
-  status of each link, is in [ASSURANCE.md](ASSURANCE.md).
+## Map
 
-## Status and limits
+| Path | Contents |
+|---|---|
+| `specs/` | Allium specs by area; the generated index is [docs/spec-index.md](docs/spec-index.md) |
+| `models/` | Quint models and their trace checks |
+| `julia/` | Julia packages (canonical form, results, worker, instruments, FRTB, IRS book, batch, report) |
+| `control_plane/` | the Elixir control plane (Ash, PostgreSQL, dispatcher, calculation store) |
+| `tools/` | generators and checks (`instrument_gen`, `entity_gen`, `contract_check`, `reg-trace.sh`, `spec-index.sh`); see `tools/README.md` |
+| `golden/` | reference values from independent libraries |
+| `docs/guide/` | why the infrastructure is shaped this way; read these first |
+| `docs/design/` | decisions, backlog, design notes, measurements |
+| `docs/regulatory/` | how the regulation sources are cited (the source documents themselves are not redistributed) |
+| `docs/trace/` | the registry of regulatory sources used by `tools/reg-trace.sh` |
+| `docs/diagrams/` | generated diagrams of the specs and models |
+| `docs/examples/` | example deliverables, generated and checked against the code (the demonstration report) |
 
-- The platform is being built against these specifications. Built so far: the
-  canonical-form package, the calculation store, input versions, dispatch and the workers
-  of a single host. Not built: distribution across hosts, the planner (so a
-  restarted control plane cannot yet rebuild its unfinished jobs by itself),
-  identities and the front ends. One calculation chain is implemented end to
-  end: overnight index swaps, their GIRR delta and the FRTB GIRR delta charge
-  (specs 09, 11b and `specs/instruments`), priced against QuantLib reference
-  values and runnable as 20 chunk jobs on four real workers (a control-plane test,
-  `irs_distributed_test.exs`). The rest of the regulation chains end at the
-  specification: no vega, curvature, other risk class, other instrument or
-  report template is implemented. The demonstration's report built from the
-  distributed results equals the one built in a single process, byte for byte
-  (`irs_report_test.exs`).
-- Apalache 0.63.0 is packaged in the Nix environment, and one bounded check was
-  recorded: a two-step check of one invariant on `host_supply` took 21 seconds
-  (`docs/design/spec-and-model-policy.md`, section 5). By hand on
-  `bundled_dispatch` at depth 10 it was too slow (investigated 2026-11-17,
-  `models/README.md`). It is not part of the default gate. TLC and inductive
-  invariant checks have not been tried.
-- Reported sensitivities are the regulation's prescribed shift-and-revalue
-  (bump-and-reprice) figures; GIRR delta is the one-sided bump of MAR21.19
-  (D-130). Automatic differentiation is used only in tests, as a cross-check
-  against a central difference (D-133), not as the reported figure.
-- The environment is declared in Nix, but the lock file that pins every input
-  (`devenv.lock`) is git-ignored and not published, so a fresh clone may resolve
-  different versions.
-- Throughput was measured on a shared laptop
-  (`docs/design/local-measurements.md`): with bundles of 100, the whole calculation store
-  path runs at about 1,200 to 1,400 nodes per second with durable commits (5,200
-  with bundles of 500), bound by commit rate; CPU cost was compared by statement
-  counts and process CPU, not wall time. A laptop spike measured dispatch
-  overhead, calculation store throughput and Slurm behaviour; its report is
-  `docs/design/spike-report.md`, and the prototype code is not published.
-- Open questions are recorded in each spec as `open question` blocks.
-- The regulatory extracts and reference values used while drafting are not
-  redistributed here; see `docs/regulatory/README.md`.
+## Conventions
 
-## Licence and credits
-
-Copyright 2026 Alba Intelligence Ltd. Apache-2.0, see [LICENSE](LICENSE) and
-[NOTICE](NOTICE). Allium is a specification language by JUXT; Quint is by
-Informal Systems; TLA+ is by Leslie Lamport. Not affiliated with any of them.
-
-Feedback is welcome as issues, especially on the open questions.
+- Numbering is 0-based everywhere; "none" is a named negative constant, never 0 (D-121).
+- One name per concept; a keyword is the reviewer's own term, with other audiences'
+  terms given once in a `Vocabulary:` block (`docs/design/spec-and-model-policy.md`).
+- Every spec check reports zero diagnostics of any severity (D-109).
+- A convention that can break silently is enforced by a check with a negative control.
