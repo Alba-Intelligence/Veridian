@@ -8,16 +8,20 @@ job on stdout. Logs go to stderr.
 """
 module VeridianWorker
 
-using Dates: Dates
+using Dates: Dates, Date
 using JSON: JSON
 using SHA: SHA
-using VeridianCanonical: SCHEME, result_id
+using VeridianCanonical: SCHEME, result_id, Money, YearFraction
+using VeridianFRTB: GirrBucket, girr_delta_scenarios, TENORS
+using VeridianIRSBook: demo_book, demo_market, book_sensitivities, net_sensitivities
+using VeridianInstruments: present_value
 import VeridianResults
 
 include("Wire.jl")
 include("Messages.jl")
 include("Models.jl")
 include("TestModels.jl")
+include("ProductionModels.jl")
 include("Loop.jl")
 
 export ProtocolError, read_frame, write_frame
@@ -25,6 +29,7 @@ export Bundle, Job, Input, Prerequisite, Stop, decode_command
 export encode_ready, encode_started, encode_succeeded, encode_rejected
 export Rejection, register_model!, registered_models
 export test_model_code, register_test_models!
+export production_model_code, register_production_models!
 export main, run_from_environment
 
 # Test hook: a print at load time must go to stderr, never to the wire (bin/worker.jl).

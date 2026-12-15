@@ -1,6 +1,6 @@
 name = "VeridianWorker"
 uuid = "6f0c2b9e-3a71-4d5e-9b84-1c7e2a5d8f03"
-authors = ["Veridian"]
+authors = ["Alba Intelligence Ltd"]
 version = "0.1.0"
 
 [deps]
@@ -8,6 +8,9 @@ Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 VeridianCanonical = "3b854208-4964-4d80-9ead-b902ffac3818"
+VeridianFRTB = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
+VeridianInstruments = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
+VeridianIRSBook = "b7e2d4a1-9c3f-4a6e-8d52-0f1e7c9a3b64"
 VeridianResults = "511259b8-359a-4c04-878d-3d0cc7700df9"
 
 [compat]
@@ -15,9 +18,15 @@ Dates = "1"
 JSON = "0.21, 1"
 SHA = "0.7, 1"
 VeridianCanonical = "0.1"
+VeridianFRTB = "0.1"
+VeridianInstruments = "0.1"
+VeridianIRSBook = "0.1"
 VeridianResults = "0.1"
 julia = "1.11"
 
 [sources]
 VeridianCanonical = {path = "../VeridianCanonical"}
+VeridianFRTB = {path = "../VeridianFRTB"}
+VeridianInstruments = {path = "../VeridianInstruments"}
+VeridianIRSBook = {path = "../VeridianIRSBook"}
 VeridianResults = {path = "../VeridianResults"}

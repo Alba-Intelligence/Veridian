@@ -527,3 +527,7 @@ end
 end
 
 include("ordinal_lint_test.jl")
+
+# The production models (irs:price_chunk, irs:charge).
+include("production_models_test.jl")
+include("value_chunk_test.jl")

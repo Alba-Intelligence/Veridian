@@ -23,6 +23,7 @@ const wire = stdout
 redirect_stdout(stderr)
 using VeridianWorker
 
+VeridianWorker.register_production_models!()
 if get(ENV, "VERIDIAN_TEST_MODELS", "") == "1"
     VeridianWorker.register_test_models!()
 end
