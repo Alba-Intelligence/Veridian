@@ -42,7 +42,7 @@ Formalisation is separate from implementation: the code still has to be shown to
 - Quint simulates random runs and produces traces, which are replayed through the Elixir control plane. The Julia numerical code is checked by tests.
 - Results are further verified against QuantLib, an independent library.
 
-```{mermaid}
+```mermaid
 flowchart TD
 
   subgraph REG["`Regulation`"]
