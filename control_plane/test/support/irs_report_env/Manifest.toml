@@ -341,7 +341,7 @@ uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
 version = "0.1.0"
 
 [[deps.VeridianReport]]
-deps = ["Dates", "VeridianBatch", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
+deps = ["Dates", "VeridianBatch", "VeridianCanonical", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
 path = "../../../../julia/VeridianReport"
 uuid = "8e1f3c2a-5b7d-4f9e-a3c6-2d8b4e1f7a09"
 version = "0.1.0"

@@ -13,20 +13,13 @@ using Dates
 using VeridianBatch: jobs_for, plan, release_check, window_seconds
 using VeridianIRSBook: demo_market, demo_book
 using VeridianResults: read_result
-using VeridianCanonical: Money, YearFraction
 using VeridianReport
 
 length(ARGS) == 4 || error("usage: build_report.jl OUT.md PRICE_LIST VALUE_LIST CHARGE_RESULT")
 out_path, price_list, value_list, charge_path = ARGS
 
-# The decoded rows hold a Money (units of 10^-4) and a YearFraction; build_report_from_chunks reads
-# them as Float64 (its row shapes), so they are converted here, exactly for these magnitudes.
-plain(x::Money) = Float64(x.units) / 10_000
-plain(x::YearFraction) = Float64(x.value)
-plain(x) = x
-
-result_rows(path::AbstractString) =
-    [NamedTuple{keys(r)}(map(plain, values(r))) for r in read_result(read(path))]
+# The rows go to build_report_from_chunks as decoded (Money, YearFraction).
+result_rows(path::AbstractString) = read_result(read(path))
 
 function read_chunks(list::AbstractString)
     paths = filter(!isempty, strip.(readlines(list)))
@@ -53,7 +46,7 @@ distributed = build_report_from_chunks(price, value, definition, DEMO_DENOMINATO
 
 charges = [r.amount for r in result_rows(charge_path) if r.scenario == "charge"]
 length(charges) == 1 || error("the charge result has $(length(charges)) charge rows, expected 1")
-isapprox(only(charges), distributed.charge; rtol = 1e-9) || error(
+isapprox(Float64(only(charges).units) / 10_000, distributed.charge; rtol = 1e-9) || error(
     "the charge of the chunks ($(distributed.charge)) differs from the irs:charge node ($(only(charges)))")
 
 # The single-process report of the same book (demo.jl's computation).

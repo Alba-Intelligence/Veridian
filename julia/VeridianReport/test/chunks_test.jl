@@ -116,3 +116,17 @@ end
     @test render_report(chunked(CHUNK_PRICE[[7, 1, 20, 3, 2, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]],
         CHUNK_VALUE[[20, 19, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]])) == base
 end
+
+# Rows as VeridianResults.read_result decodes them: amounts are Money, tenors are YearFraction.
+decoded(chunks; currency = "USD") = [[merge(r, (amount = Money(r.amount, currency),),
+    hasproperty(r, :tenor) ? (tenor = YearFraction(rationalize(r.tenor)),) : (;)) for r in c] for c in chunks]
+
+@testset "decoded rows (Money, YearFraction) give the same report (4)" begin
+    base = render_report(chunked(CHUNK_PRICE, CHUNK_VALUE))
+    @test render_report(chunked(decoded(CHUNK_PRICE), decoded(CHUNK_VALUE))) == base
+end
+
+@testset "a decoded amount in another currency is rejected (5)" begin
+    @test occursin("currency", message_of(() -> chunked(decoded(CHUNK_PRICE; currency = "EUR"), decoded(CHUNK_VALUE))))
+    @test occursin("currency", message_of(() -> chunked(decoded(CHUNK_PRICE), decoded(CHUNK_VALUE; currency = "EUR"))))
+end

@@ -3,13 +3,15 @@
 #
 # Vocabulary as in the report: tenor = MAR21.8 tenor; value chunk = fair values, assets and liabilities.
 #
-# Row shapes (decoded result rows, one vector per chunk):
-# - price chunk: one row per MAR21 tenor, in order, with fields `trades`, `tenor` (a year fraction, read as
-#   Float64) and `amount` (a Money of 4 decimal places, read as Float64). All rows share one trade count.
+# Row shapes (result rows, one vector per chunk). An amount is a `Money` in USD as decoded, or a number of
+# 4 decimal places; a tenor is a `YearFraction` as decoded, or a number.
+# - price chunk: one row per MAR21 tenor, in order, with fields `trades`, `tenor` (a year fraction) and
+#   `amount`. All rows share one trade count.
 # - value chunk: two rows, `kind` "assets" then "liabilities", with fields `trades` and `amount` (as above).
 # The rows carry no chunk number, so the trade counts of the price chunks and of the value chunks are
 # compared as multisets: the order of the chunks does not matter.
 
+using VeridianCanonical: Money, YearFraction
 using VeridianFRTB: TENORS
 
 "The currency of the chunk results: the rows carry none, and the report is in USD."
@@ -18,7 +20,15 @@ const CHUNK_CURRENCY = "USD"
 chunk_error(msg::AbstractString) = ArgumentError("build_report_from_chunks: " * msg)
 
 "An amount of 4 decimal places as an integer count of 10^-4 units (exact for amounts below 10^11)."
-units4(x)::BigInt = round(BigInt, Float64(x) * 10_000)
+units4(x::Real)::BigInt = round(BigInt, Float64(x) * 10_000)
+function units4(x::Money)::BigInt
+    x.currency == CHUNK_CURRENCY || throw(chunk_error(
+        "an amount is in currency $(x.currency), expected $CHUNK_CURRENCY"))
+    return x.units
+end
+
+tenor_years(x::Real)::Float64 = Float64(x)
+tenor_years(x::YearFraction)::Float64 = Float64(x.value)
 
 function require_fields(row, fields::Tuple, label::AbstractString, c::Integer)
     all(f -> hasproperty(row, f), fields) || throw(chunk_error(
@@ -36,8 +46,8 @@ function price_chunk_totals(chunk, c::Integer)
     for k in eachindex(TENORS)
         row = chunk[k]
         require_fields(row, (:trades, :tenor, :amount), "price", c)
-        isapprox(Float64(row.tenor), TENORS[k]; atol = 1e-12) || throw(chunk_error(
-            "price chunk $c has tenor $(Float64(row.tenor)) where $(TENORS[k]) is expected"))
+        isapprox(tenor_years(row.tenor), TENORS[k]; atol = 1e-12) || throw(chunk_error(
+            "price chunk $c has tenor $(tenor_years(row.tenor)) where $(TENORS[k]) is expected"))
         trades === nothing && (trades = row.trades)
         row.trades == trades || throw(chunk_error(
             "price chunk $c has differing trade counts ($trades and $(row.trades))"))

@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "e4b79109674fd02b6aa8dbfe0e2b46e3249c50b0"
+project_hash = "aea134f94b91ae2cef3353c46bec94e191a77922"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
@@ -93,7 +93,7 @@ uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
 version = "0.1.0"
 
 [[deps.VeridianReport]]
-deps = ["Dates", "VeridianBatch", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
+deps = ["Dates", "VeridianBatch", "VeridianCanonical", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
 path = ".."
 uuid = "8e1f3c2a-5b7d-4f9e-a3c6-2d8b4e1f7a09"
 version = "0.1.0"

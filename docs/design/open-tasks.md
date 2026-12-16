@@ -655,9 +655,8 @@ Run: `devenv shell -- veridian-demo-irs [n_positions] [output.md]` (one process,
 Also done (later the same day): the distributed run builds the report (`irs:value_chunk`, `build_report_from_chunks`, test
 `irs_report_test.exs`: byte for byte equal to the single-process report); the speed-up measured (see the distributed run entry);
 root README, generated spec index (`tools/spec-index.sh`, checked by the gate).
-Next: (1) stage 0 (adapter race, 15 untested obligations of spec 02b); (2) decide on warming workers before `ready`;
-(3) `build_report_from_chunks` converts rows with `Float64`, which decoded Money and YearFraction do not support; the test
-script converts them itself, so the package path with real decoded rows is untested (make the function accept decoded rows).
+Next: (1) stage 0 (adapter race, 15 untested obligations of spec 02b); (2) decide on warming workers before `ready`.
+(Done 2026-12-16: `build_report_from_chunks` takes the decoded rows, `Money` in USD and `YearFraction`.)
 Open for the owner: reduced GIRR risk weights (MAR21.44, off by default); inflation and cross-currency basis factors (out of scope);
 whether MKR_6 row 0540 is the right cell under FRTB (it may be the older standardised approach).
 

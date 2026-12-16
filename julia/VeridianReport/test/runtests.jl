@@ -4,6 +4,7 @@ using VeridianInstruments: present_value, pay_fixed, receive_fixed
 using VeridianBatch: plan, jobs_for, window_seconds
 using VeridianIRSBook: demo_market, demo_book, ois_swap, book_charge
 using VeridianReport
+using VeridianCanonical: Money, YearFraction
 
 const AS_OF = Date(2026, 12, 15)
 const CURVE, FIXINGS, CALENDARS = demo_market(AS_OF)
