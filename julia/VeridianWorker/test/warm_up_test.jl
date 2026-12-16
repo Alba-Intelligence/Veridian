@@ -23,9 +23,22 @@ end
 
 @testset "bin/worker.jl warms up before ready and leaves no result file" begin
     dir = mktempdir()
-    r = run_worker(Vector{UInt8}[]; env_extra = Dict("VERIDIAN_RESULT_DIR" => dir))
+    r = run_worker(Vector{UInt8}[]; env_extra = Dict("VERIDIAN_RESULT_DIR" => dir, "VERIDIAN_WARM_UP" => "1"))
     @test r.code == 0
     @test types(r.frames) == ["ready"]
     @test occursin("warm-up done", r.stderr)
     @test isempty(readdir(dir))
+end
+
+@testset "VERIDIAN_WARM_UP: 0 skips the warm-up, another value stops the worker" begin
+    r = run_worker(Vector{UInt8}[]; env_extra = Dict("VERIDIAN_WARM_UP" => "0"))
+    @test r.code == 0
+    @test types(r.frames) == ["ready"]
+    @test occursin("warm-up skipped", r.stderr)
+    @test !occursin("warm-up done", r.stderr)
+
+    r = run_worker(Vector{UInt8}[]; env_extra = Dict("VERIDIAN_WARM_UP" => "no"))
+    @test r.code == 3
+    @test isempty(r.frames)
+    @test occursin("VERIDIAN_WARM_UP", r.stderr)
 end

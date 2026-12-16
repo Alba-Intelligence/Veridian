@@ -98,6 +98,7 @@ function run_worker(bodies::AbstractVector; env_extra = Dict{String, String}())
     env["VERIDIAN_BUILD"] = BUILD
     env["VERIDIAN_RESULT_DIR"] = joinpath(dir, "results")
     env["VERIDIAN_TEST_MODELS"] = "1"
+    env["VERIDIAN_WARM_UP"] = "0"   # warm_up_test.jl asks for the warm-up where it checks it
     merge!(env, env_extra)
     cmd = setenv(`$(Base.julia_cmd()) $WORKER_FLAGS --project=$PROJECT $WORKER_SCRIPT`, env)
     proc = open(pipeline(cmd; stderr = errpath), "r+")
@@ -525,6 +526,7 @@ end
     env["VERIDIAN_BUILD"] = BUILD
     env["VERIDIAN_RESULT_DIR"] = joinpath(dir, "results")
     env["VERIDIAN_TEST_MODELS"] = "1"
+    env["VERIDIAN_WARM_UP"] = "0"   # warm_up_test.jl asks for the warm-up where it checks it
     cmd = setenv(`$(Base.julia_cmd()) $WORKER_FLAGS --project=$PROJECT $WORKER_SCRIPT`, env)
     proc = open(pipeline(cmd; stderr = joinpath(dir, "stderr.log")), "r+")
     W.write_frame(proc, frame_of(bundle_json(job_json(work_item = 11, model = W.test_model_code("test:hang")))))

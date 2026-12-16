@@ -709,4 +709,4 @@ the rule is in use, and regulatory texts, which are never rewritten.
 Built (`julia/VeridianWorker/src/WarmUp.jl`; the owner decided to warm up). Measured on one laptop, 100 chunks of 50,
 timer from enqueue, ready workers: 1 worker 6.4 s, 4 workers 2.0 s, speed-up 3.2x (before: 24.9 s, 23.0 s, 1.08x).
 The warm-up itself took 31.5 s for one worker at nice 10. It makes every real worker start slower, and the code gate
-went from about 9 to 28 minutes. Open for the owner: let the tests start workers without the warm-up.
+went from about 9 to 28 minutes. The test harnesses now start workers with `VERIDIAN_WARM_UP=0` (owner, 2026-12-17); the gate tests then took 15.5 minutes (27.7 with the warm-up).

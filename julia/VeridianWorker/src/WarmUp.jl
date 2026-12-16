@@ -7,6 +7,17 @@
 
 const WARM_UP_ID = "0"^64
 
+"""
+    warm_up_requested() -> Union{Bool, Nothing}
+
+`VERIDIAN_WARM_UP`: unset or "1" warms up, "0" skips (the test harnesses, which start many workers and
+run no production job on most of them). Any other value is `nothing`: the worker must not start.
+"""
+function warm_up_requested()::Union{Bool, Nothing}
+    value = get(ENV, "VERIDIAN_WARM_UP", "1")
+    return value == "1" ? true : value == "0" ? false : nothing
+end
+
 "A production model did not succeed in the warm-up: the worker must not report `ready`."
 struct WarmUpError <: Exception
     reason::String

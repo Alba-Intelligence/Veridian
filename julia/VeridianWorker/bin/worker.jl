@@ -29,7 +29,12 @@ if get(ENV, "VERIDIAN_TEST_MODELS", "") == "1"
 end
 
 # Compile the production path before `ready` (src/WarmUp.jl). A failure ends the process before `ready`.
-VeridianWorker.warm_up()
+requested = VeridianWorker.warm_up_requested()
+if requested === nothing
+    println(stderr, "VERIDIAN_WARM_UP must be 0 or 1")
+    exit(VeridianWorker.EXIT_PROTOCOL)
+end
+requested ? VeridianWorker.warm_up() : println(stderr, "warm-up skipped (VERIDIAN_WARM_UP=0)")
 
 code = VeridianWorker.run_from_environment(wire)
 flush(stderr)

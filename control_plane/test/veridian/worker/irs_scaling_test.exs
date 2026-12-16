@@ -18,7 +18,10 @@ defmodule Veridian.Worker.IrsScalingTest do
 
   @chunks 100
 
+  # The measurement is of warmed-up workers, as in production.
   setup do
+    System.put_env("VERIDIAN_WARM_UP", "1")
+    on_exit(fn -> System.put_env("VERIDIAN_WARM_UP", "0") end)
     worker_dirs()
   end
 
