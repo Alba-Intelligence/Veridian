@@ -13,7 +13,7 @@ Rejection(reason::AbstractString) = Rejection(String(reason))
 
 Base.showerror(io::IO, e::Rejection) = print(io, e.reason)
 
-const REGISTRY = Dict{String,Any}()
+const REGISTRY = Dict{String, Any}()
 
 """
     register_model!(code_hash, f)

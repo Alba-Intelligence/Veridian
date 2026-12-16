@@ -31,6 +31,7 @@ function hang_model(job, inputs, prerequisites)
     while true
         sleep(1)
     end
+    return
 end
 
 # Spins without yielding to the Julia scheduler: nothing inside the process can end
@@ -40,6 +41,7 @@ function spin_model(job, inputs, prerequisites)
     while true
         ccall(:getpid, Cint, ())
     end
+    return
 end
 
 function print_model(job, inputs, prerequisites)
@@ -62,6 +64,7 @@ function garble_model(job, inputs, prerequisites)
     while true
         sleep(1)
     end
+    return
 end
 
 "Registers the test models under their code identifiers."

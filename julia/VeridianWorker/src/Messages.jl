@@ -132,7 +132,7 @@ function file_path(uri::AbstractString)::String
         b = bytes[i]
         if b == UInt8('%')
             i + 2 <= length(bytes) || throw(ArgumentError("bad percent escape in file reference"))
-            push!(out, parse(UInt8, String(bytes[i+1:i+2]); base = 16))
+            push!(out, parse(UInt8, String(bytes[(i + 1):(i + 2)]); base = 16))
             i += 3
         else
             push!(out, b)
@@ -160,16 +160,18 @@ function bounded_text(s::AbstractString, lo::Integer, hi::Integer, what::Abstrac
 end
 
 function encode_frame(fields::Pair...)
-    text = JSON.json(Dict{String,Any}(fields...))
+    text = JSON.json(Dict{String, Any}(fields...))
     body = Vector{UInt8}(codeunits(text))
     length(body) <= MAX_FRAME || throw(ArgumentError("message over 1 MiB"))
     return body
 end
 
 "The `ready` frame: the first frame a worker writes (section 2.4)."
-function encode_ready(; build::AbstractString, julia::AbstractString, threads::Integer,
-                      models::AbstractVector{<:AbstractString},
-                      reduction_order::AbstractString = REDUCTION_ORDER)
+function encode_ready(;
+        build::AbstractString, julia::AbstractString, threads::Integer,
+        models::AbstractVector{<:AbstractString},
+        reduction_order::AbstractString = REDUCTION_ORDER
+    )
     b = bounded_text(build, 1, MAX_BUILD, "build")
     j = bounded_text(julia, 1, MAX_JULIA, "julia")
     (is_int(threads) && 1 <= threads <= MAX_THREADS) || throw(ArgumentError("threads out of bounds"))
@@ -226,7 +228,7 @@ Decodes one frame body sent by the control plane. Every field and bound of
 section 2 is checked; any violation, an unknown type included, throws
 `ProtocolError`. `v` is checked first.
 """
-function decode_command(frame::AbstractVector{UInt8})::Union{Bundle,Stop}
+function decode_command(frame::AbstractVector{UInt8})::Union{Bundle, Stop}
     length(frame) <= MAX_FRAME || throw(ProtocolError("frame over 1 MiB"))
     text = String(Vector{UInt8}(frame))::String
     isvalid(text) || throw(ProtocolError("frame is not UTF-8"))

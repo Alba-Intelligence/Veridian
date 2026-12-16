@@ -28,6 +28,9 @@ if get(ENV, "VERIDIAN_TEST_MODELS", "") == "1"
     VeridianWorker.register_test_models!()
 end
 
+# Compile the production path before `ready` (src/WarmUp.jl). A failure ends the process before `ready`.
+VeridianWorker.warm_up()
+
 code = VeridianWorker.run_from_environment(wire)
 flush(stderr)
 exit(code)

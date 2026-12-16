@@ -15,8 +15,10 @@ The worker's test environment does not depend on VeridianReport, so the definiti
 """
 function book_values(swaps, curve, fixings, calendars)
     pvs = [present_value(s, curve, fixings, calendars).amount for s in swaps]
-    return (assets = sum(p -> max(p, 0.0), pvs; init = 0.0),
-            liabilities = -sum(p -> min(p, 0.0), pvs; init = 0.0))
+    return (
+        assets = sum(p -> max(p, 0.0), pvs; init = 0.0),
+        liabilities = -sum(p -> min(p, 0.0), pvs; init = 0.0),
+    )
 end
 
 @testset "irs:value_chunk is registered" begin
@@ -32,7 +34,7 @@ end
     liabilities = big(0)
     trades = 0
     for i in 0:19
-        out = codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(i), Dict{String,Any}()))
+        out = codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(i), Dict{String, Any}()))
         @test length(out) == 2
         @test out[1].kind == "assets"
         @test out[2].kind == "liabilities"
@@ -53,7 +55,7 @@ end
 @testset "a one-swap chunk equals the pricer's PV" begin
     curve, fixings, calendars = IRS_MARKET
     pv = present_value(IRS_BOOK[1], curve, fixings, calendars).amount
-    out = codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(0; size = 1), Dict{String,Any}()))
+    out = codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(0; size = 1), Dict{String, Any}()))
     @test out[1].trades == 1 && out[2].trades == 1
     @test out[1].amount == Money(max(pv, 0.0), "USD")
     @test out[2].amount == Money(-min(pv, 0.0), "USD")
@@ -63,7 +65,7 @@ end
 
 @testset "irs:value_chunk rejects what irs:price_chunk rejects, naming the field" begin
     ok = chunk_inputs(0)
-    run_value(inputs) = W.value_chunk(model_job(VALUE), inputs, Dict{String,Any}())
+    run_value(inputs) = W.value_chunk(model_job(VALUE), inputs, Dict{String, Any}())
     for (field, change) in [
             ("seed", "seed" => nothing),
             ("seed", "seed" => "1.5"),
@@ -72,7 +74,8 @@ end
             ("chunk_size", "chunk_size" => "-50"),
             ("chunk_index", "chunk_index" => "-1"),
             ("as_of", "as_of" => "2026-02-30"),
-            ("as_of", "as_of" => "15/12/2026")]
+            ("as_of", "as_of" => "15/12/2026"),
+        ]
         reason = rejection_reason(() -> run_value(with_inputs(ok, change)))
         @test reason !== nothing
         @test occursin(field, reason)
@@ -86,23 +89,33 @@ end
 
 @testset "irs:value_chunk through the wire" begin
     dir = mktempdir()
-    job = job_json(work_item = 1, model = VALUE,
-                   inputs = Any[input_json(name, write_input(dir, name, text))
-                                for (name, text) in ("seed" => "1", "n_positions" => "1000",
-                                                     "chunk_index" => "0", "chunk_size" => "50",
-                                                     "as_of" => "2026-12-15")])
+    job = job_json(
+        work_item = 1, model = VALUE,
+        inputs = Any[
+            input_json(name, write_input(dir, name, text))
+                for (name, text) in (
+                    "seed" => "1", "n_positions" => "1000",
+                    "chunk_index" => "0", "chunk_size" => "50",
+                    "as_of" => "2026-12-15",
+                )
+        ]
+    )
     r = run_main(stream(frame_of(bundle_json(job))), joinpath(dir, "results"))
     @test r.code == 0
     @test types(r.frames)[end] == "succeeded"
     stored = read_result(read(W.file_path(r.frames[end]["result_ref"])))
-    @test stored == codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(0), Dict{String,Any}()))
+    @test stored == codec_round_trip(W.value_chunk(model_job(VALUE), chunk_inputs(0), Dict{String, Any}()))
 
-    bad = job_json(work_item = 2, model = VALUE,
-                   inputs = Any[input_json("chunk_size", write_input(dir, "size", "0")),
-                                input_json("seed", write_input(dir, "seed", "1")),
-                                input_json("n_positions", write_input(dir, "n", "1000")),
-                                input_json("chunk_index", write_input(dir, "idx", "0")),
-                                input_json("as_of", write_input(dir, "asof", "2026-12-15"))])
+    bad = job_json(
+        work_item = 2, model = VALUE,
+        inputs = Any[
+            input_json("chunk_size", write_input(dir, "size", "0")),
+            input_json("seed", write_input(dir, "seed", "1")),
+            input_json("n_positions", write_input(dir, "n", "1000")),
+            input_json("chunk_index", write_input(dir, "idx", "0")),
+            input_json("as_of", write_input(dir, "asof", "2026-12-15")),
+        ]
+    )
     rb = run_main(stream(frame_of(bundle_json(bad))), joinpath(dir, "results2"))
     @test rb.code == 0
     @test types(rb.frames)[end] == "rejected"

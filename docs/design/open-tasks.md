@@ -703,3 +703,10 @@ the rule is in use, and regulatory texts, which are never rewritten.
   technical names and technical verbs rather than replacing them.
 - Enforcement: a checker in the gate, with a negative control. If one is needed, ask the user to include it in
   `devenv.nix`. Candidate, not evaluated: Vale with our own style and term list. No cloud or API-key calls.
+
+## Worker warm-up before `ready` (2026-12-16)
+
+Built (`julia/VeridianWorker/src/WarmUp.jl`; the owner decided to warm up). Measured on one laptop, 100 chunks of 50,
+timer from enqueue, ready workers: 1 worker 6.4 s, 4 workers 2.0 s, speed-up 3.2x (before: 24.9 s, 23.0 s, 1.08x).
+The warm-up itself took 31.5 s for one worker at nice 10. It makes every real worker start slower, and the code gate
+went from about 9 to 28 minutes. Open for the owner: let the tests start workers without the warm-up.

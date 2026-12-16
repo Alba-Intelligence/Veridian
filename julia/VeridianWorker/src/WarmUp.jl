@@ -1,0 +1,75 @@
+# The warm-up of a worker, run before `ready` (bin/worker.jl). A first job spends about 20 s compiling
+# the pricer and the result codec; compiled here, it does not count against the first real job, and a
+# worker is offered work only when it can do it. One swap goes through each production model along the
+# path of a real job: bundle decoding, input files, the model, the result file and its check. The files
+# are in a temporary directory: nothing reaches the worker's result directory.
+# The start timeout of the control plane (spec 07 worker_start_timeout) covers the warm-up.
+
+const WARM_UP_ID = "0"^64
+
+"A production model did not succeed in the warm-up: the worker must not report `ready`."
+struct WarmUpError <: Exception
+    reason::String
+end
+
+Base.showerror(io::IO, e::WarmUpError) = print(io, "warm-up failed: ", e.reason)
+
+# Runs one job of `model` through decode_command and run_job; returns the parsed `succeeded` frame.
+function warm_up_job(dir::AbstractString, model::AbstractString, inputs, prerequisites, log::IO)
+    frame = encode_frame(
+        "v" => PROTOCOL_VERSION, "type" => "bundle", "jobs" => [
+            Dict{String, Any}(
+                "work_item" => 0, "purpose" => "computation", "calc_id" => "calc/sha256_v1/" * WARM_UP_ID,
+                "model" => model, "as_of" => "2026-01-01T00:00:00.000000Z",
+                "inputs" => inputs, "prerequisites" => prerequisites
+            ),
+        ]
+    )
+    output = IOBuffer()
+    run_job(only(decode_command(frame).jobs), output, dir, log)
+    seekstart(output)
+    reply = nothing
+    while (body = read_frame(output)) !== nothing
+        reply = JSON.parse(String(body))
+    end
+    reply["type"] == "succeeded" || throw(WarmUpError("$model: $(get(reply, "reason", reply["type"]))"))
+    return reply
+end
+
+"""
+    warm_up(; log = stderr) -> Vector{String}
+
+Runs each production model once on a book of one swap and returns their code identifiers.
+The production models must be registered. Throws a `WarmUpError` when one does not succeed.
+"""
+function warm_up(; log::IO = stderr)::Vector{String}
+    started = time_ns()
+    mktempdir() do dir
+        function scalar(name, text)
+            path = joinpath(dir, name)
+            write(path, text)
+            return Dict{String, Any}(
+                "name" => name, "content_id" => "content/sha256_v1/" * WARM_UP_ID,
+                "ref" => file_uri(path)
+            )
+        end
+        chunk = [
+            scalar(name, text) for (name, text) in (
+                    "seed" => "1", "n_positions" => "1", "chunk_index" => "0", "chunk_size" => "1",
+                    "as_of" => "2026-01-01",
+                )
+        ]
+        price = warm_up_job(dir, IRS_PRICE_CHUNK, chunk, Any[], log)
+        warm_up_job(dir, IRS_VALUE_CHUNK, chunk, Any[], log)
+        warm_up_job(
+            dir, IRS_CHARGE, Any[], [
+                Dict{String, Any}(
+                    "name" => "chunk-0", "result_id" => price["result_hash"], "ref" => price["result_ref"]
+                ),
+            ], log
+        )
+    end
+    println(log, "warm-up done in ", round((time_ns() - started) / 1.0e9; digits = 1), " s")
+    flush(log)
+    return [IRS_PRICE_CHUNK, IRS_VALUE_CHUNK, IRS_CHARGE]
+end

@@ -50,9 +50,11 @@ end
 
 types(frames) = [f["type"] for f in frames]
 
-function job_json(; work_item, model, inputs = Any[], prerequisites = Any[], calc = CALC,
-                  purpose = "computation", as_of = AS_OF)
-    return Dict{String,Any}(
+function job_json(;
+        work_item, model, inputs = Any[], prerequisites = Any[], calc = CALC,
+        purpose = "computation", as_of = AS_OF
+    )
+    return Dict{String, Any}(
         "work_item" => work_item,
         "purpose" => purpose,
         "calc_id" => calc,
@@ -63,9 +65,9 @@ function job_json(; work_item, model, inputs = Any[], prerequisites = Any[], cal
     )
 end
 
-bundle_json(jobs...) = Dict{String,Any}("v" => 1, "type" => "bundle", "jobs" => Any[jobs...])
+bundle_json(jobs...) = Dict{String, Any}("v" => 1, "type" => "bundle", "jobs" => Any[jobs...])
 
-input_json(name, path) = Dict{String,Any}("name" => name, "content_id" => CONTENT, "ref" => W.file_uri(path))
+input_json(name, path) = Dict{String, Any}("name" => name, "content_id" => CONTENT, "ref" => W.file_uri(path))
 
 "A bundle with one echo job whose job object is changed by `f`."
 function bundle_with(f)
@@ -89,7 +91,7 @@ function fixture_dir()
 end
 
 "Runs bin/worker.jl as a subprocess; `bodies` are sent as frames, then stdin is closed."
-function run_worker(bodies::AbstractVector; env_extra = Dict{String,String}())
+function run_worker(bodies::AbstractVector; env_extra = Dict{String, String}())
     dir = mktempdir()
     errpath = joinpath(dir, "stderr.log")
     env = copy(ENV)
@@ -148,15 +150,25 @@ end
     @test JSON.parse(String(W.encode_started(123))) == Dict("v" => 1, "type" => "started", "work_item" => 123)
 
     ready = JSON.parse(String(W.encode_ready(build = BUILD, julia = "1.11.2", threads = 4, models = [ECHO])))
-    @test ready == Dict("v" => 1, "type" => "ready", "build" => BUILD, "julia" => "1.11.2",
-                        "threads" => 4, "models" => [ECHO], "reduction_order" => "sequential-v1")
-    ready2 = JSON.parse(String(W.encode_ready(build = BUILD, julia = "1.11.2", threads = 4,
-                                             models = String[], reduction_order = "r2")))
+    @test ready == Dict(
+        "v" => 1, "type" => "ready", "build" => BUILD, "julia" => "1.11.2",
+        "threads" => 4, "models" => [ECHO], "reduction_order" => "sequential-v1"
+    )
+    ready2 = JSON.parse(
+        String(
+            W.encode_ready(
+                build = BUILD, julia = "1.11.2", threads = 4,
+                models = String[], reduction_order = "r2"
+            )
+        )
+    )
     @test ready2["reduction_order"] == "r2"
 
     succ = JSON.parse(String(W.encode_succeeded(123, "file:///tmp/r", RESULT, 1840)))
-    @test succ == Dict("v" => 1, "type" => "succeeded", "work_item" => 123, "result_ref" => "file:///tmp/r",
-                       "result_hash" => RESULT, "compute_us" => 1840)
+    @test succ == Dict(
+        "v" => 1, "type" => "succeeded", "work_item" => 123, "result_ref" => "file:///tmp/r",
+        "result_hash" => RESULT, "compute_us" => 1840
+    )
 
     rej = JSON.parse(String(W.encode_rejected(124, repeat("é", 2000), repeat("a", 9000))))
     @test rej["type"] == "rejected"
@@ -173,8 +185,16 @@ end
 # Control-plane messages ----------------------------------------------------------
 
 @testset "bundles and stops decode" begin
-    b = W.decode_command(frame_of(bundle_json(job_json(work_item = 1, model = ECHO,
-        inputs = Any[input_json("curve", "/tmp/c")]))))
+    b = W.decode_command(
+        frame_of(
+            bundle_json(
+                job_json(
+                    work_item = 1, model = ECHO,
+                    inputs = Any[input_json("curve", "/tmp/c")]
+                )
+            )
+        )
+    )
     @test b isa W.Bundle
     @test length(b.jobs) == 1
     @test b.jobs[1].work_item == 1 && b.jobs[1].purpose === :computation
@@ -269,12 +289,16 @@ end
 @testset "duplicate names within a job are protocol errors" begin
     two_inputs = Any[input_json("a", "/tmp/a"), input_json("a", "/tmp/b")]
     @test_throws W.ProtocolError W.decode_command(frame_of(bundle_json(job_json(work_item = 1, model = ECHO, inputs = two_inputs))))
-    two_prereqs = Any[Dict("name" => "p", "result_id" => RESULT, "ref" => "file:///tmp/p"),
-                      Dict("name" => "p", "result_id" => RESULT, "ref" => "file:///tmp/q")]
+    two_prereqs = Any[
+        Dict("name" => "p", "result_id" => RESULT, "ref" => "file:///tmp/p"),
+        Dict("name" => "p", "result_id" => RESULT, "ref" => "file:///tmp/q"),
+    ]
     @test_throws W.ProtocolError W.decode_command(frame_of(bundle_json(job_json(work_item = 1, model = ECHO, prerequisites = two_prereqs))))
     # The same name in two different jobs is fine.
-    ok = bundle_json(job_json(work_item = 1, model = ECHO, inputs = Any[input_json("a", "/tmp/a")]),
-                     job_json(work_item = 2, model = ECHO, inputs = Any[input_json("a", "/tmp/a")]))
+    ok = bundle_json(
+        job_json(work_item = 1, model = ECHO, inputs = Any[input_json("a", "/tmp/a")]),
+        job_json(work_item = 2, model = ECHO, inputs = Any[input_json("a", "/tmp/a")])
+    )
     @test W.decode_command(frame_of(ok)) isa W.Bundle
 end
 
@@ -339,7 +363,11 @@ end
     value = "right"
     id = result_id(value)
     hex = last(id, 64)
-    for planted in (Vector{UInt8}("not arrow"), let io = IOBuffer(); VeridianResults.write_result(io, "wrong"); take!(io) end)
+    for planted in (
+            Vector{UInt8}("not arrow"), let io = IOBuffer()
+                VeridianResults.write_result(io, "wrong"); take!(io)
+            end,
+        )
         dir = mktempdir()
         final = joinpath(dir, "sha256_v1", hex * ".arrow")
         mkpath(dirname(final))
@@ -374,8 +402,12 @@ end
     results = joinpath(dir, "results")
     job = job_json(work_item = 1, model = ECHO)
 
-    r = run_main(stream(frame_of(bundle_json(job)), frame_of(Dict("v" => 1, "type" => "stop", "reason" => "recycled")),
-                        frame_of(bundle_json(job_json(work_item = 2, model = ECHO)))), results)
+    r = run_main(
+        stream(
+            frame_of(bundle_json(job)), frame_of(Dict("v" => 1, "type" => "stop", "reason" => "recycled")),
+            frame_of(bundle_json(job_json(work_item = 2, model = ECHO)))
+        ), results
+    )
     @test r.code == 0
     @test types(r.frames) == ["ready", "started", "succeeded"]
 
@@ -478,8 +510,10 @@ end
     @test occursin("VERIDIAN_BUILD", r.stderr)
 
     # A print at package load time goes to stderr; the stdout frames stay intact.
-    r = run_worker([frame_of(bundle_json(job_json(work_item = 6, model = ECHO)))];
-                   env_extra = Dict("VERIDIAN_TEST_PRINT_AT_LOAD" => "1"))
+    r = run_worker(
+        [frame_of(bundle_json(job_json(work_item = 6, model = ECHO)))];
+        env_extra = Dict("VERIDIAN_TEST_PRINT_AT_LOAD" => "1")
+    )
     @test r.code == 0
     @test types(r.frames) == ["ready", "started", "succeeded"]
     @test occursin("printed at load", r.stderr)
@@ -530,4 +564,5 @@ include("ordinal_lint_test.jl")
 
 # The production models (irs:price_chunk, irs:charge).
 include("production_models_test.jl")
+include("warm_up_test.jl")
 include("value_chunk_test.jl")

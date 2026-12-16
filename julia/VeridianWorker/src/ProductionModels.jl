@@ -23,7 +23,7 @@ const IRS_CHARGE = production_model_code("irs:charge")
 const IRS_VALUE_CHUNK = production_model_code("irs:value_chunk")
 
 "The text of input `name`."
-function input_text(inputs::AbstractDict{<:AbstractString,Vector{UInt8}}, name::AbstractString)
+function input_text(inputs::AbstractDict{<:AbstractString, Vector{UInt8}}, name::AbstractString)
     haskey(inputs, name) || throw(Rejection("input $name is missing"))
     bytes::Vector{UInt8} = copy(inputs[name])
     s = String(bytes)
@@ -32,7 +32,7 @@ function input_text(inputs::AbstractDict{<:AbstractString,Vector{UInt8}}, name::
 end
 
 "The integer value of input `name`: an optional minus sign and ASCII digits, nothing else."
-function int_input(inputs::AbstractDict{<:AbstractString,Vector{UInt8}}, name::AbstractString)::Int64
+function int_input(inputs::AbstractDict{<:AbstractString, Vector{UInt8}}, name::AbstractString)::Int64
     s = input_text(inputs, name)
     occursin(r"\A-?[0-9]+\z", s) || throw(Rejection("input $name must be an integer, got $(repr(s))"))
     v = tryparse(Int64, s)
@@ -41,7 +41,7 @@ function int_input(inputs::AbstractDict{<:AbstractString,Vector{UInt8}}, name::A
 end
 
 "The date value of input `name`, as YYYY-MM-DD."
-function date_input(inputs::AbstractDict{<:AbstractString,Vector{UInt8}}, name::AbstractString)::Date
+function date_input(inputs::AbstractDict{<:AbstractString, Vector{UInt8}}, name::AbstractString)::Date
     s = input_text(inputs, name)
     occursin(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z", s) ||
         throw(Rejection("input $name must be an ISO date YYYY-MM-DD, got $(repr(s))"))
@@ -68,8 +68,11 @@ function select_chunk(inputs)
     size >= 1 || throw(Rejection("chunk_size must be at least 1, got $size"))
     index >= 0 || throw(Rejection("chunk_index must be zero or more (0-based), got $index"))
     last_index = div(n - 1, size)
-    index <= last_index || throw(Rejection(
-        "chunk_index $index is beyond the last chunk $last_index of $n positions in chunks of $size (0-based)"))
+    index <= last_index || throw(
+        Rejection(
+            "chunk_index $index is beyond the last chunk $last_index of $n positions in chunks of $size (0-based)"
+        )
+    )
     book = demo_book(n; as_of, seed)
     curve, fixings, calendars = demo_market(as_of)
     start = index * size
@@ -85,8 +88,10 @@ function price_chunk(job, inputs, prerequisites)
     net = net_sensitivities(book_sensitivities(chunk, curve, fixings, calendars))
     currency = string(first(chunk).fixed.notional.currency)
     trades = Int64(length(chunk))
-    return [(trades = trades, tenor = YearFraction(Rational(tenor)), amount = Money(amount, currency))
-            for (tenor, amount) in net]
+    return [
+        (trades = trades, tenor = YearFraction(Rational(tenor)), amount = Money(amount, currency))
+            for (tenor, amount) in net
+    ]
 end
 
 """
@@ -106,15 +111,17 @@ function value_chunk(job, inputs, prerequisites)
         assets += max(p, 0.0)
         liabilities += -min(p, 0.0)
     end
-    return [(trades = trades, kind = "assets", amount = Money(assets, currency)),
-            (trades = trades, kind = "liabilities", amount = Money(liabilities, currency))]
+    return [
+        (trades = trades, kind = "assets", amount = Money(assets, currency)),
+        (trades = trades, kind = "liabilities", amount = Money(liabilities, currency)),
+    ]
 end
 
 """
 Adds the net amounts of one `irs:price_chunk` result to `totals` (units of 10^-4) and checks its
 shape; returns the currency (the one given, or the chunk's) and the chunk's trade count.
 """
-function add_chunk!(totals::Vector{BigInt}, chunk, name::AbstractString, currency::Union{Nothing,String})
+function add_chunk!(totals::Vector{BigInt}, chunk, name::AbstractString, currency::Union{Nothing, String})
     is_row(r) = r isa NamedTuple && haskey(r, :trades) && haskey(r, :tenor) && haskey(r, :amount)
     (chunk isa AbstractVector && all(is_row, chunk)) ||
         throw(Rejection("prerequisite $name is not an irs:price_chunk result"))
@@ -149,10 +156,12 @@ function irs_charge(job, inputs, prerequisites)
     amounts = [Float64(t // big(10)^4) for t in totals]
     bucket = GirrBucket(currency, [TENORS[k] => amounts[k] for k in eachindex(TENORS)])
     s = girr_delta_scenarios([bucket])
-    return [(scenario = "low", amount = Money(s.low, currency)),
-            (scenario = "medium", amount = Money(s.medium, currency)),
-            (scenario = "high", amount = Money(s.high, currency)),
-            (scenario = "charge", amount = Money(max(s.medium, s.high, s.low), currency))]
+    return [
+        (scenario = "low", amount = Money(s.low, currency)),
+        (scenario = "medium", amount = Money(s.medium, currency)),
+        (scenario = "high", amount = Money(s.high, currency)),
+        (scenario = "charge", amount = Money(max(s.medium, s.high, s.low), currency)),
+    ]
 end
 
 "Registers the production models under their code identifiers."

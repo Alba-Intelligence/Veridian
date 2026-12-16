@@ -28,10 +28,12 @@ Sends `ready`, then runs the bundles read from `input` until a `stop` frame or
 the end of the stream. Returns the process exit status: 0 for a clean end, 3 for
 a protocol error, 70 for a crash. Frames go to `output`; logs go to `log`.
 """
-function main(; input::IO = stdin, output::IO = stdout, result_dir::AbstractString, build::AbstractString,
-              julia::AbstractString = string(VERSION), threads::Integer = Threads.nthreads(),
-              log::IO = stderr)::Int
-    try
+function main(;
+        input::IO = stdin, output::IO = stdout, result_dir::AbstractString, build::AbstractString,
+        julia::AbstractString = string(VERSION), threads::Integer = Threads.nthreads(),
+        log::IO = stderr
+    )::Int
+    return try
         write_frame(output, encode_ready(build = build, julia = julia, threads = threads, models = registered_models()))
         while true
             frame = read_frame(input)
@@ -107,11 +109,11 @@ Reads the input files of a job as bytes, and its prerequisite files decoded to t
 values, both keyed by name.
 """
 function load_inputs(job::Job)
-    inputs = Dict{String,Vector{UInt8}}()
+    inputs = Dict{String, Vector{UInt8}}()
     for i in job.inputs
         inputs[i.name] = read(file_path(i.ref))
     end
-    prerequisites = Dict{String,Any}()
+    prerequisites = Dict{String, Any}()
     for p in job.prerequisites
         prerequisites[p.name] = read_prerequisite(p)
     end

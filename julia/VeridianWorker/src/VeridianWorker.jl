@@ -23,6 +23,7 @@ include("Models.jl")
 include("TestModels.jl")
 include("ProductionModels.jl")
 include("Loop.jl")
+include("WarmUp.jl")
 
 export ProtocolError, read_frame, write_frame
 export Bundle, Job, Input, Prerequisite, Stop, decode_command
@@ -31,6 +32,7 @@ export Rejection, register_model!, registered_models
 export test_model_code, register_test_models!
 export production_model_code, register_production_models!
 export main, run_from_environment
+export warm_up, WarmUpError
 
 # Test hook: a print at load time must go to stderr, never to the wire (bin/worker.jl).
 function __init__()
