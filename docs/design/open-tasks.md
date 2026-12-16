@@ -685,3 +685,21 @@ Gap found by reading (control plane, not changed): when a prerequisite fails, th
 charge bind returns `{:error, :not_ready}` and records no reason naming the failed chunk. The
 test asserts what is observed. Decide whether a failed prerequisite should be recorded on the dependent.
 Also: no Elixir reader for Arrow results; the test reads the charge through Julia.
+
+## Impose Simplified Technical English (user, 2026-12-16; planned, not started)
+
+All prose we write follows Simplified Technical English. Exceptions: the README, which is exempt and may state that
+the rule is in use, and regulatory texts, which are never rewritten.
+
+- Source (user, 2026-12-16): free use of ASD-STE100 without a licence is not confirmed (asd-ste100.org refused the
+  fetch), so use the Hermes "Simple English" skill instead:
+  https://hermesagent.com/docs/user-guide/skills/optional/creative/creative-simple-english
+  Its page states MIT, unofficial, rules paraphrased from ASD-STE100 Issue 9, no ASD dictionary included; upstream
+  https://github.com/AminBlg/SimpleEnglish (not read). Claim no ASD conformance and commit no ASD text.
+- Before use: read the upstream files and confirm their licence. Nothing is installed yet.
+- Scope to confirm when the task starts: docs, spec and model comments, code comments and docstrings, messages a user
+  or operator reads, generated report text (golden files change with it).
+- Domain terms stay as the vocabulary rule (spec-and-model-policy section 0.1) chooses them: register them as
+  technical names and technical verbs rather than replacing them.
+- Enforcement: a checker in the gate, with a negative control. If one is needed, ask the user to include it in
+  `devenv.nix`. Candidate, not evaluated: Vale with our own style and term list. No cloud or API-key calls.

@@ -84,6 +84,16 @@ defmodule Veridian.Test.HostSupplyRejoin do
         do: id
   end
 
+  # Returns once `pid` has handled what it was sent. A process that stops meanwhile has
+  # nothing left to handle; a timeout or a crash still fails the replay.
+  def sync_state(pid) do
+    :sys.get_state(pid)
+    :ok
+  catch
+    :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :ok
+    :exit, {{:shutdown, _}, _} -> :ok
+  end
+
   def heartbeat_of(agent) do
     %{sup: sup} = :sys.get_state(agent)
 

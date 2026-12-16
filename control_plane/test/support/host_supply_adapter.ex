@@ -453,7 +453,7 @@ defmodule Veridian.Test.HostSupplyAdapter do
     for %{pid: pid} <- env.agents, not HostSupplyRejoin.frozen_agent?(env, pid) do
       Agent.host_id(pid)
       hb = HostSupplyRejoin.heartbeat_of(pid)
-      if hb && Process.alive?(hb), do: :sys.get_state(hb)
+      if hb, do: HostSupplyRejoin.sync_state(hb)
     end
 
     HostSupplyWire.sync(env.wire)
