@@ -710,3 +710,10 @@ Built (`julia/VeridianWorker/src/WarmUp.jl`; the owner decided to warm up). Meas
 timer from enqueue, ready workers: 1 worker 6.4 s, 4 workers 2.0 s, speed-up 3.2x (before: 24.9 s, 23.0 s, 1.08x).
 The warm-up itself took 31.5 s for one worker at nice 10. It makes every real worker start slower, and the code gate
 went from about 9 to 28 minutes. The test harnesses now start workers with `VERIDIAN_WARM_UP=0` (owner, 2026-12-17); the gate tests then took 15.5 minutes (27.7 with the warm-up).
+
+## Code gate duration (investigated 2026-12-17)
+
+The scaling measurement (`irs_scaling_test.exs`) ran in every gate, although it was meant for `--only scaling`; with
+warmed workers it took 210 s. It is now excluded by default. Not explained: the rest of the difference from the one
+earlier run of 9 minutes; machine load (up to 20 on 8 cores during the timed run) affects these tests, and one
+5 s call timed out under it. Idea, not tried: precompile the worker loop (about 8 s of every worker start).
