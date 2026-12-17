@@ -53,7 +53,7 @@ function read_number(c, pos)
     while stop <= length(c) && c[stop] in "+-.0123456789eE"
         stop += 1
     end
-    text = join(c[pos:stop-1])
+    text = join(c[pos:(stop - 1)])
     value = tryparse(Int, text)
     value === nothing && (value = parse(Float64, text))
     return value, stop
@@ -68,9 +68,9 @@ function read_string(c, pos)
         if ch == '"'
             return String(take!(out)), pos + 1
         elseif ch == '\\'
-            esc = c[pos+1]
+            esc = c[pos + 1]
             if esc == 'u'
-                print(out, Char(parse(UInt32, join(c[pos+2:pos+5]); base = 16)))
+                print(out, Char(parse(UInt32, join(c[(pos + 2):(pos + 5)]); base = 16)))
                 pos += 6
             else
                 print(out, JSON_ESCAPES[esc])
@@ -81,6 +81,7 @@ function read_string(c, pos)
             pos += 1
         end
     end
+    return
 end
 
 function read_array(c, pos)
@@ -95,10 +96,11 @@ function read_array(c, pos)
         c[pos] == ']' && return out, pos + 1
         error("expected ',' or ']' at $pos in fixture JSON")
     end
+    return
 end
 
 function read_object(c, pos)
-    out = Dict{String,Any}()
+    out = Dict{String, Any}()
     pos = skip_space(c, pos)
     c[pos] == '}' && return out, pos + 1
     while true
@@ -114,4 +116,5 @@ function read_object(c, pos)
         c[pos] == '}' && return out, pos + 1
         error("expected ',' or '}' at $pos in fixture JSON")
     end
+    return
 end

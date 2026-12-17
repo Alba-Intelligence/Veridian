@@ -43,6 +43,7 @@ defmodule Veridian.CalcStoreConcurrencyTest do
     {:ok, _} = CalcStore.purge(calc(n))
   end
 
+  # obligation: invariant.OneCalcNodePerCalcId
   test "many steps binding the same calc_id at once make one calculation node (OneCalcNodePerCalcId)" do
     stepids = for _ <- 1..30, do: elem(one_step_request(), 1)
     outcomes = parallel(stepids, &CalcStore.bind(&1, calc(1), @as_of))

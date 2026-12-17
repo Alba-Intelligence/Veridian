@@ -40,6 +40,7 @@ defmodule Veridian.DispatcherWorkerExitTest do
       assert snap.armed == %{}
     end
 
+    # obligation: rule-success.ComputationCrashes
     test "a process exit counts an attempt against the running work item only and requeues the others uncounted" do
       %{d: d, transport: t} = start_dispatcher(bundle_size: 2)
       [a, b] = pending_calc_nodes(1, 2)

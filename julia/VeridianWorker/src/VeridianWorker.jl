@@ -10,6 +10,7 @@ module VeridianWorker
 
 using Dates: Dates, Date
 using JSON: JSON
+using PrecompileTools: @setup_workload, @compile_workload
 using SHA: SHA
 using VeridianCanonical: SCHEME, result_id, Money, YearFraction
 using VeridianFRTB: GirrBucket, girr_delta_scenarios, TENORS

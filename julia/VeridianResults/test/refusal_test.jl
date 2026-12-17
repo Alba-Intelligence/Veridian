@@ -60,7 +60,7 @@ end
     value = Int64(1)
     @test refuses(() -> read_result(Vector{UInt8}("not an arrow file at all")), "")
     bytes = to_bytes(Any[Int64(1), Int64(2), Int64(3)])
-    @test refuses(() -> read_result(bytes[1:end-20]), "")
+    @test refuses(() -> read_result(bytes[1:(end - 20)]), "")
     @test refuses(() -> read_result(arrow_bytes((value = [value],))), "layout")
     layout_other = merge(good_metadata(value), Dict("veridian.layout" => "veridian_arrow_v0"))
     @test refuses(() -> read_result(arrow_bytes((value = [value],); metadata = layout_other)), "layout")
@@ -70,9 +70,9 @@ end
 
 @testset "reader refuses nulls" begin
     meta = good_metadata(Int64(1))
-    bytes = arrow_bytes((value = Union{Missing,Int64}[missing],); metadata = meta)
+    bytes = arrow_bytes((value = Union{Missing, Int64}[missing],); metadata = meta)
     @test refuses(() -> read_result(bytes), "null")
-    nested = arrow_bytes((value = [Union{Missing,Int64}[1, missing]],); metadata = meta)
+    nested = arrow_bytes((value = [Union{Missing, Int64}[1, missing]],); metadata = meta)
     @test refuses(() -> read_result(nested), "null")
 end
 

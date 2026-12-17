@@ -24,7 +24,7 @@ end
     # A dense union column (the Arrow positions the decoder converts: type id
     # and offset, both 0-based on the Arrow side): first and last ordinal.
     io = IOBuffer()
-    Arrow.write(io, (u = Union{Int64,String}[Int64(1), "two", Int64(3)],))
+    Arrow.write(io, (u = Union{Int64, String}[Int64(1), "two", Int64(3)],))
     seekstart(io)
     col = getproperty(Arrow.Table(io; convert = false), :u)
     @test VeridianResults.decode_at(col, VeridianResults.ordinal_to_index(0)) == 1

@@ -36,17 +36,17 @@ struct TimestampWire
 end
 
 "Record: a struct whose fields are the wire values of the record, in name order."
-struct RecordWire{NT<:NamedTuple}
+struct RecordWire{NT <: NamedTuple}
     fields::NT
 end
 
-const DECIMAL_38_4 = Arrow.Decimal{38,4,Int128}
-const DECIMAL_38_6 = Arrow.Decimal{38,6,Int128}
-const ARROW_DATE = Arrow.Date{Arrow.Meta.DateUnit.DAY,Int32}
-const ARROW_TIMESTAMP = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND,:UTC}
-const MONEY_STRUCT = NamedTuple{(:currency, :amount),Tuple{String,DECIMAL_38_4}}
-const DISCOUNT_STRUCT = NamedTuple{(:mantissa, :exponent),Tuple{Int32,Int32}}
-const YEAR_STRUCT = NamedTuple{(:num, :den),Tuple{Int64,Int64}}
+const DECIMAL_38_4 = Arrow.Decimal{38, 4, Int128}
+const DECIMAL_38_6 = Arrow.Decimal{38, 6, Int128}
+const ARROW_DATE = Arrow.Date{Arrow.Meta.DateUnit.DAY, Int32}
+const ARROW_TIMESTAMP = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND, :UTC}
+const MONEY_STRUCT = NamedTuple{(:currency, :amount), Tuple{String, DECIMAL_38_4}}
+const DISCOUNT_STRUCT = NamedTuple{(:mantissa, :exponent), Tuple{Int32, Int32}}
+const YEAR_STRUCT = NamedTuple{(:num, :den), Tuple{Int64, Int64}}
 
 ArrowTypes.arrowname(::Type{MoneyWire}) = Symbol("veridian.money")
 ArrowTypes.ArrowType(::Type{MoneyWire}) = MONEY_STRUCT
@@ -73,7 +73,21 @@ ArrowTypes.ArrowType(::Type{TimestampWire}) = ARROW_TIMESTAMP
 ArrowTypes.toarrow(t::TimestampWire) = ARROW_TIMESTAMP(t.micros)
 
 # The record's Arrow type is its own field type: the fields are wire types, and
-# Arrow applies their ArrowTypes conversions to each child column.
+# Arrow applies their ArrowTypes conversions to each child column (so each child
+# keeps its veridian.* extension name).
 ArrowTypes.arrowname(::Type{<:RecordWire}) = Symbol("veridian.record")
-ArrowTypes.ArrowType(::Type{RecordWire{NT}}) where {NT<:NamedTuple} = NT
+ArrowTypes.ArrowType(::Type{RecordWire{NT}}) where {NT <: NamedTuple} = NT
 ArrowTypes.toarrow(r::RecordWire) = r.fields
+
+# With JSON loaded, JSON's ArrowTypes extension rebuilds each record element
+# by converting every field's Arrow form back to the field's type, with
+# `convert(FieldType, arrow_form)`. These methods are that inverse, one per wire
+# type: they convert the Arrow form of a wire value back to the wire value. They
+# are used only by that conversion, and change no bytes.
+Base.convert(::Type{MoneyWire}, x::NamedTuple{(:currency, :amount)}) = MoneyWire(x.currency, x.amount.value)
+Base.convert(::Type{RateWire}, x::Arrow.Decimal{38, 6, Int128}) = RateWire(x.value)
+Base.convert(::Type{DiscountWire}, x::NamedTuple{(:mantissa, :exponent)}) = DiscountWire(x.mantissa, x.exponent)
+Base.convert(::Type{YearWire}, x::NamedTuple{(:num, :den)}) = YearWire(x.num, x.den)
+Base.convert(::Type{DateWire}, x::ARROW_DATE) = DateWire(x.x)
+Base.convert(::Type{TimestampWire}, x::ARROW_TIMESTAMP) = TimestampWire(x.x)
+Base.convert(::Type{RecordWire{NT}}, x::NamedTuple) where {NT <: NamedTuple} = RecordWire{NT}(convert(NT, x))

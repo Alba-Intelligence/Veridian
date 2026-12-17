@@ -96,6 +96,7 @@ defmodule Veridian.Worker.WireTest do
   # ------------------------------------------------ section 3 examples
 
   describe "encode_bundle/1 against the section 3 example" do
+    # obligation: surface-exposure.WorkerProtocol
     test "the bundle example comes out as that JSON" do
       job = example_job(%{as_of: @as_of})
       assert {:ok, body} = Wire.encode_bundle([job])
@@ -139,6 +140,7 @@ defmodule Veridian.Worker.WireTest do
       assert Wire.decode(@started_example) == {:ok, %{type: :started, work_item: 123}}
     end
 
+    # obligation: surface-provides.WorkerProtocol
     test "succeeded" do
       assert Wire.decode(@succeeded_example) ==
                {:ok,
@@ -153,6 +155,7 @@ defmodule Veridian.Worker.WireTest do
                 }}
     end
 
+    # obligation: surface-provides.WorkerProtocol
     test "rejected" do
       assert {:ok, msg} = Wire.decode(@rejected_example)
       assert msg.type == :rejected

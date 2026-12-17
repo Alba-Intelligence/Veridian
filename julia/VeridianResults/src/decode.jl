@@ -10,7 +10,7 @@ function read_result(bytes::AbstractVector{UInt8})
         return decode_file(Vector{UInt8}(bytes))
     catch e
         # Interrupts and out of memory are not a verdict on the file.
-        (e isa Union{ArgumentError,InterruptException,OutOfMemoryError}) && rethrow()
+        (e isa Union{ArgumentError, InterruptException, OutOfMemoryError}) && rethrow()
         throw(ArgumentError("not a readable result: $(sprint(showerror, e))"))
     end
 end
@@ -87,7 +87,7 @@ function decode_untagged(v, i)
     elseif v isa Arrow.Struct
         refuse("untagged struct: no veridian extension name, so it is not a result value")
     end
-    refuse("untagged $T is not a result value")
+    return refuse("untagged $T is not a result value")
 end
 
 # Tagged values: the extension name decides the kind; the raw type must match it.
@@ -99,18 +99,18 @@ function decode_tagged(tag, v, i)
     tag == "veridian.discount_factor" && return decode_discount(v, i)
     tag == "veridian.year_fraction" && return decode_year_fraction(v, i)
     tag == "veridian.record" && return decode_record(v, i)
-    refuse("unknown extension name $tag")
+    return refuse("unknown extension name $tag")
 end
 
 function decode_date(v, i)
     x = v[i]
-    x isa Arrow.Date{Arrow.Meta.DateUnit.DAY,Int32} || refuse("veridian.date must be a date32")
+    x isa Arrow.Date{Arrow.Meta.DateUnit.DAY, Int32} || refuse("veridian.date must be a date32")
     return Date(1970, 1, 1) + Day(Int(x.x))
 end
 
 function decode_timestamp(v, i)
     x = v[i]
-    x isa Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND,:UTC} ||
+    x isa Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND, :UTC} ||
         refuse("veridian.timestamp must be timestamp(microsecond, UTC)")
     return Timestamp(x.x)
 end

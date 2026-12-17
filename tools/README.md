@@ -378,6 +378,17 @@ instrument from its Allium definition (D-132): `specs/instruments/ois-swap.alliu
 - Limits: invariants cannot sit inside a variant (Allium 3.7.2), so rules of a subtype are
   top-level; a field typed by an abstract type is refused (see `docs/design/composed-instruments.md`).
 
+## Obligation coverage: `tools/obligation_coverage.exs`
+
+`elixir tools/obligation_coverage.exs <spec> <test_dir> <waiver_file>` takes the test
+obligations of a spec from `allium plan --format tsv` and checks that each has a test tag
+(a comment line `# obligation: <id>` in a `.exs` under the test dir) or a waiver line
+(`<id> | <class> | <reason>` in the waiver file; classes NOT IMPLEMENTED, UNREACHABLE,
+NOT TESTED). It fails, naming each id, on an obligation with neither, a tag or waiver naming
+an unknown id, and a waiver on an id that is also tagged. Gate: `veridian-test` runs it on
+spec 02b with `tools/obligation-waivers.txt`; `tools/test/obligation_coverage_test.exs`
+(run by `veridian-instrument-check`) checks each failure on a fixture spec.
+
 ## Spec index: `tools/spec-index.sh`
 
 `tools/spec-index.sh` writes `docs/spec-index.md`, a generated index of every spec under `specs/`:

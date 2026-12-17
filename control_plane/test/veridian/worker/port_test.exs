@@ -37,6 +37,12 @@ defmodule Veridian.Worker.PortTest do
   @build "veridian-worker-test"
   @hex64 String.duplicate("a", 64)
   @result_hash "result/sha256_v1/" <> @hex64
+  # Bound for a worker report (a register, a ready or an exit) that a test waits for.
+  # The worker VM boots inside these waits (`elixir -pa jason fake_worker.exs`), and
+  # the machine is often loaded (load average 5 to 20 on 8 cores). Under load a 5 s
+  # bound failed intermittently, so the bound is 30 s; a report that does not
+  # arrive in 30 s is a failure, not a slow start.
+  @report_timeout 30_000
 
   defp jason_dir, do: Path.dirname(to_string(:code.which(Jason)))
 
@@ -195,8 +201,8 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready("some-other-build")}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "build mismatch"}}, 5_000
+      assert_receive {:dispatcher, {:register_worker, ^ref, @build, nil}}, @report_timeout
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "build mismatch"}}, @report_timeout
       refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300
       await_down(pid)
@@ -205,7 +211,7 @@ defmodule Veridian.Worker.PortTest do
     test "a first frame that is not ready is a protocol error" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => started(1)}, %{"hang" => true}])
 
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, @report_timeout
       refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
       await_down(pid)
     end
@@ -215,7 +221,7 @@ defmodule Veridian.Worker.PortTest do
         start_fake([%{"send" => ready()}, %{"send_raw" => "not json"}, %{"hang" => true}])
 
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, @report_timeout
       await_down(pid)
     end
 
@@ -231,7 +237,7 @@ defmodule Veridian.Worker.PortTest do
       %{pid: pid, ref: ref} =
         start_fake([%{"send" => ready()}, %{"send_raw" => "junk"}, exit_with(0)])
 
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol error"}}, @report_timeout
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300
       await_down(pid)
     end
@@ -242,7 +248,7 @@ defmodule Veridian.Worker.PortTest do
 
       os_pid = Port.os_pid(pid)
 
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "start timeout"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "start timeout"}}, @report_timeout
       await_down(pid)
       assert eventually_dead?(os_pid)
       refute_receive {:dispatcher, {:worker_ready, _, _}}, 100
@@ -308,7 +314,7 @@ defmodule Veridian.Worker.PortTest do
         ])
 
       assert_receive {:dispatcher, {:worker_ready, ^ref, _handshake}}, 30_000
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol version"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "protocol version"}}, @report_timeout
       refute_receive {:dispatcher, {:report_started, _, _}}, 100
       await_down(pid)
     end
@@ -320,7 +326,7 @@ defmodule Veridian.Worker.PortTest do
       os_pid = Port.os_pid(pid)
       {_, 0} = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
 
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 137"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 137"}}, @report_timeout
       refute_receive {:dispatcher, {:worker_exited, _, _}}, 300
       await_down(pid)
     end
@@ -409,7 +415,7 @@ defmodule Veridian.Worker.PortTest do
     test "send_bundle on a dead port answers {:error, :closed}" do
       %{pid: pid, ref: ref} = start_fake([%{"send" => ready()}, exit_with(0)])
 
-      assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 0"}}, 5_000
+      assert_receive {:dispatcher, {:worker_exited, ^ref, "exit 0"}}, @report_timeout
       await_down(pid)
       assert {:error, :closed} = Port.send_bundle(pid, [job(1)])
     end

@@ -66,6 +66,8 @@ defmodule Veridian.CalcStoreFenceTest do
   end
 
   describe "computation crash" do
+    # obligation: rule-success.CrashWriteNotCurrent
+    # obligation: rule-failure.ComputationCrashes.2
     test "a replayed crash counts one attempt, also at the last attempt" do
       bind_calc_nodes([:a])
       c = calc(:a)
@@ -101,6 +103,7 @@ defmodule Veridian.CalcStoreFenceTest do
       assert %{status: :failed, attempts: 2} = row(c)
     end
 
+    # obligation: rule-success.CrashWriteNotCurrent
     test "a crash with a key that is not current is stale" do
       bind_calc_nodes([:a])
       c = calc(:a)
@@ -123,6 +126,7 @@ defmodule Veridian.CalcStoreFenceTest do
   end
 
   describe "commit" do
+    # obligation: rule-failure.ComputationSucceeds.2
     test "a late success after a replaced key is stale" do
       bind_calc_nodes([:a])
       c = calc(:a)

@@ -84,3 +84,16 @@ function warm_up(; log::IO = stderr)::Vector{String}
     flush(log)
     return [IRS_PRICE_CHUNK, IRS_VALUE_CHUNK, IRS_CHARGE]
 end
+
+# Precompile workload (PrecompileTools): run once when the package is precompiled, so the native code of the
+# worker loop and of the production path is in the package image and a start does not compile it. It registers
+# the production models in the precompiling process only (a worker registers them again on start), runs the warm-up
+# with its log in a buffer, and drives the loop over empty buffers. It writes nothing outside mktempdir and prints
+# nothing; it changes no state a worker reads.
+@setup_workload begin
+    @compile_workload begin
+        register_production_models!()
+        warm_up(log = IOBuffer())
+        main(input = IOBuffer(), output = IOBuffer(), result_dir = mktempdir(), build = "precompile", log = IOBuffer())
+    end
+end

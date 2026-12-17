@@ -87,6 +87,19 @@ defmodule Veridian.Obligations02bGraphTest do
     assert g.calc_nodes[:na].attempts == 1
   end
 
+  # obligation: rule-success.CancelRequest
+  # Partial: the request becomes unfulfilled and a running calculation node keeps going. The spec also
+  # sets completed_at and failure_reason "cancelled", which the code does not have.
+  test "cancelling an open request makes it unfulfilled and leaves a computing calculation node alone" do
+    g = computing()
+    assert g.requests[:r].status == :open
+
+    g = g |> Graph.cancel(:r) |> ok!()
+
+    assert g.requests[:r].status == :unfulfilled
+    assert g.calc_nodes[:na].status == :computing
+  end
+
   # obligation: rule-failure.CancelRequest.1
   test "cancelling a request that is not open is refused with request_not_open" do
     g =

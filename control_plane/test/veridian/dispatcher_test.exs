@@ -51,6 +51,8 @@ defmodule Veridian.DispatcherTest do
              ]
     end
 
+    # obligation: rule-success.DispatchCalculationNode
+    # obligation: rule-failure.DispatchCalculationNode.2
     test "dispatches the calculation nodes with room, queues their work items, answers the rest" do
       {:ok, _} = FlakyCalcStore.start_link()
       %{d: d} = start_dispatcher(calc_store: FlakyCalcStore, work_queue_capacity: 3)
@@ -132,6 +134,7 @@ defmodule Veridian.DispatcherTest do
       refute Enum.any?(snap.core.work_items, fn {_, t} -> t.calc_node == b end)
     end
 
+    # obligation: rule-success.HeldBackCalculationNodeDispatched
     test "held items take the room an assignment frees, highest priority first, then oldest" do
       %{d: d, transport: t} = start_dispatcher(work_queue_capacity: 1, bundle_size: 1)
       [a, b, c, e] = pending_calc_nodes(1, 4)

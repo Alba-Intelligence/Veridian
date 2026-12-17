@@ -1,5 +1,7 @@
 using Arrow
 using Dates
+using JSON
+using SHA
 using Test
 using VeridianResults
 
@@ -40,36 +42,36 @@ const MICRO_OF_2026 = (Dates.value(DateTime(2026, 12, 8, 12, 34, 56, 123)) - EPO
 @testset "VeridianResults probes" begin
 
     @testset "Decimal128 scale 4" begin
-        D = Arrow.Decimal{38,4,Int128}
+        D = Arrow.Decimal{38, 4, Int128}
         big = Int128(10)^38 - 1
         vals = [D(0), D(1), D(-1), D(12345), D(big), D(-big)]
         tbl = rt((d = vals,))
         # Read-back type parameters are Int32 (precision, scale), not Int.
-        @test eltype(tbl.d) === Arrow.Decimal{Int32(38),Int32(4),Int128}
+        @test eltype(tbl.d) === Arrow.Decimal{Int32(38), Int32(4), Int128}
         @test_broken eltype(tbl.d) === D # reads back with Int32 parameters, see above
         @test [x.value for x in tbl.d] == [0, 1, -1, 12345, big, -big]
     end
 
     @testset "Decimal128 scale 6" begin
-        D = Arrow.Decimal{38,6,Int128}
+        D = Arrow.Decimal{38, 6, Int128}
         big = Int128(10)^38 - 1
         vals = [D(0), D(1), D(-1), D(123456789), D(big), D(-big)]
         tbl = rt((d = vals,))
         # Read-back type parameters are Int32 (precision, scale), not Int.
-        @test eltype(tbl.d) === Arrow.Decimal{Int32(38),Int32(6),Int128}
+        @test eltype(tbl.d) === Arrow.Decimal{Int32(38), Int32(6), Int128}
         @test_broken eltype(tbl.d) === D # reads back with Int32 parameters, see above
         @test [x.value for x in tbl.d] == [0, 1, -1, 123456789, big, -big]
     end
 
     @testset "timestamp microsecond UTC, convert=false" begin
-        TS = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND,:UTC}
+        TS = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND, :UTC}
         tbl = rtread((t = [TS(MICRO_OF_2026)],); rkw = (convert = false,))
         @test eltype(tbl.t) === TS
         @test tbl.t[1].x == MICRO_OF_2026
     end
 
     @testset "timestamp microsecond UTC, default read" begin
-        TS = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND,:UTC}
+        TS = Arrow.Timestamp{Arrow.Meta.TimeUnit.MICROSECOND, :UTC}
         tbl = rt((t = [TS(MICRO_OF_2026)],))
         # Default read converts to a ZonedDateTime with millisecond precision
         # (Arrow.jl warns about this); the microsecond part is lost.
@@ -84,7 +86,7 @@ const MICRO_OF_2026 = (Dates.value(DateTime(2026, 12, 8, 12, 34, 56, 123)) - EPO
     end
 
     @testset "nested struct" begin
-        S = NamedTuple{(:id, :inner),Tuple{Int64,NamedTuple{(:code, :amount),Tuple{String,Int64}}}}
+        S = NamedTuple{(:id, :inner), Tuple{Int64, NamedTuple{(:code, :amount), Tuple{String, Int64}}}}
         vals = S[(id = 1, inner = (code = "a", amount = 10)), (id = 2, inner = (code = "", amount = -3))]
         tbl = rt((s = vals,))
         @test eltype(tbl.s) === S
@@ -92,7 +94,7 @@ const MICRO_OF_2026 = (Dates.value(DateTime(2026, 12, 8, 12, 34, 56, 123)) - EPO
     end
 
     @testset "list of struct" begin
-        E = NamedTuple{(:code, :amount),Tuple{String,Int64}}
+        E = NamedTuple{(:code, :amount), Tuple{String, Int64}}
         rows = [E[(code = "a", amount = 1), (code = "b", amount = 2)], E[]]
         tbl = rt((l = rows,))
         @test eltype(eltype(tbl.l)) === E
@@ -102,12 +104,12 @@ const MICRO_OF_2026 = (Dates.value(DateTime(2026, 12, 8, 12, 34, 56, 123)) - EPO
     end
 
     @testset "heterogeneous list (dense union)" begin
-        rows = [Union{Int64,String}[1, "a"], Union{Int64,String}[2]]
+        rows = [Union{Int64, String}[1, "a"], Union{Int64, String}[2]]
         tbl = rt((h = rows,))
         @test [collect(r) for r in tbl.h] == rows
         # Read back with Missing added to the element union (nullable on read).
-        @test eltype(eltype(tbl.h)) === Union{Missing,Int64,String} # observed read type
-        @test_broken eltype(eltype(tbl.h)) === Union{Int64,String} # Missing is added on read
+        @test eltype(eltype(tbl.h)) === Union{Missing, Int64, String} # observed read type
+        @test_broken eltype(eltype(tbl.h)) === Union{Int64, String} # Missing is added on read
         # Dense or sparse union layout: recorded, not assumed.
         @test occursin("DenseUnion", string(typeof(tbl.h)))
     end
@@ -136,9 +138,9 @@ const MICRO_OF_2026 = (Dates.value(DateTime(2026, 12, 8, 12, 34, 56, 123)) - EPO
     end
 
     @testset "non-nullable fields stay non-nullable" begin
-        tbl = rt((a = Int64[1, 2], b = Union{Missing,Int64}[1, missing]))
+        tbl = rt((a = Int64[1, 2], b = Union{Missing, Int64}[1, missing]))
         @test eltype(tbl.a) === Int64
-        @test eltype(tbl.b) === Union{Missing,Int64}
+        @test eltype(tbl.b) === Union{Missing, Int64}
     end
 end
 

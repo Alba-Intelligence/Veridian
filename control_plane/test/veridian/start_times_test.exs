@@ -94,6 +94,7 @@ defmodule Veridian.StartTimesTest do
   end
 
   describe "calculation store start writes" do
+    # obligation: rule-success.ComputationStartsRunning
     test "a start is set for the current computation key only" do
       k = computing_calc_node(:a)
       c = calc(:a)

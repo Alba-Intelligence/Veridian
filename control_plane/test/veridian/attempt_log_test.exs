@@ -94,6 +94,7 @@ defmodule Veridian.AttemptLogTest do
   end
 
   describe "opening attempts" do
+    # obligation: rule-success.ComputationStartsOnWorker
     test "a current computation work item opens one running attempt" do
       bind_calc_nodes([:a])
       c = calc(:a)
@@ -139,6 +140,7 @@ defmodule Veridian.AttemptLogTest do
       assert second.outcome == :running
     end
 
+    # obligation: rule-failure.ComputationStartsOnWorker.2
     test "a work item whose key is not current opens nothing" do
       bind_calc_nodes([:a])
       c = calc(:a)

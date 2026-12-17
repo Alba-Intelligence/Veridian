@@ -51,6 +51,7 @@ defmodule Veridian.DispatcherStaleRetriesTest do
       assert db_calc_node(b).status == :computing and db_calc_node(b).attempts == 1
     end
 
+    # obligation: rule-success.ComputationTimesOut
     test "a compute timeout retry left by a failed write is dropped when the worker reports success" do
       {:ok, _} = FlakyCalcStore.start_link()
 

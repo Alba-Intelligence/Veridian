@@ -14,7 +14,7 @@ check_exponent(e::Integer) = abs(big(e)) <= DISCOUNT_EXPONENT_LIMIT ||
     refuse("veridian.discount_factor exponent is out of range: $e")
 
 "Checks that `x` fits the integer type `T`, and returns it as `T`."
-function fit(::Type{T}, x::Integer, what::AbstractString) where {T<:Integer}
+function fit(::Type{T}, x::Integer, what::AbstractString) where {T <: Integer}
     typemin(T) <= x <= typemax(T) || refuse("$what does not fit $(T): $x")
     return T(x)
 end
@@ -69,8 +69,8 @@ end
 
 to_wire(x) = refuse(
     "cannot write $(typeof(x)): a result holds Bool, Int64, String, Date, Timestamp, " *
-    "Money, Rate, DiscountFactor, YearFraction, vectors and named tuples of these " *
-    "(a bare number has no rounding rule)",
+        "Money, Rate, DiscountFactor, YearFraction, vectors and named tuples of these " *
+        "(a bare number has no rounding rule)",
 )
 
 # File shape --------------------------------------------------------------------

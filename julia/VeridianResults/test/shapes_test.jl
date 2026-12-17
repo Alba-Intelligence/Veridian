@@ -104,6 +104,40 @@ end
     end
 end
 
+@testset "Records with Money (and YearFraction) fields read back" begin
+    rows = Any[
+        (id = Int64(1), amt = Money(1 // 1, "USD")),
+        (id = Int64(2), amt = Money(2 // 1, "USD")),
+    ]
+    back = roundtrip(rows)
+    @test back isa Vector
+    @test same_canonical(back, rows)
+    single = (amt = Money(12345 // 100, "EUR"), span = YearFraction(182 // 364))
+    @test same_canonical(roundtrip(single), single)
+end
+
+# The expected digests were taken from the writer before the fix, with JSON
+# not loaded (the package environment). The encoding must not change with JSON loaded.
+@testset "Encoded bytes are the same with JSON loaded" begin
+    single = (
+        ts = Timestamp(1_700_000_000_000_000), amt = Money(1234567 // 100, "EUR"),
+        tenor = YearFraction(182 // 364), scenario = "low",
+    )
+    rows = Any[
+        (id = Int64(1), amt = Money(1 // 1, "USD"), ts = Timestamp(5)),
+        (id = Int64(2), amt = Money(2 // 1, "USD"), ts = Timestamp(6)),
+    ]
+    nested = (
+        id = "swap-1", legs = Any[(pv = Money(1 // 1, "USD"), as_of = Timestamp(0))],
+        span = YearFraction(1 // 3),
+    )
+    @test bytes2hex(SHA.sha256(to_bytes(single))) == "72a942d4023ecda991388a41977b5ef108babcf9be04c4c103e1d1c1207c0087"
+    @test bytes2hex(SHA.sha256(to_bytes(rows))) == "71327b96d2b3efc134285a9cb44492a2e88cd3b819945b6afc339843a4cfd3bb"
+    @test bytes2hex(SHA.sha256(to_bytes(nested))) == "0ce502bb4f6243df4ae7b5fb2d027a8fc5ecdd43367615b9eb022f3bca802a8b"
+    @test same_canonical(roundtrip(single), single)
+    @test same_canonical(roundtrip(nested), nested)
+end
+
 @testset "record and year fraction are never confused" begin
     ratio = (num = Int64(1), den = Int64(2))
     back = roundtrip(ratio)

@@ -183,6 +183,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       assert %DateTime{} = att.ended_at
     end
 
+    # obligation: rule-success.ComputationRejects
     test "a rejection closes the attempt as rejected, with its reason and the log tail" do
       {d, t, _c} = start_dispatcher()
       a = pending(:a)
@@ -213,6 +214,7 @@ defmodule Veridian.DispatcherAttemptsTest do
       assert att.log_excerpt == "out of memory"
     end
 
+    # obligation: rule-success.ComputationTimesOut
     test "a compute timeout closes the attempt as crashed with reason timeout" do
       {d, t, clock} = start_dispatcher()
       a = pending(:a)

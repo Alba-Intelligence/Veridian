@@ -1,0 +1,15 @@
+# Waived obligations of specs/calculation/02b-calculation-node-execution.allium,
+# read by tools/obligation_coverage.exs. One per line: <id> | <class> | <reason>.
+# Classes: NOT IMPLEMENTED (the code lacks it), UNREACHABLE (no public API path
+# reaches it), NOT TESTED (no test yet; the code exists or is out of scope).
+# A waived id must have no test tag (a tagged id is covered, not waived).
+rule-entity-creation.ComputationSucceeds.1 | NOT IMPLEMENTED | completed_at and computed_by are not set by the code
+rule-failure.CancelRequest.2 | NOT IMPLEMENTED | the calc.cancel permission is not in the code
+rule-failure.ComputationRunReported.1 | UNREACHABLE | the dispatcher drops a reported work item at commit, so no public API path reaches it
+rule-success.PlanningFails | NOT IMPLEMENTED | PlanningFails is not in the code
+rule-failure.PlanningFails.1 | NOT IMPLEMENTED | PlanningFails is not in the code
+rule-failure.PlanningFails.2 | NOT IMPLEMENTED | PlanningFails is not in the code
+invariant.CalculationNodeInputsShareDataClass | NOT IMPLEMENTED | data-class invariant: calculation nodes carry no data class in the code
+invariant.WhatifNeverLeaks | NOT IMPLEMENTED | data-class invariant: calculation nodes carry no data class in the code
+invariant.ProductionUsesReviewedModels | NOT IMPLEMENTED | production-model invariant: no released_for_production check in the code
+surface-actor.WorkerProtocol | NOT TESTED | no ComputeWorker identity in lib/veridian/worker
