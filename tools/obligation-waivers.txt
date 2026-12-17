@@ -3,7 +3,7 @@
 # Classes: NOT IMPLEMENTED (the code lacks it), UNREACHABLE (no public API path
 # reaches it), NOT TESTED (no test yet; the code exists or is out of scope).
 # A waived id must have no test tag (a tagged id is covered, not waived).
-rule-entity-creation.ComputationSucceeds.1 | NOT IMPLEMENTED | completed_at and computed_by are not set by the code
+rule-entity-creation.ComputationSucceeds.1 | NOT IMPLEMENTED | the ResultPayload record is not created by the code (the node fields completed_at and computed_by are built)
 rule-failure.CancelRequest.2 | NOT IMPLEMENTED | the calc.cancel permission is not in the code
 rule-failure.ComputationRunReported.1 | UNREACHABLE | the dispatcher drops a reported work item at commit, so no public API path reaches it
 rule-success.PlanningFails | NOT IMPLEMENTED | PlanningFails is not in the code

@@ -310,6 +310,6 @@ surface WorkerProtocol {
         ComputationTimesOut
 }
 
-open question "Fields the rules set that the stored calculation node does not yet carry: completed_at, computed_by, failure_reason, failed_at and the ResultPayload record. Today the failure reason survives only on the attempt log, and the tier on the calculation node row. Build them, or derive them from the attempt log and drop them from the rules?"
+open question "The ResultPayload record that the rules create is not a stored record: the tier is a column of the calculation node row. Build the record, or derive it from the row and drop it from the rules? (completed_at, computed_by, failed_at and failure_reason are stored on the calculation node.)"
 
 open question "Which layer checks the cancel permission (data/permitted(user, calc.cancel, origin_ref)): the calculation store, or the caller that sends RequestCancellationRequested? The calculation store's cancel today takes only the request."

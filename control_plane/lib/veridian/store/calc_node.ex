@@ -102,6 +102,15 @@ defmodule Veridian.Store.CalcNode do
     # the work item is not started, reported, or the calculation node has left its state.
     attribute :dispatched_at, :utc_datetime_usec, public?: true
     attribute :recompute_started_at, :utc_datetime_usec, public?: true
+
+    # Completion (02b ComputationSucceeds, ComputationRejects, ComputationCrashes). Set in the
+    # bundle transaction that makes the calculation node complete or failed; nil otherwise.
+    # `computed_by` is the key of the attempt that succeeded (its calc_attempts key);
+    # `failure_reason` is the reason its failed attempt closed with.
+    attribute :completed_at, :utc_datetime_usec, public?: true
+    attribute :computed_by, :integer, public?: true
+    attribute :failed_at, :utc_datetime_usec, public?: true
+    attribute :failure_reason, :string, public?: true
   end
 
   actions do

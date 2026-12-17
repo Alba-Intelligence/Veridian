@@ -4,7 +4,7 @@ defmodule Veridian.CalcStore.Bundle do
   """
 
   alias Veridian.Repo
-  alias Veridian.Store.{CalcNode, Request, Step}
+  alias Veridian.Store.{Attempt, CalcNode, Request, Step}
   require Ash.Query
 
   # Bundle engine (D-078) -----------------------------------------------------------
@@ -250,18 +250,34 @@ defmodule Veridian.CalcStore.Bundle do
         }
       end
 
-    calc_node_rows =
+    changed =
       for row <- slice.written ++ slice.calc_nodes,
           post = g2.calc_nodes[Veridian.CalcStore.Rows.calc_node_key(row)],
-          post != Veridian.CalcStore.Rows.to_calc_node(row) do
-        before = Veridian.CalcStore.Rows.to_calc_node(row)
+          post != Veridian.CalcStore.Rows.to_calc_node(row),
+          do: {row, Veridian.CalcStore.Rows.to_calc_node(row), post}
+
+    now = DateTime.utc_now()
+
+    failing =
+      for {row, before, post} <- changed,
+          failed_now?(before, post),
+          do: {row.calc_digest, before[:dispatch_key]}
+
+    reasons = failure_reasons(failing)
+
+    calc_node_rows =
+      for {row, before, post} <- changed do
         cycled = Veridian.CalcStore.Rows.cycle_key(before, post)
 
         Map.merge(
           %{calc_digest: row.calc_digest, calc_scheme: row.calc_scheme, as_of: row.as_of},
-          Map.merge(
-            Veridian.CalcStore.Rows.calc_node_attrs(cycled),
-            Veridian.CalcStore.Starts.write_values(row, before, cycled)
+          Enum.reduce(
+            [
+              Veridian.CalcStore.Rows.calc_node_attrs(cycled),
+              Veridian.CalcStore.Starts.write_values(row, before, cycled),
+              completion(before, post, now, reasons[row.calc_digest])
+            ],
+            &Map.merge(&2, &1)
           )
         )
       end
@@ -280,8 +296,49 @@ defmodule Veridian.CalcStore.Bundle do
       :dispatch_key,
       :remat_key,
       :dispatched_at,
-      :recompute_started_at
+      :recompute_started_at,
+      :completed_at,
+      :computed_by,
+      :failed_at,
+      :failure_reason
     ])
+  end
+
+  # Completion fields (02b ComputationSucceeds, ComputationRejects, ComputationCrashes). Every
+  # changed row carries all four, nil unless its status now becomes complete or failed, so
+  # the bulk upsert has one shape.
+  defp completion(before, post, now, reason) do
+    base = %{completed_at: nil, computed_by: nil, failed_at: nil, failure_reason: nil}
+
+    cond do
+      before.status != :complete and post.status == :complete ->
+        %{base | completed_at: now, computed_by: Map.get(post, :dispatch_key)}
+
+      failed_now?(before, post) ->
+        %{base | failed_at: now, failure_reason: reason}
+
+      true ->
+        base
+    end
+  end
+
+  defp failed_now?(before, post), do: before.status != :failed and post.status == :failed
+
+  # The reason of each calculation node that fails now: the reason its failed attempt closed
+  # with, found by the attempt's key (the key before the write, which a crash moves on).
+  # Pairs are `{calc_digest, key}`; a nil key (unkeyed write) has no attempt.
+  defp failure_reasons([]), do: %{}
+
+  defp failure_reasons(failing) do
+    digests = failing |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    attempts = Attempt |> Ash.Query.filter(calc_node_digest in ^digests) |> Ash.read!()
+
+    for {digest, key} <- failing,
+        key != nil,
+        att = Enum.find(attempts, &(&1.calc_node_digest == digest and &1.key == key)),
+        att != nil and att.reason != nil,
+        into: %{},
+        do: {digest, att.reason}
   end
 
   @doc false
