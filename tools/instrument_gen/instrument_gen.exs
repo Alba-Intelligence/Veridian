@@ -1,17 +1,19 @@
 # Generates Julia types, validation and capability requirements from an Allium
 # instrument spec (house style: tools/entity_gen).
 #
-#   elixir tools/instrument_gen/instrument_gen.exs [--spec P] [--out P] [--check]
+#   elixir tools/instrument_gen/instrument_gen.exs [--spec P]... [--out P] [--check]
 #
-# Defaults: --spec specs/instruments/ois-swap.allium
+# Defaults: --spec every specs/instruments/*.allium (repeat --spec to choose others)
 #           --out  julia/VeridianInstruments/src/generated/instruments.jl
-# The spec is read through `allium parse` (the JSON syntax tree). --check regenerates
-# in memory and exits non-zero when the output file is missing or differs.
+# Specs are read through `allium parse` (the JSON syntax tree); `use` declarations are
+# followed across files (lib/imports.ex). --check regenerates in memory and exits
+# non-zero when the output file is missing or differs.
 
 root = Path.expand("../..", __DIR__)
 
-# Load order follows the dependencies: util, collect, schema, expr, render.
-for name <- ~w(util collect schema expr render), do: Code.require_file("lib/#{name}.ex", __DIR__)
+# Load order follows the dependencies: util, collect, schema, imports, expr, capabilities, render.
+for name <- ~w(util collect schema imports expr capabilities render),
+    do: Code.require_file("lib/#{name}.ex", __DIR__)
 
 
 defmodule InstrumentGen do
@@ -25,14 +27,28 @@ defmodule InstrumentGen do
       usage()
     end
 
-    spec = opts[:spec] || Path.join(root, "specs/instruments/ois-swap.allium")
+    roots =
+      case Keyword.get_values(opts, :spec) do
+        [] -> Path.wildcard(Path.join(root, "specs/instruments/*.allium")) |> Enum.sort()
+        given -> Enum.map(given, &Path.expand/1)
+      end
+
     out = opts[:out] || Path.join(root, "julia/VeridianInstruments/src/generated/instruments.jl")
     allium = opts[:allium] || "allium"
-    label = Path.relative_to(Path.expand(spec), root)
+    # The header names the specs and the command that regenerates the file. The default
+    # invocation (no --spec) is the command written there; with --spec, its flags are written.
+    {label, regen} =
+      if Keyword.get_values(opts, :spec) == [] do
+        {"specs/instruments/*.allium", "elixir tools/instrument_gen/instrument_gen.exs"}
+      else
+        flags = Enum.map_join(roots, "", &" --spec #{Path.relative_to(&1, root)}")
+        names = Enum.map_join(roots, ", ", &Path.relative_to(&1, root))
+        {names, "elixir tools/instrument_gen/instrument_gen.exs" <> flags}
+      end
 
-    with {:ok, tree} <- InstrumentGen.Schema.parse(spec, allium),
+    with {:ok, tree} <- InstrumentGen.Imports.load(roots, allium, root),
          {:ok, model} <- InstrumentGen.Schema.build(tree),
-         {:ok, text} <- InstrumentGen.Render.generate(model, label) do
+         {:ok, text} <- InstrumentGen.Render.generate(model, label, regen) do
       if opts[:check], do: check(text, out), else: write(text, out, model)
     else
       {:error, msgs} ->

@@ -1,0 +1,8 @@
+-- allium: 3
+-- Fixture: the other half of the cycle with a.allium.
+use "./a.allium" as a
+
+entity B {
+    id: String
+    partner: a/A
+}

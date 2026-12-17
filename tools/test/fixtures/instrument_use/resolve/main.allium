@@ -1,0 +1,10 @@
+-- allium: 3
+-- Fixture: a type of a used file resolves through its alias.
+use "./money.allium" as m
+
+entity Trade {
+    trade_id: String
+    amount: m/Money
+
+    invariant HasTradeId { trade_id != "" }
+}

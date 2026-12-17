@@ -1,0 +1,7 @@
+-- allium: 3
+-- Fixture: the value type used by main.allium.
+
+value Money {
+    amount: Decimal
+    currency: String
+}

@@ -1,0 +1,8 @@
+-- allium: 3
+-- Fixture: two files that use each other; each is read once.
+use "./b.allium" as b
+
+entity A {
+    id: String
+    partner: b/B
+}

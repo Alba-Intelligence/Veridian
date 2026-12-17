@@ -15,8 +15,9 @@ defmodule InstrumentGen.Expr do
   import InstrumentGen.Util, only: [fail!: 1, tagged!: 2, expect!: 3, ident_name!: 1]
   import InstrumentGen.Schema, only: [fields_of: 2]
 
-  @symbols %{"Eq" => "==", "NotEq" => "!=", "Gt" => ">", "Lt" => "<", "Gte" => ">=", "Lte" => "<="}
-  @ordering ~w(Gt Lt Gte Lte)
+  # Operator names as `allium parse` writes them.
+  @symbols %{"Eq" => "==", "NotEq" => "!=", "Gt" => ">", "Lt" => "<", "GtEq" => ">=", "LtEq" => "<="}
+  @ordering ~w(Gt Lt GtEq LtEq)
   @leaves ~w(MemberAccess Ident NumberLiteral StringLiteral BacktickLiteral)
 
   @doc "Julia boolean code for an invariant; `x` is the value being validated."
@@ -78,7 +79,12 @@ defmodule InstrumentGen.Expr do
         {tag, _} -> fail!("unhandled function form #{tag} in #{where(env)}")
       end
 
-    fn_def = env.model.functions[fname] || fail!("call to #{fname}, which no contract declares, in #{where(env)}")
+    fn_def =
+      case env.model.functions[fname] do
+        [one] -> one
+        [_, _ | _] -> fail!("call to #{fname}, which two contracts declare; the call is ambiguous in #{where(env)}")
+        nil -> fail!("call to #{fname}, which no contract declares, in #{where(env)}")
+      end
 
     args =
       for a <- p["args"] do

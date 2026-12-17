@@ -356,11 +356,17 @@ code's state; applying them to the implementation needs the runtime monitor or p
 ## Instrument definitions: `tools/instrument_gen`
 
 `tools/instrument_gen/instrument_gen.exs` generates the Julia types and validation of an
-instrument from its Allium definition (D-132): `specs/instruments/ois-swap.allium` becomes
-`julia/VeridianInstruments/src/generated/instruments.jl` (line 1 says GENERATED; never edit it).
+instrument from its Allium definitions (D-132): every `specs/instruments/*.allium` (and the files
+they `use`) becomes `julia/VeridianInstruments/src/generated/instruments.jl` (line 1 says GENERATED;
+never edit it).
 
-    elixir tools/instrument_gen/instrument_gen.exs [--spec P] [--out P] [--check]
+The default invocation, with no `--spec`, is the regeneration command written in the file's header:
+
+    elixir tools/instrument_gen/instrument_gen.exs                 regenerate the committed file
+    elixir tools/instrument_gen/instrument_gen.exs --check         fail if it differs
+    elixir tools/instrument_gen/instrument_gen.exs --spec P [--out P]   other specs, one `--spec` each
     elixir tools/test/instrument_gen_test.exs
+    elixir tools/test/instrument_use_test.exs
 
 - It reads `allium parse`, because `allium model` drops variants and contracts. `--check`
   regenerates in memory and fails if the file differs or is missing.
@@ -375,8 +381,18 @@ instrument from its Allium definition (D-132): `specs/instruments/ois-swap.alliu
   Julia method. A contract function without such a parameter (calendar rules) must exist once.
 - Gate: `veridian-instrument-check` (run by `veridian-spec-check` and `veridian-julia-test`)
   checks the generated file, the generator tests and the Julia tests of the package.
+- A field typed by an abstract instrument type (`underlying: RatesInstrument`) becomes a type
+  parameter bounded by that type (`struct Swaption{U<:RatesInstrument}`; several such fields give
+  `U1`, `U2`, ...). A list of abstract parts is refused. A parametric leaf's requirements name each
+  concrete type under its bound (`Swaption{OisSwap}`), see `docs/design/composed-instruments.md`.
+- Capabilities: `capabilities(x)` returns the contract names of the surfaces covering the type, in
+  spec order (`capabilities(::Type{OisSwap})`). A parametric type returns its type parameters'
+  capabilities plus its own surface's contracts (`unique((capabilities(U)..., ...))`). There is no
+  fallback method: an unknown type raises a MethodError.
+- A function name may be declared by two contracts only when their first parameters are instrument
+  types with no concrete type in common; a call to such a name is refused as ambiguous.
 - Limits: invariants cannot sit inside a variant (Allium 3.7.2), so rules of a subtype are
-  top-level; a field typed by an abstract type is refused (see `docs/design/composed-instruments.md`).
+  top-level.
 
 ## Obligation coverage: `tools/obligation_coverage.exs`
 

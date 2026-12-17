@@ -1,0 +1,7 @@
+-- allium: 3
+-- Fixture: declares Money, which b.allium declares too.
+use "./b.allium" as b
+
+value Money {
+    amount: Decimal
+}

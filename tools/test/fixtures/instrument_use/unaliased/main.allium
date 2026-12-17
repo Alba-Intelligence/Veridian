@@ -1,0 +1,7 @@
+-- allium: 3
+-- Fixture: m/Money with no `use ... as m` in this file; must be rejected.
+
+entity Trade {
+    trade_id: String
+    amount: m/Money
+}

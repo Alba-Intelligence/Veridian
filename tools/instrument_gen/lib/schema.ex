@@ -30,7 +30,7 @@ defmodule InstrumentGen.Schema do
 
 
   # Module-level names the generated file relies on; a spec name may not reuse them.
-  @reserved ~w(validate missing_implementations INVARIANTS REQUIRED_CAPABILITIES
+  @reserved ~w(validate capabilities missing_implementations INVARIANTS REQUIRED_CAPABILITIES
     REQUIRED_FUNCTIONS Date Dates String Vector Float64 Int Bool Tuple Function DataType Real)
 
 
@@ -87,6 +87,33 @@ defmodule InstrumentGen.Schema do
 
   def struct_fields(model, t), do: Enum.filter(fields_of(model, t), &is_nil(&1.listing))
 
+  # The types a ref names (through lists), without the builtins and enums.
+  def named({:named, n}), do: [n]
+  def named({:list, r}), do: named(r)
+  def named(_), do: []
+
+  # A field typed by an abstract instrument type (`underlying: RatesInstrument`) is a type
+  # parameter of its struct, bounded by that type (composed-instruments.md section 4.5).
+  # Only a variant may have one (section 4.1); check_parts! refuses it on an entity.
+  # One such field is U; several are U1, U2, ... in field order. Returns [{"U", {field, bound}}].
+  def type_params(model, t) do
+    parts =
+      for f <- struct_fields(model, t), model.types[t].kind == :variant, abstract_part?(model, f),
+          do: {f.name, named(f.ref) |> hd()}
+
+    names =
+      case parts do
+        [] -> []
+        [_one] -> ["U"]
+        _many -> for i <- 1..length(parts), do: "U#{i}"
+      end
+
+    Enum.zip(names, parts)
+  end
+
+  defp abstract_part?(model, %{ref: {:named, n}}), do: model.types[n].kind != :value and abstract?(model, n)
+  defp abstract_part?(_model, _field), do: false
+
   # --- pass A lives in InstrumentGen.Collect ---
 
   defp build!(tree) do
@@ -117,8 +144,11 @@ defmodule InstrumentGen.Schema do
     dedupe!(Enum.map(invariants, & &1.name), "invariant declared twice")
 
     contracts = Enum.map(acc.contracts, &contract!(&1, st))
-    functions = for c <- contracts, f <- c.fns, into: %{}, do: {f.name, f}
-    dedupe!(for(c <- contracts, f <- c.fns, do: f.name), "function declared by two contracts")
+    # One name may be declared by several contracts when their first parameters are
+    # instrument types with no concrete type in common (Valuation for RatesInstrument,
+    # SwaptionValuation for Swaption). Calls to such a name are ambiguous and are refused.
+    functions = Enum.group_by(for(c <- contracts, f <- c.fns, do: f), & &1.name)
+    for {name, fns} <- functions, length(fns) > 1, do: check_shared!(model, name, fns)
 
     surfaces = Enum.map(acc.surfaces, &surface!(&1, st, contracts))
 
@@ -271,8 +301,10 @@ defmodule InstrumentGen.Schema do
     end
   end
 
-  # Parts are entity fields; an abstract type cannot be a part (its concrete type is unknown
-  # at the field); a value cannot hold an entity.
+  # A direct field of a variant typed by an abstract instrument type (`underlying:
+  # RatesInstrument`) is a type parameter of the struct (composed-instruments.md section 4.5).
+  # An entity cannot have one (section 4.1). A list of abstract parts is refused: the element
+  # type is not fixed by a parameter. A value cannot hold an entity or an abstract type.
   defp check_parts!(model) do
     for t <- model.type_order, f <- model.types[t].own, f.ref != nil do
       for n <- named_refs(f.ref) do
@@ -282,8 +314,14 @@ defmodule InstrumentGen.Schema do
           model.types[t].kind == :value and target.kind != :value ->
             fail!("value #{t}.#{f.name} refers to #{n}; a value may refer only to values, enums and builtins")
 
-          target.kind != :value and abstract?(model, n) ->
-            fail!("field #{t}.#{f.name} has abstract type #{n}; not supported")
+          model.types[t].kind == :entity and target.kind != :value and abstract?(model, n) ->
+            fail!(
+              "entity #{t}.#{f.name} is typed by abstract #{n}; only a direct field of a variant " <>
+                "may be (composed-instruments.md section 4.1)"
+            )
+
+          target.kind != :value and abstract?(model, n) and not match?({:named, _}, f.ref) ->
+            fail!("field #{t}.#{f.name} is a list of abstract type #{n}; not supported")
 
           true ->
             :ok
@@ -359,6 +397,36 @@ defmodule InstrumentGen.Schema do
       _ ->
         simple!(node, where, st)
     end
+  end
+
+  # Every pair of declarations of one name needs instrument first parameters whose
+  # concrete types are disjoint. Same type, or an ancestor and a descendant, overlap.
+  defp check_shared!(model, name, fns) do
+    for {a, i} <- Enum.with_index(fns), {b, j} <- Enum.with_index(fns), i < j do
+      ta = first_instrument(model, a)
+      tb = first_instrument(model, b)
+      where = "#{name} is declared by #{a.contract} and #{b.contract}"
+
+      cond do
+        ta == nil or tb == nil ->
+          fail!("#{where}; a name shared by two contracts needs instrument types as first parameters")
+
+        overlap?(model, ta, tb) ->
+          fail!("#{where} with overlapping instrument types (#{ta}, #{tb})")
+
+        true ->
+          :ok
+      end
+    end
+  end
+
+  defp first_instrument(model, %{params: [{_, {:named, p}} | _]}),
+    do: if(model.types[p].kind != :value, do: p)
+
+  defp first_instrument(_model, _fn), do: nil
+
+  defp overlap?(model, a, b) do
+    Enum.any?(concrete_instruments(model), &(subtype?(model, &1, a) and subtype?(model, &1, b)))
   end
 
   defp surface!(s, st, contracts) do

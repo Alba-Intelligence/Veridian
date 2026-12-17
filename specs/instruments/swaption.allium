@@ -1,0 +1,126 @@
+-- allium: 3
+-- swaption.allium
+
+-- Authoritative for the swaption's fields and rules (D-132). Prototype of the
+--   test in docs/design/composed-instruments.md section 6.
+-- Scope: a European option on an overnight index swap, held by composition: the
+--   swaption holds its underlying swap by value, it is not a kind of swap.
+-- Excludes: pricing formulas (hand-written Julia), American and Bermudan
+--   exercise, cash settlement (refused by the code, not built), caps and
+--   other strips (composed-instruments.md section 7).
+-- Convention (composed-instruments.md section 4.5): a field typed by an
+--   abstract type, such as underlying: RatesInstrument, means any concrete
+--   descendant. This is our convention, not Allium semantics.
+-- Vocabulary:
+--   swaption: an option to enter an interest rate swap on the expiry date.
+--   payer, receiver: the underlying's direction, pay_fixed or receive_fixed.
+--     There is no second field.
+--   expiry date: the option's exercise date; MAR21 calls its distance from the
+--     valuation date the option maturity.
+--   residual maturity of the underlying: the time from the expiry date to the
+--     maturity of the underlying swap (MAR21, GIRR vega).
+--   GIRR vega: sensitivity of the value to the implied volatility, by option
+--     maturity and residual maturity of the underlying (MAR21).
+--   GIRR curvature: the change of value under an up and a down shock of the
+--     curve, less the delta estimate (MAR21). The shock size and the exact
+--     formula are NOT confirmed against the primary text (owner to confirm).
+--   ois, sw: the prefixes of names from ois-swap.allium and swaption.allium
+--     (the `use` lines).
+--   effective date: the trade's start date (field effective_date).
+--   normal volatility: the volatility of the swap rate in rate units per
+--     square root of a year (Bachelier model).
+--   physical settlement: exercise gives the underlying swap itself.
+
+use "./ois-swap.allium" as ois
+
+value NormalVolatility {
+    -- Rate units per square root of a year; 0.0080 is 80 basis points.
+    sigma: Decimal
+}
+
+value VegaSensitivity {
+    option_maturity_years: Decimal
+    residual_maturity_years: Decimal
+    amount: ois/Money
+}
+
+------------------------------------------------------------
+-- Capabilities
+------------------------------------------------------------
+
+-- The same function names as the swap's contracts: one name per concept. The
+-- swaption's functions also take the volatility, a market input.
+contract SwaptionValuation {
+    present_value: (instrument: Swaption, volatility: NormalVolatility, curve: ois/ZeroCurve, fixings: ois/FixingSeries, calendars: List<ois/Calendar>) -> ois/Money
+}
+
+contract SwaptionGirrDeltaCapability {
+    girr_delta: (instrument: Swaption, volatility: NormalVolatility, curve: ois/ZeroCurve, fixings: ois/FixingSeries, calendars: List<ois/Calendar>) -> List<ois/TenorSensitivity>
+}
+
+contract GirrVegaCapability {
+    girr_vega: (instrument: Swaption, volatility: NormalVolatility, curve: ois/ZeroCurve, fixings: ois/FixingSeries, calendars: List<ois/Calendar>) -> List<VegaSensitivity>
+}
+
+contract GirrCurvatureCapability {
+    girr_curvature: (instrument: Swaption, volatility: NormalVolatility, curve: ois/ZeroCurve, fixings: ois/FixingSeries, calendars: List<ois/Calendar>) -> ois/Money
+}
+
+-- Physical settlement: the result is the underlying swap, unchanged (D-023:
+-- the swaption is replaced by the swap). The option is European: it can be
+-- exercised on the expiry date only; any other date is rejected.
+contract Exercise {
+    exercise: (instrument: Swaption, date: Timestamp) -> ois/RatesInstrument
+}
+
+------------------------------------------------------------
+-- Instrument
+------------------------------------------------------------
+
+-- effective_date is the trade's start date. maturity_date is the maturity of
+-- the underlying swap, so the swaption's own dates follow the Instrument rules.
+variant Swaption : ois/Instrument {
+    underlying: ois/RatesInstrument
+    expiry_date: Timestamp
+    settlement: physical | cash
+}
+
+invariant ExpiryAfterEffectiveDate {
+    for s in Swaptions:
+        s.expiry_date > s.effective_date
+}
+
+invariant ExpiryNotAfterUnderlyingStart {
+    for s in Swaptions:
+        s.expiry_date <= s.underlying.effective_date
+}
+
+invariant MaturityIsUnderlyingMaturity {
+    for s in Swaptions:
+        s.maturity_date = s.underlying.maturity_date
+}
+
+------------------------------------------------------------
+-- Which instrument must be able to do what
+------------------------------------------------------------
+
+surface SwaptionRisk {
+    facing _: ois/RiskEngine
+
+    context instrument: Swaption
+
+    exposes:
+        instrument.trade_id
+        instrument.effective_date
+        instrument.maturity_date
+        instrument.underlying
+        instrument.expiry_date
+        instrument.settlement
+
+    contracts:
+        fulfils SwaptionValuation
+        fulfils SwaptionGirrDeltaCapability
+        fulfils GirrVegaCapability
+        fulfils GirrCurvatureCapability
+        fulfils Exercise
+}

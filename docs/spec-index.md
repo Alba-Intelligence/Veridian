@@ -118,6 +118,9 @@ run tools/spec-index.sh to regenerate.
 - [specs/instruments/ois-swap.allium](../specs/instruments/ois-swap.allium)
   Scope: the single hand-written definition of a single-currency overnight index swap: fields, field rules, and what the swap must be able to do in the risk reporting flow. Julia types and validation are generated from it (tools/instrument_gen).
   Models: none
+- [specs/instruments/swaption.allium](../specs/instruments/swaption.allium)
+  Scope: a European option on an overnight index swap, held by composition: the swaption holds its underlying swap by value, it is not a kind of swap.
+  Models: none
 
 ## specs/market
 
@@ -237,4 +240,4 @@ run tools/spec-index.sh to regenerate.
   Models: none
   Regulation ids: CRR.Art105(10), CRR.Art105(12), CRR.Art105(2), CRR.Art105(5), CRR.Art105(9), CRR.Art34(1)
 
-Specs: 61
+Specs: 62

@@ -510,7 +510,7 @@ uuid = "b7e2d4a1-9c3f-4a6e-8d52-0f1e7c9a3b64"
 version = "0.1.0"
 
 [[deps.VeridianInstruments]]
-deps = ["Dates"]
+deps = ["Dates", "JSON", "VeridianCanonical"]
 path = "../../VeridianInstruments"
 uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
 version = "0.1.0"

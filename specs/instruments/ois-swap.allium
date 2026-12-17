@@ -19,6 +19,8 @@
 --   seasoned swap: one whose effective date is before the valuation date.
 --   fixing: the published overnight rate of one business day.
 
+use "./swaption.allium" as sw
+
 enum Currency { EUR | USD | GBP }
 
 enum DayCount { `ACT/360` | `ACT/365F` }
@@ -72,6 +74,13 @@ contract GirrDeltaCapability {
     girr_delta: (instrument: RatesInstrument, curve: ZeroCurve, fixings: FixingSeries, calendars: List<Calendar>) -> List<TenorSensitivity>
 }
 
+-- Years from the date to the unadjusted maturity date, ACT/365F. A wrapper
+-- that needs the residual maturity of its underlying asks it here (GIRR vega,
+-- composed-instruments.md section 4.2).
+contract ResidualMaturity {
+    residual_maturity_at: (instrument: RatesInstrument, date: Timestamp) -> Decimal
+}
+
 contract CalendarRules {
     is_business_day: (date: Timestamp, calendar: Calendar) -> Boolean
 }
@@ -81,7 +90,7 @@ contract CalendarRules {
 ------------------------------------------------------------
 
 entity Instrument {
-    kind: RatesInstrument
+    kind: RatesInstrument | sw/Swaption
     trade_id: String
     effective_date: Timestamp
     maturity_date: Timestamp
@@ -197,5 +206,6 @@ surface RatesRisk {
     contracts:
         fulfils Valuation
         fulfils GirrDeltaCapability
+        fulfils ResidualMaturity
         fulfils CalendarRules
 }
