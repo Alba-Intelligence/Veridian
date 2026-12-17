@@ -1,0 +1,10 @@
+name = "VeridianCollateral"
+uuid = "b1e51c8f-5ce8-4d0b-b48c-a4ab5743b871"
+authors = ["Alba Intelligence Ltd"]
+version = "0.1.0"
+
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+
+[compat]
+julia = "1.11"

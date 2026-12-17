@@ -143,6 +143,12 @@ in {
     cd "$DEVENV_ROOT/julia/VeridianBatch"
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     nice -n 10 julia --project=test test/runtests.jl
+
+    # The variation margin check (specs 32, 32b, 32d; golden cases G-01 to G-31, whose
+    # assumed terms are labelled in the tests).
+    cd "$DEVENV_ROOT/julia/VeridianCollateral"
+    julia --project=test -e 'using Pkg; Pkg.instantiate()'
+    nice -n 10 julia --project=test test/runtests.jl
   '';
 
   # The IRS demonstration (D-129): book, batch definition and plan, GIRR delta

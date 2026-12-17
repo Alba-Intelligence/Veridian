@@ -40,7 +40,7 @@ Devops readers must be taught these; the words are not bent for them.
 | HPL | Hypothetical P&L, one of the two P&L figures compared. *Not expanded in file.* |
 | RTPL | Risk-theoretical P&L, the other figure. *Not expanded in file.* |
 | **residual** (`res`) | HPL minus RTPL, the part the explain does not account for. Not the FRTB residual risk add-on. Planned: "unexplained P&L". |
-| TOL | Absolute threshold on the residual (a single bank threshold, not the FRTB statistical P&L attribution test). |
+| TOL | Absolute tolerance on the residual (a single bank tolerance, not the FRTB statistical P&L attribution test, and not a CSA threshold). |
 | RESP | The person responsible for the book. |
 | finding (Within, Open, Accepted) | A day's P&L result: within tolerance, beyond it and unresolved, or beyond it and accepted by someone other than RESP. |
 | **restatement** | A corrected re-run replacing the P&L of a day and the next; not a correction of published accounts. |
@@ -54,6 +54,83 @@ Devops readers must be taught these; the words are not bent for them.
 | automatic differentiation (AD) | quant, engineering | Derivatives computed by the program transformation of the pricing code (forward or reverse mode). Internal only: reconciled to bump-and-reprice within a stated tolerance, never the reported figure. |
 | complex-step derivative | quant | f'(x) ≈ Im f(x + ih)/h; no subtractive cancellation. A check on AD and on bumps. |
 | golden vector | quant, engineering | A frozen input with its expected output from an independent implementation, for example the QuantLib outputs in `golden/quantlib/` or the canonical-form vectors (D-075). |
+
+### Collateral management (`collateral-management-plan.md` section 5, `collateral-scenarios.md`)
+
+Planned, not built. Reviewer per row. Terms marked [?] are to check against the source text. ASSUMED values in the scenarios are test values, not rules.
+
+| Term | Reviewer | Meaning |
+|---|---|---|
+| **netting set** | finance, legal | The trades with one counterparty under one enforceable netting agreement, valued as one amount. Not the FRTB "net sensitivity" (the sum per risk factor, which keeps its name). |
+| collateral agreement, CSA | finance, legal | The contract that sets the margin terms between two parties. CSA = ISDA Credit Support Annex. |
+| variation margin (VM) | finance | Collateral that covers the current mark-to-market of a netting set. |
+| initial margin (IM) | finance | Collateral that covers potential future exposure over a close-out period. Later slice. |
+| independent amount | finance [?] | A fixed extra amount in a CSA, separate from VM. [? overlap with IM] |
+| **CSA threshold** | finance, legal | The exposure below which no collateral is called. Always write "CSA threshold", never bare "threshold" in specs. Spec 13's alert kind "threshold" is a different concept. |
+| minimum transfer amount (MTA) | finance | The smallest transfer the agreement allows. ASSUMED 500,000 USD in the scenarios; open whether it applies to the net amount or per direction. |
+| **rounding unit** | finance [?] | The unit to which a delivery or return amount is rounded (also written CSA rounding in the CSA text [?]). Direction is a rule of 32b: delivery rounds up, return rounds down. Not the D-015 rounding of results (half-even). |
+| credit support amount | finance [?] | The collateral the agreement requires at a valuation date. |
+| delivery amount | finance [?] | The amount to be delivered to the holder. ASSUMED rounded up in the scenarios. |
+| return amount | finance [?] | The amount to be given back to the giver. ASSUMED rounded down in the scenarios. |
+| **margin call** | finance, operations | A demand for a delivery amount on a valuation date. Always write "margin call"; "call" alone is a function call. |
+| **margin** | finance | Collateral exchanged under a CSA. Use only for collateral; spec 07 `walltime_drain_margin` is a time margin. |
+| **credit exposure** | finance | The amount lost if the counterparty defaults now, before collateral. Always qualify. Specs 19d and 22 use "risk exposure amount" for it. |
+| valuation date | finance | The date on which exposure and collateral are valued for a call. ASSUMED every USD business day in the scenarios. |
+| eligible collateral | finance, legal | An asset the agreement accepts as collateral. |
+| eligible collateral schedule | finance, legal | The list of eligible assets with their haircuts. ASSUMED in the scenarios until the agreement is read. |
+| haircut | finance | The percentage cut from an asset's market value before it counts as collateral. ASSUMED by asset type in the scenarios. |
+| FX haircut | finance | An extra cut on cash not in the agreement's base currency. ASSUMED 8%, added to the asset haircut [?]. |
+| concentration limit | finance | A cap on the share of pool value one asset group may count. Excess counts zero and is listed. ASSUMED 25% for IG corporate bonds. |
+| pool value | finance, operations | The total value of a collateral pool after haircuts, rounded once at the total (scenarios section 4.1). |
+| collateral balance | finance, operations | The cash held under one agreement, in one currency. |
+| collateral inventory | operations | The assets a party holds that can be used as collateral, by asset. |
+| **collateral allocation** | finance, operations | The choice of which assets go to which margin call. Never the bare word "allocation" for collateral. Not built. |
+| **collateral settlement** | finance, operations | The confirmed transfer of collateral. Models use "settled" for protocol completion; collateral files write "collateral settlement". |
+| substitution | operations | Swapping one posted asset for another. Out of the first slice; the scenarios only check that the pool still covers the call. |
+| dispute | finance, operations | A disagreement over a margin call amount. |
+| **valuation agent** [?] | finance, legal | The party that computes the margin call. Use the full term. Spec group "valuation" (09, 17, 18) is a different thing. |
+| SA-CCR | regulatory | Standardised approach for counterparty credit risk. Later slice. |
+| CVA | regulatory | Credit valuation adjustment risk capital. Later slice. |
+| bank | finance, legal | The party whose side Veridian takes in an agreement. The other party is the counterparty. |
+| counterparty | finance, legal | The other party of an agreement, identified by its key in the parties feed (16, `counterparty_ref`). |
+| CSA terms | finance, legal | The data record of one agreement version's terms: thresholds, independent amounts, MTA, rounding unit, base currency, CSA collateral rate, valuation calendar, schedule key. A missing term is rejected by name, never defaulted. |
+| CSA collateral rate | finance | The interest rate on cash collateral, an explicit input of the agreement. |
+| valuation calendar | operations | The calendar whose business days are the valuation dates of an agreement. |
+| eligible collateral line | finance, legal | One row of the eligible collateral schedule: an asset class in one currency and one residual maturity band, with its haircut. |
+| residual maturity band | finance | The range of years to maturity that an eligible collateral line covers. |
+| concentration group | finance | The group a line belongs to for the concentration limit. |
+| currency code | operations | An ISO 4217 text code, such as "USD", "EUR" or "CHF". Currencies are data in the agreement files, not the instrument enum of ois-swap. |
+| netting set exposure | finance | The net present value of a netting set's trades from the bank's side, positive when the counterparty owes the bank. This is E in 32b. Always qualified. Not "credit exposure" (above, before collateral) and not "risk exposure amount" (19d and 22). |
+| pool value before the limit | finance | The exact sum of the assets' values after haircut, before the concentration limit and before rounding. |
+| concentration excess | finance | A concentration group's value above its cap. It counts zero and is listed. |
+| difference | finance | D = R - V (credit support amount minus pool value). Positive: collateral moves to the bank. The amount D is compared with the minimum transfer amount, before rounding, by its absolute value. |
+| no call | finance, operations | No amount is due: the absolute value of D is below the minimum transfer amount, D = 0, or an amount that rounds to 0. Never a margin call of 0. |
+| rejection item | operations | The reason and the named item (term, asset, security, currency pair and date) behind a rejection. |
+| collateral form | finance | How a line's market value is read: `cash` (the cash amount) or `security` (face x price / 100). |
+| invalid term | operations | A term that is present but unusable: a rounding unit not above 0, or a negative MTA, CSA threshold or independent amount. Rejected by name, never replaced by a default. |
+| excluded trade | operations | A trade left out of a netting set calculation, with one reason. Listed on the run and on the margin call result. Never put in a default netting set. |
+| `no_netting_set` | operations | Exclusion reason: the trade's netting set reference is absent. |
+| `unresolved_netting_set` | operations | Exclusion reason: the netting set reference names no netting set at the as-of date. Also an unresolved reference break. |
+| `counterparty_disagreement` | operations | Exclusion reason: the trade's counterparty is not the netting set's counterparty. |
+| `membership_disagreement` | operations | Exclusion reason: the trade is in a netting set's membership but names another netting set, or names one whose membership omits it. |
+| market value | finance | The cash amount of a cash line, or face x price / 100 for a security (A-20). |
+| FX rate | finance | Units of the base currency for one unit of the asset's currency; 1 for the base currency (A-21). |
+| netting set membership | finance, legal | The trades a netting set nets, by source trade id (16). |
+| trade references | operations | The references a trade carries besides its book and security: trade id, counterparty key, netting set reference (16). |
+| asset class | finance [?] | The kind of asset an eligible collateral line covers. Used in 32 but not defined there; the example kinds are in collateral-scenarios.md A-16. |
+| base currency | finance, legal | The currency of an agreement's calls and of every value in them (A-02). |
+| exposure node | operations | The calculation node that holds the netting set exposure (E in 32b): the sum of the present values of the netting set's trades, from the bank's side. Absent when the node has no result. |
+| rejected | operations | The outcome of a margin call check that could not be computed. The check names the item and issues nothing. The same outcome is used for `bank_would_post`, where a call would be due but the bank would have to post. |
+| `bank_would_post` | finance | Rejection reason: the credit support amount is below 0 and a margin call would be due (the amount is at or above the MTA and above 0 after rounding). Shows R and D. With R below 0 and no call due, there is no call. |
+| `missing_term` | operations | Rejection reason: a required CSA term, the terms version, the schedule version, the schedule's FX haircut, a security line's lower maturity bound or a concentration limit is absent. Never defaulted. |
+| `missing_input` | operations | Rejection reason: an input version or the exposure is absent: netting set membership, collateral inventory, or netting set exposure. Never read as zero. |
+| `not_a_valuation_date` | operations | Rejection reason: the date is not a business day of the agreement's valuation calendar. |
+| `ineligible_asset` | finance | Rejection reason: no eligible collateral line covers a held asset. The asset is named by its `asset_ref`. |
+| `missing_price` | finance | Rejection reason: a held security has no price at the valuation date. The asset is named by its `asset_ref`. |
+| `missing_fx_rate` | finance | Rejection reason: a held currency has no FX rate to the base currency at the valuation date. The asset is named by its `asset_ref`. |
+| rejection item names | operations | The item of a rejection: a term by its field name (`rounding_unit`), a version (`csa_terms`), `eligible_line.<line_ref>.maturity_from`, or `concentration_limit.<concentration_group>`. |
+| asset reference (`asset_ref`) | operations | The id of a held asset. A rejection item carries it for `ineligible_asset`, `missing_price` and `missing_fx_rate`; it is absent for the other reasons. |
+| absent inventory | operations | A collateral inventory version that is absent is a rejection (`missing_input`, item `collateral_inventory`), never zero collateral. An empty inventory (a version with no holdings) is a real zero. |
 
 ## B. Devops, SRE and distributed-systems reviewers
 
@@ -97,7 +174,7 @@ and governance readers must be taught these.
 
 | Term | Meaning |
 |---|---|
-| **allocation** | A reservation of compute on the grid (a Slurm job) that holds hosts. Not a capital allocation. |
+| **allocation** | A reservation of compute on the grid (a Slurm job) that holds hosts. Not a capital allocation. For collateral, write "collateral allocation" (section A). |
 | **EOD array** | An allocation of hosts that runs the end-of-day batch. |
 | place | A host slot in an allocation; live plus retired places never exceed the array size. |
 | ANone, ASubmitted, AGranted, ARefused, AReleased | Allocation states. |
@@ -142,7 +219,7 @@ are those of control frameworks.
 |---|---|
 | configuration release | A set of configuration changes submitted, evaluated and activated as one. |
 | Received, Active, Superseded, Refused | Release states. Activation makes one release the only active one and supersedes the previous one in the same step. |
-| four-eyes | A release needs at least one reviewer who is not the author. |
+| four-eyes | A release needs at least one reviewer who is not the author. The same rule applies to approval of agreement terms (collateral, D-007). |
 | model validation (Current, Expired, Withdrawn) | The validation status of a model version. |
 | validator, independent | A validator must be neither the model's owner nor the first author of the release that carried it. |
 | benchmark breach (Open, Reviewed) | A benchmark result outside tolerance opens a breach; a reviewer other than the owner reviews it. |
