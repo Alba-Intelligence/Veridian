@@ -47,6 +47,18 @@ run tools/spec-index.sh to regenerate.
   Scope: A short-lived tier of calculation nodes for interactive work, so that intraday recomputation does not grow the durable calculation store for ever (D-066, gap review item 4).
   Models: models/calculation/ephemeral_tier.qnt
 
+## specs/collateral
+
+- [specs/collateral/32-collateral-agreements.allium](../specs/collateral/32-collateral-agreements.allium)
+  Scope: the reference data of collateral management, slice 1 (D-139): the netting set and its trade membership, the collateral agreement (CSA) with its variation margin terms, the eligible collateral schedule with its haircuts and concentration limits, and the collateral inventory held under an agreement. All are received, bitemporal input series (01).
+  Models: none
+- [specs/collateral/32b-variation-margin.allium](../specs/collateral/32b-variation-margin.allium)
+  Scope: the variation margin (VM) check of one collateral agreement on one valuation date (D-139): netting set exposure, credit support amount, pool value after haircut, minimum transfer amount and rounding unit, exactly as docs/design/collateral-scenarios.md section 4 and its golden cases (section 5). G-01 to G-24 follow D-140 (Q-01 to Q-09 accepted). G-25 to G-27 follow PROPOSED rulings of the main agent that refine D-140 Q-01 (a negative R below the MTA is no call, not bank_would_post), an amount rounding to 0 is no call, a rounding unit not above zero is rejected; PENDING the owner's confirmation (32d open question).
+  Models: none
+- [specs/collateral/32d-margin-call-rejections.allium](../specs/collateral/32d-margin-call-rejections.allium)
+  Scope: the rejections of the variation margin check of 32b: incomplete or invalid inputs, and a margin call the bank would have to post (A-15). Part of 32b, split off by size (D-101); 32c is reserved for the margin call lifecycle.
+  Models: none
+
 ## specs/compute
 
 - [specs/compute/07-julia-workers.allium](../specs/compute/07-julia-workers.allium)
@@ -240,4 +252,4 @@ run tools/spec-index.sh to regenerate.
   Models: none
   Regulation ids: CRR.Art105(10), CRR.Art105(12), CRR.Art105(2), CRR.Art105(5), CRR.Art105(9), CRR.Art34(1)
 
-Specs: 62
+Specs: 65

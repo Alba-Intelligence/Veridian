@@ -16,6 +16,7 @@
 --   - General-ledger reconciliation: later; v1 reconciles with the source
 --     systems and the front-office valuations.
 -- Dependencies: 01, 02, 06, 10, 13. Book designation and purpose: 28.
+--   Netting sets and collateral agreements: 32.
 --
 -- Principles (D-042):
 --   - Veridian is never the system of record for trades or reference data;
@@ -79,12 +80,61 @@ contract ReferenceHierarchy {
 
 contract ExplicitExclusions {
     plan_positions: (subjects: Set<data/InputSeries>, as_of: Timestamp, known_at: Timestamp) -> String
+    -- The references the trade's version in force carries (TradeReferences).
+    trade_references: (trade: data/InputSeries, as_of: Timestamp, known_at: Timestamp) -> TradeReferences
+    -- The reasons a trade with these references is excluded from a
+    -- calculation that needs a netting set; empty when it is used.
+    netting_set_exclusion_reasons: (references: TradeReferences, as_of: Timestamp, known_at: Timestamp) -> Set<NettingSetExclusion>
 
     @invariant ExcludedPositionsListed
         -- The planner returns, with every plan, the positions it excluded
-        -- and why (unresolved book, counterparty, issuer or security). The
-        -- list is part of the plan's result, so it is hashed, kept and shown
-        -- on the run, its sign-off and its exports.
+        -- and why. Two distinct families of reasons: unresolved references
+        -- (book, counterparty, issuer or security, excluded from every
+        -- calculation), and the closed list NettingSetExclusion (excluded
+        -- only from calculations that need a netting set,
+        -- NoNettingSetExcluded). The list is part of the plan's result, so it
+        -- is hashed, kept and shown on the run, its sign-off and its exports.
+
+    @invariant NoNettingSetExcluded
+        -- A trade is excluded from every calculation that needs a netting
+        -- set (netting set exposure and margin call, 32b) and listed with
+        -- one reason of the closed list NettingSetExclusion; it is never put
+        -- in a default netting set. Calculations that need no netting set
+        -- (FRTB, P&L) still use the trade. Story S-06 of
+        -- collateral-scenarios.md.
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- The references a trade carries in its payload, besides its book and
+-- security. counterparty_ref: the counterparty's key in the parties feed.
+-- netting_set_ref: the netting set (32) the trade belongs to; absent when the
+-- source names none (NoNettingSetExcluded).
+value TradeReferences {
+    trade_id: String
+    counterparty_ref: String
+    netting_set_ref: String?
+}
+
+-- The closed list of reasons a trade is left out of a netting set
+-- (NoNettingSetExcluded, 32 MembersShareTheCounterparty):
+--   no_netting_set: netting_set_ref is absent ("no netting set").
+--   unresolved_netting_set: netting_set_ref names no netting set (32) at the
+--     as_of; also an unresolved reference break, as for the other references.
+--   counterparty_disagreement: the trade's counterparty is not the netting
+--     set's.
+--   membership_disagreement: the trade is in a netting set's membership but
+--     names another netting set, or names one whose membership omits it
+--     ("membership disagreement").
+enum NettingSetExclusion { no_netting_set | unresolved_netting_set | counterparty_disagreement | membership_disagreement }
+
+-- One trade left out of a netting set, as listed on the run and on a margin
+-- call result (32b): one row per trade, with every reason that applies.
+value ExcludedTrade {
+    trade_id: String
+    reasons: Set<NettingSetExclusion>
 }
 
 ------------------------------------------------------------

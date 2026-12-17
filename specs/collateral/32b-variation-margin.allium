@@ -1,0 +1,458 @@
+-- allium: 3
+-- 32b-variation-margin.allium
+
+-- Scope: the variation margin (VM) check of one collateral agreement on one
+--   valuation date (D-139): netting set exposure, credit support amount, pool
+--   value after haircut, minimum transfer amount and rounding unit, exactly
+--   as docs/design/collateral-scenarios.md section 4 and its golden cases
+--   (section 5). G-01 to G-24 follow D-140 (Q-01 to Q-09 accepted). G-25 to
+--   G-27 follow PROPOSED rulings of the main agent that refine D-140 Q-01 (a
+--   negative R below the MTA is no call, not bank_would_post), an amount
+--   rounding to 0 is no call, a rounding unit not above zero is rejected;
+--   PENDING the owner's confirmation (32d open question).
+-- Excludes: the rejections (32d); agreements, terms, schedules, inventory
+--   (32); issuing, agreeing, disputing and settling a margin call (32c,
+--   models/collateral/margin_call.qnt, plan step 7): Veridian records the
+--   margin calls it computes and issues none (D-139 (1)); present values (09,
+--   instruments/); the graph nodes (02, plan step 6); the statement (plan
+--   step 9).
+-- Dependencies: 16, 32. Rejections: 32d.
+--
+-- ASSUMED (D-139, D-140): the rule the owner accepted for tests (Q-01 to
+--   Q-09), with the pending refinements above. No term value is in this file: MTA, rounding unit, CSA
+--   thresholds, independent amounts, haircuts, FX haircut, concentration
+--   limit, prices and FX rates are ASSUMED (A-05 to A-21) and live in the
+--   fixtures (scenarios section 7). A real CSA may change the rule (Q-08).
+--
+-- The rule (scenarios section 4), in the names of this file:
+--   0. Every term and input the rule reads is present and the rounding unit
+--      is above zero; otherwise a rejection naming each one (32d).
+--   1. R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b).
+--   2. D = R - V, V the pool value after haircut (section 4.1).
+--   3. |D| < MTA, or D = 0: no call. MTA is tested on the net D, before
+--      rounding, the same in both directions (Q-02, Q-03).
+--   4. D > 0: delivery amount = D rounded UP to the rounding unit. D < 0:
+--      return amount = |D| rounded DOWN to the rounding unit, even when that
+--      leaves a small balance held (Q-04, G-12). An amount that rounds to 0
+--      is no call, never a margin call of 0 (G-26).
+--   5. R < 0 and a margin call would be made: rejected, "not supported: bank
+--      would post" (A-15, 32d, G-07); R < 0 with no call is no call (G-25).
+--   Accepted consequence of 3 and 4 (Q-03): when the MTA is not a multiple of
+--   the rounding unit, a return rounded down can be below the MTA (MTA
+--   505,000, |D| 509,000, unit 10,000: return 500,000). It is still made.
+--   V = sum over assets of market value x (1 - haircut - FX haircut) x FX rate
+--   (haircuts ADDED, Q-05), less the concentration excess measured against
+--   the pool value before the limit (Q-06), rounded ONCE at the total to the
+--   minor unit of the base currency, half-even. This rounding is an ASSUMED
+--   term (A-23, Q-09; D-139, D-140), not the hashing rounding (D-004).
+--
+-- Golden cases by rule or invariant (for "# obligation:" tags in tests):
+--   ComputeVariationMargin, CreditSupportAmountFormula, DifferenceFormula:
+--     G-01 to G-06, G-08 to G-19, G-23 to G-26. CSA threshold in R: G-11.
+--   NoCallBelowMinimumTransferAmount: no call G-01, G-08, G-09, G-19, G-25,
+--     G-26; calls at the edge G-02 (exactly MTA), G-16, G-18, G-23, G-24.
+--   CallAmountIsPositive: G-26 (return rounds to 0: no call).
+--   DeliveryRoundsUp: G-02 to G-04, G-10, G-11, G-13, G-14, G-16, G-18,
+--     G-23, G-24. ReturnRoundsDown: G-05, G-06, G-12, G-15, G-17.
+--   TransferCoversRequirement: every delivery and return case above.
+--   PoolValueFormula, PoolLine.value_after_haircut: G-13 to G-19, G-23, G-24.
+--   FxHaircutOnlyOnForeignCash: G-16, G-17, G-23.
+--   ConcentrationLimitApplied: G-24 (excess 425,000.00), G-15 (no excess).
+--   PoolValueRoundedOnce: G-23 (308,207.705 to 308,207.70, half-even).
+--   Rejections (G-07, G-20 to G-22, G-27, S-06): 32d.
+--
+-- Vocabulary (vocabulary.md "Collateral management" and 32, unless NEW):
+--   netting set exposure (E): net present value of the netting set's trades
+--     from the bank's side, positive when the counterparty owes the bank. Not
+--     the "risk exposure amount" of 19d and 22. Qualified name NEW.
+--   credit support amount (R): the collateral the bank should hold.
+--   pool value (V): collateral held, after haircuts, in the base currency,
+--     rounded once at the total.
+--   pool value before the limit: exact sum of the assets' values after
+--     haircut, before the concentration limit and rounding. NEW.
+--   concentration excess: a concentration group's value above its cap; it
+--     counts zero and is listed (A-19). NEW.
+--   difference (D): R - V; positive, collateral moves to the bank. NEW.
+--   delivery amount, return amount: delivered to the bank; given back by it.
+--   margin call: here the delivery or return amount computed, not a demand
+--     sent to anyone (D-139 (1)). no call: no amount is due: |D| below the
+--     MTA, D = 0, or an amount that rounds to 0. NEW.
+--   market value: cash amount, or face x price / 100 (A-20).
+--   FX rate: units of the base currency for one unit of the asset's currency
+--     (A-21); 1 for the base currency.
+--   rejection item: the reason and the named item (term, asset, security,
+--     currency pair and date) behind a rejection. NEW.
+
+use "./32-collateral-agreements.allium" as agr
+use "../data/16-trade-and-reference-data.allium" as ref
+
+------------------------------------------------------------
+-- Value Types and Enums
+------------------------------------------------------------
+
+enum MarginCallOutcome { no_call | delivery | return | rejected }
+
+-- Meanings in 32d.
+enum RejectionReason { bank_would_post | missing_term | invalid_term | missing_input | not_a_valuation_date | ineligible_asset | missing_price | missing_fx_rate }
+
+-- item names what is missing or ineligible, as a reviewer reads it:
+-- "minimum_transfer_amount", "collateral_inventory", "ACME common stock",
+-- "missing FX rate CHF/USD on 2026-12-15", "missing price for UST F".
+-- asset_ref names the held asset for the three asset reasons, else absent.
+value RejectionItem {
+    reason: RejectionReason
+    item: String
+    asset_ref: String?
+}
+
+-- One held asset, one line per holding of the inventory. Form, haircut and
+-- concentration group come from the one eligible collateral line covering it
+-- (32), never a default; eligible_line is absent when no line covers it.
+-- price is per 100 face, absent for cash. fx_rate is absent when no rate is
+-- found; for the base currency it is 1, set by the valuation, not read. FX
+-- haircut 0 in the base currency.
+value PoolLine {
+    asset_ref: String
+    description: String
+    eligible_line: agr/EligibleCollateralLine?
+    currency: String
+    quantity: Decimal
+    price: Decimal?
+    fx_haircut: Decimal
+    fx_rate: Decimal?
+
+    -- The formal gate on a line's inputs (32d names each failure).
+    is_complete: eligible_line != null
+        and (eligible_line.form = cash or price != null)
+        and fx_rate != null
+    form: eligible_line.form
+    haircut: eligible_line.haircut
+    concentration_group: eligible_line.concentration_group
+    market_value: if form = cash: quantity else: quantity * price / 100
+    -- Haircuts added, not multiplied (A-18, Q-05). Exact, not rounded.
+    value_after_haircut: market_value * (1 - haircut - fx_haircut) * fx_rate
+}
+
+-- The cap of one concentration group (A-19, Q-06).
+value ConcentrationCheck {
+    concentration_group: String
+    max_share: Decimal
+    group_value: Decimal
+    cap: Decimal
+    excess: Decimal
+}
+
+-- The three totals are absent unless every line is complete: nothing is
+-- summed over an incomplete line.
+value PoolValuation {
+    lines: List<PoolLine>
+    concentration_checks: List<ConcentrationCheck>
+    value_before_limit: Decimal?
+    concentration_excess: Decimal?
+    pool_value: Decimal?
+
+    is_complete: lines.all(l => l.is_complete)
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract VariationMargin {
+    -- Absent when the exposure node has no result (a present value missing).
+    netting_set_exposure_of: (netting_set: agr/NettingSet, valuation_date: Timestamp, known_at: Timestamp) -> Decimal?
+    -- Absent when the inventory or the schedule version is absent; otherwise
+    -- one line per holding, complete or not.
+    pool_valuation_of: (agreement: agr/CollateralAgreement, valuation_date: Timestamp, known_at: Timestamp) -> PoolValuation?
+    excluded_trades_of: (netting_set: agr/NettingSet, valuation_date: Timestamp, known_at: Timestamp) -> List<ref/ExcludedTrade>
+    -- Every problem with the inputs, as a set (no duplicates); empty when
+    -- they are complete. Listed in full in 32d (InputRejectionsListedInFull).
+    input_rejections_of: (agreement: agr/CollateralAgreement, valuation_date: Timestamp, known_at: Timestamp) -> Set<RejectionItem>
+    bank_would_post_item: (credit_support_amount: Decimal) -> RejectionItem
+
+    @invariant ExposureFromTheBanksSide
+        -- E is the sum of the present values of the netting set's trades in
+        -- force at the valuation date, each from the bank's side (the PV
+        -- convention of instruments/ and 09: pay_fixed PV = overnight leg
+        -- minus fixed leg, scenarios section 2), in the base currency. Trades
+        -- left out (16 NettingSetExclusion, 32 MembersShareTheCounterparty)
+        -- are not in E and are listed on the result by excluded_trades_of. E
+        -- is used as the exposure node gives it, not rounded again. PV basis
+        -- (A-12): slice 1 discounts on the demo curve and the statement says
+        -- so; the CSA collateral rate is a required term either way (D-139
+        -- (5)).
+
+    @invariant LineInputs
+        -- A line's price is the mid dirty price per 100 face at the
+        -- valuation date (A-20); its FX rate is at the valuation date (A-21);
+        -- its eligible line is the one covering it (32
+        -- OnlyScheduledAssetsCount); its FX haircut is the schedule's for
+        -- cash not in the base currency, else 0. Securities not in the base
+        -- currency are out of slice 1 (scenarios section 8): no line covers
+        -- them.
+
+    @invariant ConcentrationGroupValue
+        -- One check per concentration limit of the schedule; its group_value
+        -- is the exact sum of value_after_haircut of the lines of its group.
+        -- Cap and excess: ConcentrationLimitApplied (A-19, Q-06, G-24).
+
+    @invariant CheckIsAPureFunction
+        -- The result depends only on the input versions resolved at the
+        -- valuation date as known at known_at (terms, schedule, inventory,
+        -- membership, prices, FX rates, present values). The same inputs give
+        -- the same result, exact in decimal, with no floating point; a run at
+        -- an earlier known_at gives the earlier result (story S-05).
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- The recorded result of one VM check: one agreement, one valuation date,
+-- one knowledge time. Fields absent when the outcome is a rejection made
+-- before they could be computed.
+entity VariationMarginResult {
+    agreement: agr/CollateralAgreement
+    valuation_date: Timestamp
+    known_at: Timestamp
+    terms: agr/CsaTerms?
+    schedule: agr/EligibleCollateralSchedule?
+    membership: agr/NettingSetMembership?
+    inventory: agr/CollateralInventory?
+    outcome: MarginCallOutcome
+    netting_set_exposure: Decimal?
+    credit_support_amount: Decimal?
+    pool: PoolValuation?
+    difference: Decimal?
+    -- The delivery amount or the return amount; absent unless a margin call.
+    amount: Decimal?
+    -- A set: deterministic, no duplicates; shown sorted by reason, then item.
+    rejections: Set<RejectionItem>
+    excluded_trades: List<ref/ExcludedTrade>
+    recorded_at: Timestamp
+
+    is_margin_call: outcome in {delivery, return}
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- Steps 1 to 4 of the rule. The requires on presence and is_complete are
+-- the formal gate: no arithmetic below reads an absent term, version, line
+-- input or exposure (32d rejects and names each).
+rule ComputeVariationMargin {
+    when: VariationMarginRequested(engine, agreement, valuation_date, known_at)
+    requires: not exists VariationMarginResult{agreement: agreement, valuation_date: valuation_date, known_at: known_at}
+    requires: input_rejections_of(agreement, valuation_date, known_at).count = 0
+    let terms = agr/csa_terms_at(agreement, valuation_date, known_at)
+    let schedule = agr/eligible_collateral_schedule_at(agreement, valuation_date, known_at)
+    let membership = agr/netting_set_members(agreement.netting_set, valuation_date, known_at)
+    let inventory = agr/collateral_inventory_at(agreement, valuation_date, known_at)
+    let e = netting_set_exposure_of(agreement.netting_set, valuation_date, known_at)
+    let pool = pool_valuation_of(agreement, valuation_date, known_at)
+    requires: terms != null and terms.is_complete
+    requires: schedule != null and schedule.is_complete
+    requires: membership != null and inventory != null and e != null
+    requires: pool != null and pool.is_complete
+    let owed_by_counterparty = e + terms.independent_amount_counterparty - terms.csa_threshold_counterparty
+    let owed_by_bank = 0 - e + terms.independent_amount_bank - terms.csa_threshold_bank
+    let r = (if owed_by_counterparty > 0: owed_by_counterparty else: 0) - (if owed_by_bank > 0: owed_by_bank else: 0)
+    let d = r - pool.pool_value
+    let size = if d < 0: 0 - d else: d
+    let rounded = if d > 0: round_up_to_multiple(d, terms.rounding_unit) else: round_down_to_multiple(size, terms.rounding_unit)
+    let is_no_call = d = 0 or size < terms.minimum_transfer_amount or rounded = 0
+    -- Step 5: R < 0 with a margin call due is 32d RejectBankWouldPost.
+    requires: r >= 0 or is_no_call
+    ensures: VariationMarginResult.created(
+        agreement: agreement,
+        valuation_date: valuation_date,
+        known_at: known_at,
+        terms: terms,
+        schedule: schedule,
+        membership: membership,
+        inventory: inventory,
+        outcome: if is_no_call: no_call else if d > 0: delivery else: return,
+        netting_set_exposure: e,
+        credit_support_amount: r,
+        pool: pool,
+        difference: d,
+        amount: if is_no_call: null else: rounded,
+        rejections: {},
+        excluded_trades: excluded_trades_of(agreement.netting_set, valuation_date, known_at),
+        recorded_at: now
+    )
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+-- Step 1 (G-11 for the CSA threshold).
+invariant CreditSupportAmountFormula {
+    for v in VariationMarginResults:
+        let c = v.netting_set_exposure + v.terms.independent_amount_counterparty - v.terms.csa_threshold_counterparty
+        let b = 0 - v.netting_set_exposure + v.terms.independent_amount_bank - v.terms.csa_threshold_bank
+        v.credit_support_amount != null implies
+            v.credit_support_amount = (if c > 0: c else: 0) - (if b > 0: b else: 0)
+}
+
+-- Step 2.
+invariant DifferenceFormula {
+    for v in VariationMarginResults:
+        v.difference != null implies
+            v.difference = v.credit_support_amount - v.pool.pool_value
+}
+
+-- A margin call is either a delivery or a return, never both, and its
+-- direction is the sign of D.
+invariant DirectionFollowsDifference {
+    for v in VariationMarginResults:
+        (v.outcome = delivery implies v.difference > 0)
+            and (v.outcome = return implies v.difference < 0)
+}
+
+-- Step 3: MTA on the net D, before rounding, both directions (Q-02, Q-03).
+-- No call also when a return rounds to 0 (|D| below the rounding unit).
+invariant NoCallBelowMinimumTransferAmount {
+    for v in VariationMarginResults:
+        (v.is_margin_call implies
+            (v.difference >= v.terms.minimum_transfer_amount
+                or 0 - v.difference >= v.terms.minimum_transfer_amount))
+        and (v.outcome = no_call implies
+            (v.difference = 0
+                or (v.difference < v.terms.minimum_transfer_amount
+                    and 0 - v.difference < v.terms.minimum_transfer_amount)
+                or (v.difference < 0 and 0 - v.difference < v.terms.rounding_unit)))
+}
+
+-- An amount exists exactly on a margin call, and is above zero: never a
+-- margin call of 0, never negative (G-26).
+invariant CallAmountIsPositive {
+    for v in VariationMarginResults:
+        (v.is_margin_call implies v.amount != null and v.amount > 0)
+            and (not v.is_margin_call implies v.amount = null)
+}
+
+invariant AmountIsMultipleOfRoundingUnit {
+    for v in VariationMarginResults:
+        v.is_margin_call implies is_multiple_of(v.amount, v.terms.rounding_unit)
+}
+
+-- Step 4, delivery: the smallest multiple of the unit at or above D (Q-04).
+invariant DeliveryRoundsUp {
+    for v in VariationMarginResults:
+        v.outcome = delivery implies
+            v.amount >= v.difference
+                and v.amount < v.difference + v.terms.rounding_unit
+}
+
+-- Step 4, return: the largest multiple of the unit at or below |D| (Q-04).
+invariant ReturnRoundsDown {
+    for v in VariationMarginResults:
+        v.outcome = return implies
+            v.amount <= 0 - v.difference
+                and v.amount > 0 - v.difference - v.terms.rounding_unit
+}
+
+-- After the transfer, the collateral held covers R.
+invariant TransferCoversRequirement {
+    for v in VariationMarginResults:
+        (v.outcome = delivery implies v.pool.pool_value + v.amount >= v.credit_support_amount)
+            and (v.outcome = return implies v.pool.pool_value - v.amount >= v.credit_support_amount)
+}
+
+-- Section 4.1: V is the exact sum of the lines, less the concentration
+-- excess, rounded once at the total.
+invariant PoolValueFormula {
+    for v in VariationMarginResults:
+        v.pool != null implies
+            v.pool.value_before_limit = total(v.pool.lines, l => l.value_after_haircut)
+                and v.pool.concentration_excess = total(v.pool.concentration_checks, c => c.excess)
+}
+
+invariant PoolValueRoundedOnce {
+    for v in VariationMarginResults:
+        v.pool != null implies
+            v.pool.pool_value = round_half_even_to_minor_unit(v.pool.value_before_limit - v.pool.concentration_excess, v.terms.base_currency)
+}
+
+invariant ConcentrationLimitApplied {
+    for v in VariationMarginResults:
+        v.pool != null implies
+            v.pool.concentration_checks.all(c =>
+                c.cap = c.max_share * v.pool.value_before_limit
+                    and c.excess = (if c.group_value > c.cap: c.group_value - c.cap else: 0))
+}
+
+-- FX haircut and FX rate apply only to foreign cash. Line inputs are gated
+-- by PoolLine.is_complete (ComputeVariationMargin).
+invariant FxHaircutOnlyOnForeignCash {
+    for v in VariationMarginResults:
+        v.pool != null implies
+            v.pool.lines.all(l =>
+                (l.currency = v.terms.base_currency implies l.fx_haircut = 0 and l.fx_rate = 1)
+                    and (l.form = security implies l.fx_haircut = 0))
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+-- The calculation that runs one check (a graph node, plan step 6).
+actor VariationMarginEngine {
+    identified_by: agr/CollateralAgreement
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface VariationMarginCheck {
+    facing engine: VariationMarginEngine
+    context result: VariationMarginResult
+
+    exposes:
+        result.agreement.agreement_ref
+        result.valuation_date
+        result.known_at
+        result.outcome
+        result.netting_set_exposure
+        result.credit_support_amount
+        result.pool
+        result.difference
+        result.amount
+        result.rejections
+        result.excluded_trades
+
+    provides:
+        VariationMarginRequested(engine, agreement, valuation_date, known_at)
+
+    contracts:
+        fulfils VariationMargin
+
+    @guarantee GoldenCasesReproduced
+        -- G-01 to G-27 (scenarios section 5) are reproduced exactly in
+        -- decimal: outcome, amount, pool value, concentration excess and the
+        -- named rejection item. G-01 to G-24 follow D-140; G-25 to G-27 are
+        -- pending the owner (header). Fixtures are pinned after the owner's review.
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- round_up_to_multiple, round_down_to_multiple, is_multiple_of: pinned by
+--   DeliveryRoundsUp, ReturnRoundsDown, AmountIsMultipleOfRoundingUnit; the
+--   unit is above zero (32 CsaTerms.is_complete).
+-- round_half_even_to_minor_unit(x, currency): half-even to the minor unit of
+--   the currency (the cent for USD), A-23. total(c, f): exact decimal sum.
+-- netting_set_exposure_of: the exposure node (plan step 5).
+-- pool_valuation_of: from 32 (inventory, schedule, eligible_line_for), with
+--   prices and FX rates as input series (no FX market object yet, plan 2).
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Q-03 accepted consequence, to confirm against the real CSA text: with an MTA that is not a multiple of the rounding unit, a return rounded down can be below the MTA (MTA 505,000, |D| 509,000, unit 10,000 gives a return of 500,000); this spec makes it. Does the CSA test the MTA before or after rounding? The assumed values (A-06, A-07) avoid the case."

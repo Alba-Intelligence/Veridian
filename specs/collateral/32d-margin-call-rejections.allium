@@ -1,0 +1,301 @@
+-- allium: 3
+-- 32d-margin-call-rejections.allium
+
+-- Scope: the rejections of the variation margin check of 32b: incomplete or
+--   invalid inputs, and a margin call the bank would have to post (A-15).
+--   Part of 32b, split off by size (D-101); 32c is reserved for the margin
+--   call lifecycle.
+-- Includes: the rules RejectIncompleteInputs and RejectBankWouldPost, the
+--   formal list of every term and input the rules of 32b read, and the
+--   invariants that every rejection names its item.
+-- Excludes: the calculation itself (32b); the terms and the schedule (32).
+-- Dependencies: 32, 32b.
+--
+-- ASSUMED (D-139, D-140): as in 32b. No value of a term is in this file.
+--   G-07, G-20 to G-22 follow D-140. G-25 (a negative R below the MTA is no
+--   call, not bank_would_post) and G-27 (a rounding unit not above zero is
+--   rejected) are PROPOSED rulings of the main agent refining D-140 Q-01,
+--   PENDING the owner's confirmation (open question below).
+--
+-- Rejection reasons (32b RejectionReason):
+--   bank_would_post: R < 0 and a margin call would be made: |D| at or above
+--     the MTA and an amount above 0 after rounding (A-15, Q-01, G-07). R < 0
+--     with no call is no call (G-25, pending).
+--   missing_term: a CSA term, the terms version, the schedule version, the
+--     schedule's FX haircut, a security line's lower maturity bound, or the
+--     concentration limit of a group a line names is absent (32
+--     CsaTermsNeverDefaulted; S-06).
+--   invalid_term: a term is present but unusable: a rounding unit not above
+--     zero (G-27, pending), a negative MTA, CSA threshold or independent
+--     amount. Never replaced by a default.
+--   missing_input: the netting set membership version, the collateral
+--     inventory version or the netting set exposure is absent. Items
+--     "netting_set_membership", "collateral_inventory",
+--     "netting_set_exposure". An absent inventory is never zero collateral.
+--   not_a_valuation_date: the date is not a business day of the agreement's
+--     valuation calendar.
+--   ineligible_asset: no eligible collateral line covers a held asset (G-20).
+--   missing_price: a held security has no price at the valuation date (G-22).
+--   missing_fx_rate: a held currency has no FX rate to the base currency at
+--     the valuation date (G-21).
+--   The three asset reasons carry the asset's asset_ref.
+--
+-- Item names (RejectionItem.item): a term by its field name in 32 CsaTerms
+--   or EligibleCollateralSchedule ("rounding_unit", "fx_haircut"); a version
+--   by "csa_terms" or "eligible_collateral_schedule"; a security line's lower
+--   bound by "eligible_line.<line_ref>.maturity_from"; a group's missing
+--   limit by "concentration_limit.<concentration_group>"; an asset by its
+--   description, or as in G-21 and G-22.
+--
+-- Golden cases: RejectIncompleteInputs, RejectionsNameTheItem,
+--   InputRejectionsNameEveryTerm, LineRejectionsNameTheAsset: G-20, G-21,
+--   G-22, G-27, story S-06. RejectBankWouldPost, NegativeRequirementRejected:
+--   G-07; G-25 (no call).
+--
+-- Vocabulary: as 32 and 32b. invalid term: a term present with a value the
+--   rule cannot use. missing input: an input version or the netting set
+--   exposure that is absent. Both NEW.
+--
+-- Enum values of 32b are written with the alias (vm/rejected,
+--   vm/missing_term, ...). allium 3.7.2 resolves neither form: a misspelt
+--   literal, qualified or not, gives no diagnostic (negative control run
+--   2026-12-18), so the spelling is checked by review only (D-132).
+
+use "./32-collateral-agreements.allium" as agr
+use "./32b-variation-margin.allium" as vm
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract MarginCallRejections {
+    -- One item per absent or invalid term and per incomplete schedule line
+    -- or concentration group (item names above). A set: deterministic, no
+    -- duplicates.
+    missing_term_items: (terms: agr/CsaTerms?, schedule: agr/EligibleCollateralSchedule?) -> Set<vm/RejectionItem>
+    -- One item per absent membership, inventory or exposure (missing_input)
+    -- and per incomplete pool line (ineligible_asset, missing_price,
+    -- missing_fx_rate, with the asset_ref). A set.
+    missing_input_items: (membership: agr/NettingSetMembership?, inventory: agr/CollateralInventory?, exposure: Decimal?, pool: vm/PoolValuation?) -> Set<vm/RejectionItem>
+    maturity_from_item: (line: agr/EligibleCollateralLine) -> String
+    concentration_limit_item: (concentration_group: String) -> String
+
+    @invariant InputRejectionsListedInFull
+        -- vm/input_rejections_of, missing_term_items and missing_input_items
+        -- together list every problem, each with the item named, not only the
+        -- first: every missing or invalid term the rules of 32b read, a
+        -- missing version, a missing input, a date that is not a valuation
+        -- date, an ineligible asset (G-20), a missing price (G-22), a missing
+        -- FX rate (G-21). Nothing missing is ever valued at zero or defaulted
+        -- (A-22, 32). The union is a set, so an item found twice is listed
+        -- once.
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- Every problem with the inputs is listed together (G-20 to G-22, G-27,
+-- S-06). Each gate of 32b ComputeVariationMargin is written out, so an
+-- incomplete input rejects even if the problem list were empty.
+rule RejectIncompleteInputs {
+    when: vm/VariationMarginRequested(engine, agreement, valuation_date, known_at)
+    requires: not exists vm/VariationMarginResult{agreement: agreement, valuation_date: valuation_date, known_at: known_at}
+    let terms = agr/csa_terms_at(agreement, valuation_date, known_at)
+    let schedule = agr/eligible_collateral_schedule_at(agreement, valuation_date, known_at)
+    let membership = agr/netting_set_members(agreement.netting_set, valuation_date, known_at)
+    let inventory = agr/collateral_inventory_at(agreement, valuation_date, known_at)
+    let e = vm/netting_set_exposure_of(agreement.netting_set, valuation_date, known_at)
+    let pool = vm/pool_valuation_of(agreement, valuation_date, known_at)
+    let problems = vm/input_rejections_of(agreement, valuation_date, known_at)
+    requires: problems.count > 0
+        or terms = null or not terms.is_complete
+        or schedule = null or not schedule.is_complete
+        or membership = null or inventory = null or e = null
+        or pool = null or not pool.is_complete
+    ensures: vm/VariationMarginResult.created(
+        agreement: agreement,
+        valuation_date: valuation_date,
+        known_at: known_at,
+        terms: terms,
+        schedule: schedule,
+        membership: membership,
+        inventory: inventory,
+        outcome: vm/rejected,
+        netting_set_exposure: e,
+        credit_support_amount: null,
+        pool: pool,
+        difference: null,
+        amount: null,
+        rejections: problems + missing_term_items(terms, schedule) + missing_input_items(membership, inventory, e, pool),
+        excluded_trades: [],
+        recorded_at: now
+    )
+}
+
+-- Slice 1 computes no margin call where the bank must post (A-15, Q-01,
+-- G-07): R < 0 with a margin call due is a rejection that shows R and D,
+-- never a silent zero. Same gates as 32b ComputeVariationMargin.
+rule RejectBankWouldPost {
+    when: vm/VariationMarginRequested(engine, agreement, valuation_date, known_at)
+    requires: not exists vm/VariationMarginResult{agreement: agreement, valuation_date: valuation_date, known_at: known_at}
+    requires: vm/input_rejections_of(agreement, valuation_date, known_at).count = 0
+    let terms = agr/csa_terms_at(agreement, valuation_date, known_at)
+    let schedule = agr/eligible_collateral_schedule_at(agreement, valuation_date, known_at)
+    let membership = agr/netting_set_members(agreement.netting_set, valuation_date, known_at)
+    let inventory = agr/collateral_inventory_at(agreement, valuation_date, known_at)
+    let e = vm/netting_set_exposure_of(agreement.netting_set, valuation_date, known_at)
+    let pool = vm/pool_valuation_of(agreement, valuation_date, known_at)
+    requires: terms != null and terms.is_complete
+    requires: schedule != null and schedule.is_complete
+    requires: membership != null and inventory != null and e != null
+    requires: pool != null and pool.is_complete
+    let owed_by_counterparty = e + terms.independent_amount_counterparty - terms.csa_threshold_counterparty
+    let owed_by_bank = 0 - e + terms.independent_amount_bank - terms.csa_threshold_bank
+    let r = (if owed_by_counterparty > 0: owed_by_counterparty else: 0) - (if owed_by_bank > 0: owed_by_bank else: 0)
+    requires: r < 0
+    let d = r - pool.pool_value
+    let size = if d < 0: 0 - d else: d
+    let rounded = if d > 0: vm/round_up_to_multiple(d, terms.rounding_unit) else: vm/round_down_to_multiple(size, terms.rounding_unit)
+    requires: d != 0 and size >= terms.minimum_transfer_amount and rounded > 0
+    ensures: vm/VariationMarginResult.created(
+        agreement: agreement,
+        valuation_date: valuation_date,
+        known_at: known_at,
+        terms: terms,
+        schedule: schedule,
+        membership: membership,
+        inventory: inventory,
+        outcome: vm/rejected,
+        netting_set_exposure: e,
+        credit_support_amount: r,
+        pool: pool,
+        difference: d,
+        amount: null,
+        rejections: {vm/bank_would_post_item(r)},
+        excluded_trades: vm/excluded_trades_of(agreement.netting_set, valuation_date, known_at),
+        recorded_at: now
+    )
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+-- R < 0 is never a margin call: a rejection when one would be due, else no
+-- call (G-07, G-25).
+invariant NegativeRequirementRejected {
+    for v in vm/VariationMarginResults:
+        v.credit_support_amount != null and v.credit_support_amount < 0 implies
+            not v.is_margin_call
+                and (v.outcome = vm/rejected implies v.rejections.any(i => i.reason = vm/bank_would_post))
+}
+
+-- A rejection names what is behind it; a computed result has none.
+invariant RejectionsNameTheItem {
+    for v in vm/VariationMarginResults:
+        (v.outcome = vm/rejected implies
+            v.rejections.count > 0 and v.rejections.all(i => i.item != ""))
+        and (v.outcome != vm/rejected implies v.rejections.count = 0)
+}
+
+-- A computed result had every input it used, complete.
+invariant ComputedResultHasCompleteInputs {
+    for v in vm/VariationMarginResults:
+        v.outcome != vm/rejected implies
+            v.terms != null and v.terms.is_complete
+                and v.schedule != null and v.schedule.is_complete
+                and v.membership != null and v.inventory != null
+                and v.netting_set_exposure != null
+                and v.pool != null and v.pool.is_complete
+}
+
+-- An absent inventory version is never read as zero collateral: it rejects,
+-- names "collateral_inventory", and no pool value exists. An empty inventory
+-- (a version with no holdings) is a real zero.
+invariant AbsentInventoryNeverZero {
+    for v in vm/VariationMarginResults:
+        v.inventory = null implies
+            v.outcome = vm/rejected
+                and (v.pool = null or v.pool.pool_value = null)
+                and v.rejections.any(i => i.reason = vm/missing_input and i.item = "collateral_inventory")
+}
+
+invariant MissingInputsNamed {
+    for v in vm/VariationMarginResults:
+        (v.membership = null implies v.outcome = vm/rejected
+            and v.rejections.any(i => i.reason = vm/missing_input and i.item = "netting_set_membership"))
+        and (v.netting_set_exposure = null implies v.outcome = vm/rejected
+            and v.rejections.any(i => i.reason = vm/missing_input and i.item = "netting_set_exposure"))
+}
+
+-- Every incomplete pool line rejects, naming the asset (G-20, G-21, G-22).
+invariant LineRejectionsNameTheAsset {
+    for v in vm/VariationMarginResults:
+        v.pool != null implies
+            v.pool.lines.all(l =>
+                (l.eligible_line = null implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/ineligible_asset and i.asset_ref = l.asset_ref))
+                and (l.eligible_line != null and l.eligible_line.form = security and l.price = null
+                    implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_price and i.asset_ref = l.asset_ref))
+                and (l.fx_rate = null implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_fx_rate and i.asset_ref = l.asset_ref)))
+}
+
+-- Every absent term is missing_term by its name, every negative or zero
+-- unusable one invalid_term by its name: the formal form of 32
+-- CsaTermsNeverDefaulted.
+invariant InputRejectionsNameEveryTerm {
+    for v in vm/VariationMarginResults:
+        (v.terms = null implies v.outcome = vm/rejected and v.rejections.any(i => i.item = "csa_terms"))
+        and (v.schedule = null implies v.outcome = vm/rejected and v.rejections.any(i => i.item = "eligible_collateral_schedule"))
+        and (v.terms != null and v.terms.base_currency = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "base_currency"))
+        and (v.terms != null and v.terms.csa_threshold_counterparty = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "csa_threshold_counterparty"))
+        and (v.terms != null and v.terms.csa_threshold_counterparty < 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "csa_threshold_counterparty"))
+        and (v.terms != null and v.terms.csa_threshold_bank = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "csa_threshold_bank"))
+        and (v.terms != null and v.terms.csa_threshold_bank < 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "csa_threshold_bank"))
+        and (v.terms != null and v.terms.minimum_transfer_amount = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "minimum_transfer_amount"))
+        and (v.terms != null and v.terms.minimum_transfer_amount < 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "minimum_transfer_amount"))
+        and (v.terms != null and v.terms.rounding_unit = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "rounding_unit"))
+        and (v.terms != null and v.terms.rounding_unit <= 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "rounding_unit"))
+        and (v.terms != null and v.terms.independent_amount_counterparty = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "independent_amount_counterparty"))
+        and (v.terms != null and v.terms.independent_amount_counterparty < 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "independent_amount_counterparty"))
+        and (v.terms != null and v.terms.independent_amount_bank = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "independent_amount_bank"))
+        and (v.terms != null and v.terms.independent_amount_bank < 0 implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/invalid_term and i.item = "independent_amount_bank"))
+        and (v.terms != null and v.terms.csa_collateral_rate = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "csa_collateral_rate"))
+        and (v.terms != null and v.terms.valuation_calendar = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "valuation_calendar"))
+        and (v.terms != null and v.terms.eligible_collateral_schedule = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "eligible_collateral_schedule"))
+        and (v.schedule != null and v.schedule.fx_haircut = null implies v.outcome = vm/rejected and v.rejections.any(i => i.reason = vm/missing_term and i.item = "fx_haircut"))
+}
+
+-- Every incomplete schedule line or ungoverned concentration group rejects
+-- by its item name (32 EligibleCollateralSchedule.is_complete).
+invariant ScheduleItemsNamed {
+    for v in vm/VariationMarginResults:
+        v.schedule != null implies
+            v.schedule.lines.all(l =>
+                (not l.is_complete implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_term and i.item = maturity_from_item(l)))
+                and (l.concentration_group != null
+                    and not v.schedule.concentration_limits.any(c => c.concentration_group = l.concentration_group)
+                    implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_term and i.item = concentration_limit_item(l.concentration_group))))
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- maturity_from_item(line) = "eligible_line.<line_ref>.maturity_from";
+-- concentration_limit_item(group) = "concentration_limit.<group>".
+-- missing_term_items, missing_input_items: as their contract comments; the
+--   rejections shown are sorted by reason, then item.
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Q-01 (D-140): if the demo book's net PV is negative, every check where a margin call is due is rejected as 'bank would post'. After the first run the owner chooses the counterparty's side so that E is positive, or allows the bank to post in slice 1 (then the bank_would_post case becomes a margin call from the bank)."
+open question "PENDING owner confirmation of the main agent's proposed rulings that refine D-140 Q-01 (golden cases G-25 to G-27): a negative R with |D| below the MTA is no call, not bank_would_post (G-25); an amount that rounds to 0 is no call (G-26); a rounding unit missing or not above zero is rejected naming it (G-27). D-140 accepted only Q-01 to Q-09."
+open question "When the inputs are incomplete and R would also be negative with a margin call due, only the input problems are listed: R is computed only from complete inputs. Should bank_would_post also be listed whenever E and the terms are available?"

@@ -1,0 +1,396 @@
+-- allium: 3
+-- 32-collateral-agreements.allium
+
+-- Scope: the reference data of collateral management, slice 1 (D-139): the
+--   netting set and its trade membership, the collateral agreement (CSA) with
+--   its variation margin terms, the eligible collateral schedule with its
+--   haircuts and concentration limits, and the collateral inventory held under
+--   an agreement. All are received, bitemporal input series (01).
+-- Includes: what each term is, how a term arrives and is changed (version,
+--   succession, correction with four-eyes), and the rule that a missing term,
+--   an asset outside the schedule, a missing price or a missing FX rate is a
+--   named rejection, never a default.
+-- Excludes:
+--   - The margin call calculation (credit support amount, pool value, delivery
+--     and return amounts): 32b.
+--   - The margin call lifecycle, disputes, collateral settlement and how
+--     settlement changes the collateral inventory: 32c and the Quint model
+--     models/collateral/margin_call.qnt (plan step 7). Nothing here is a
+--     protocol with concurrency or failure, so no model covers this file.
+--   - Initial margin, SA-CCR, CVA, collateral allocation, substitution as a
+--     workflow: later or out (collateral-management-plan.md section 1).
+--   - Veridian issues no margin call and is never the system of record for an
+--     agreement (D-042, D-139 (1)): terms come from the collateral system.
+-- Dependencies: 01, 01b, 10, 16. Used by 32b and 32d.
+--
+-- ASSUMED values (D-139, D-140). No number of an agreement is written here.
+--   Every term is a data field of a received version. The values used by the
+--   tests (MTA 500,000 USD, rounding unit 10,000 USD, CSA thresholds 0,
+--   haircuts, FX haircut 8%, concentration limit 25%, ...) are ASSUMED in
+--   docs/design/collateral-scenarios.md section 3 (A-01 to A-25) and live in
+--   the fixtures csa_terms.<agreement>, eligible_collateral_schedule.<agreement>
+--   and collateral_inventory.<agreement> (scenarios section 7), never in a spec
+--   or in code.
+--
+-- Vocabulary (docs/design/vocabulary.md, "Collateral management", unless
+--   marked NEW):
+--   bank: the party whose side Veridian takes in an agreement (A-01). NEW.
+--   counterparty: the other party of the agreement, identified by its key in
+--     the parties feed of 16 (counterparty_ref). Never nested here.
+--   netting set: the trades with one counterparty under one enforceable
+--     netting agreement, valued as one amount. Not the FRTB net sensitivity.
+--   collateral agreement, CSA: the contract that sets the margin terms
+--     between the bank and a counterparty (ISDA Credit Support Annex).
+--   CSA terms: the variation margin terms of one agreement version (CsaTerms).
+--   CSA threshold: the netting set exposure (32b) below which no collateral
+--     is called, one per party. Never the bare word "threshold".
+--   minimum transfer amount (MTA): the smallest transfer the agreement allows.
+--   rounding unit: the unit to which a delivery or return amount is rounded
+--     (the direction is a rule of 32b, Q-04). Not D-015 rounding.
+--   independent amount: a fixed extra amount in a CSA, one per party.
+--   base currency: the currency of the agreement's calls and of every value
+--     in them (A-02).
+--   CSA collateral rate: interest rate on cash collateral, an explicit input
+--     (A-11, D-139 (5)).
+--   valuation date: a date on which netting set exposure and collateral are
+--     valued.
+--   valuation calendar: the calendar whose business days are the valuation
+--     dates of an agreement (A-09: every USD business day). NEW.
+--   eligible collateral, eligible collateral schedule: an asset the agreement
+--     accepts; the list of such assets with their haircuts.
+--   eligible collateral line: one row of the schedule (an asset class in one
+--     currency and one residual maturity band, with its haircut). NEW.
+--   residual maturity band: the range of years to maturity a line covers. NEW.
+--   haircut: the percentage cut from an asset's market value.
+--   FX haircut: an extra cut on cash not in the base currency, ADDED to the
+--     asset haircut (A-18, Q-05).
+--   concentration limit: a cap on the share of pool value one asset group may
+--     count; concentration group: the group a line belongs to for that cap.
+--     The group is NEW.
+--   collateral inventory: the assets held by the bank under one agreement, by
+--     asset (cash per currency, securities by face amount).
+--   currency code: an ISO 4217 code ("USD", "EUR", "CHF"). Currencies are
+--     data here, not the instrument enum of instruments/ois-swap. NEW.
+--   ASSUMED: a value chosen so that tests can run; not a rule of an agreement
+--     or a regulation (collateral-scenarios.md section 1).
+
+use "../data/01-bitemporal-data.allium" as data
+use "../data/10-data-ingestion-and-synthetic.allium" as ingest
+use "../data/16-trade-and-reference-data.allium" as ref
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- The content of one version of a netting set's membership series: the
+-- trades it nets, by source trade id (16).
+value NettingSetMembership {
+    trade_ids: Set<String>
+}
+
+-- The content of one version of an agreement's terms series. A field is
+-- optional only so that a version that lacks a term can be represented and
+-- rejected by name (CsaTermsNeverDefaulted); absent never means zero.
+value CsaTerms {
+    base_currency: String?
+    csa_threshold_counterparty: Decimal?
+    csa_threshold_bank: Decimal?
+    minimum_transfer_amount: Decimal?
+    rounding_unit: Decimal?
+    independent_amount_counterparty: Decimal?
+    independent_amount_bank: Decimal?
+    csa_collateral_rate: Decimal?
+    -- Valuation date convention: the valuation dates are the business days of
+    -- this calendar (03), by name.
+    valuation_calendar: String?
+    -- Key of the input series that holds the eligible collateral schedule.
+    eligible_collateral_schedule: String?
+
+    -- Every term present, a rounding unit above zero (no division by zero,
+    -- no default), and the MTA, CSA thresholds and independent amounts not
+    -- negative. A term failing this is a rejection naming it (32d:
+    -- missing_term when absent, invalid_term when present but unusable).
+    is_complete: base_currency != null
+        and csa_threshold_counterparty != null and csa_threshold_counterparty >= 0
+        and csa_threshold_bank != null and csa_threshold_bank >= 0
+        and minimum_transfer_amount != null and minimum_transfer_amount >= 0
+        and rounding_unit != null and rounding_unit > 0
+        and independent_amount_counterparty != null and independent_amount_counterparty >= 0
+        and independent_amount_bank != null and independent_amount_bank >= 0
+        and csa_collateral_rate != null and valuation_calendar != null
+        and eligible_collateral_schedule != null
+}
+
+-- How a line's market value is read: the cash amount, or face x price / 100.
+enum CollateralForm { cash | security }
+
+-- One row of an eligible collateral schedule. asset_class is the schedule's
+-- own label ("cash", "US Treasury", "investment-grade corporate bond"). form
+-- is required: an asset is never taken as cash by default. Residual maturity
+-- in years: both bounds absent for cash; a security line needs its lower
+-- bound, and an absent upper bound means the band has no upper end ("over
+-- 10 y", A-17).
+value EligibleCollateralLine {
+    line_ref: String
+    asset_class: String
+    form: CollateralForm
+    currency: String
+    maturity_from_years: Decimal?
+    maturity_to_years: Decimal?
+    haircut: Decimal
+    concentration_group: String?
+
+    is_complete: form = cash or maturity_from_years != null
+}
+
+-- The share of the pool value before the limit (Q-06) that the assets of one
+-- concentration group may count for.
+value ConcentrationLimit {
+    concentration_group: String
+    max_share: Decimal
+}
+
+-- The content of one version of an agreement's eligible collateral schedule.
+value EligibleCollateralSchedule {
+    lines: List<EligibleCollateralLine>
+    -- Added to the asset haircut for cash not in the base currency (A-18,
+    -- Q-05). Required: an explicit 0 is a term, an absent one is missing.
+    fx_haircut: Decimal?
+    concentration_limits: List<ConcentrationLimit>
+
+    -- The FX haircut present, every line complete, and a concentration limit
+    -- for every concentration group a line names.
+    is_complete: fx_haircut != null
+        and lines.all(l => l.is_complete)
+        and lines.all(l => l.concentration_group = null
+            or concentration_limits.any(c => c.concentration_group = l.concentration_group))
+}
+
+-- One asset held under an agreement. quantity is the cash amount for cash and
+-- the face amount for a security, in the asset's currency.
+value CollateralHolding {
+    asset_ref: String
+    description: String
+    asset_class: String
+    currency: String
+    quantity: Decimal
+    maturity_date: Timestamp?
+}
+
+-- The content of one version of an agreement's collateral inventory.
+value CollateralInventory {
+    holdings: List<CollateralHolding>
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract CollateralReferenceData {
+    -- Each resolves the series by data/resolve_version (01) at the valuation
+    -- date as known at known_at; null when no version answers.
+    netting_set_members: (netting_set: NettingSet, as_of: Timestamp, known_at: Timestamp) -> NettingSetMembership?
+    csa_terms_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CsaTerms?
+    eligible_collateral_schedule_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> EligibleCollateralSchedule?
+    collateral_inventory_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CollateralInventory?
+    -- The one line of the schedule that covers the holding at the date, or
+    -- null when none does.
+    eligible_line_for: (schedule: EligibleCollateralSchedule, holding: CollateralHolding, as_of: Timestamp) -> EligibleCollateralLine?
+    -- The holdings no line covers at the date (OnlyScheduledAssetsCount).
+    ineligible_holdings: (inventory: CollateralInventory, schedule: EligibleCollateralSchedule, as_of: Timestamp) -> List<CollateralHolding>
+    -- The member trade ids that pass MembersShareTheCounterparty; the others
+    -- are excluded and listed (16 ExplicitExclusions).
+    counted_members: (membership: NettingSetMembership, netting_set: NettingSet, as_of: Timestamp, known_at: Timestamp) -> Set<String>
+    excluded_members: (membership: NettingSetMembership, netting_set: NettingSet, as_of: Timestamp, known_at: Timestamp) -> List<ref/ExcludedTrade>
+
+    @invariant TermsAreInputVersions
+        -- CSA terms, the eligible collateral schedule, the collateral
+        -- inventory and netting set membership are input series (01): each
+        -- version has an effective period and a recorded time, nothing is
+        -- edited in place, and a call is computed from the versions in force
+        -- at its valuation date as known at its known_at. A CSA amendment is a
+        -- succession (01 RecordSuccession, D-023), so one recorded today and
+        -- effective later leaves today's call unchanged, and a replay at an
+        -- earlier known_at gives the earlier call (story S-05, S-13).
+
+    @invariant CorrectionsKeepFourEyes
+        -- Who changes a term, by the existing rules, not redefined here
+        -- (D-139 (4)): a fix made in the collateral system arrives as a source
+        -- correction (01 RecordSourceCorrection, D-042); a correction made
+        -- inside Veridian is proposed and approved by a second person (01b
+        -- ProposeCorrection, ApproveCorrection, D-007). Four-eyes applies to
+        -- agreement terms exactly as to any other input.
+
+    @invariant CsaTermsNeverDefaulted
+        -- A term that is absent from the version in force is missing: the
+        -- margin call that needs it is rejected naming the term (32b,
+        -- missing_term); a rounding unit not above zero, or a negative MTA,
+        -- CSA threshold or independent amount, is rejected the same way
+        -- (invalid_term). No term is ever taken as zero, from another
+        -- version or from another agreement (A-22). A missing version of the
+        -- terms or of the schedule is missing in the same way; a missing
+        -- membership or inventory version is missing_input, and an absent
+        -- inventory is never read as zero collateral (32d). The derived
+        -- is_complete of CsaTerms, EligibleCollateralLine and
+        -- EligibleCollateralSchedule is the formal test (32b rules). S-06.
+
+    @invariant OnlyScheduledAssetsCount
+        -- An asset of the collateral inventory counts only through the one
+        -- eligible collateral line that covers it: same asset class, same
+        -- currency, residual maturity at the valuation date inside the line's
+        -- band. An asset no line covers is ineligible: the margin call is
+        -- rejected and the asset is named (32b, ineligible_asset; G-20). It is
+        -- never valued at zero and never left out silently (A-22).
+
+    @invariant OneLinePerAsset
+        -- The lines of one schedule version do not overlap, so at most one
+        -- line covers an asset. A version with overlapping lines is rejected
+        -- when it is validated, before it is recorded.
+
+    @invariant PricesAndRatesNeverDefaulted
+        -- A security without a price at the valuation date, or a currency
+        -- without an FX rate to the base currency at the valuation date,
+        -- rejects the margin call naming the security, or the currency pair
+        -- and the date (32b, missing_price G-22, missing_fx_rate G-21). Never
+        -- zero, never the previous day's value.
+
+    @invariant MembersShareTheCounterparty
+        -- A trade belongs to a netting set only if its counterparty (16,
+        -- TradeReferences) is the netting set's counterparty and the trade
+        -- names that netting set. A trade listed in the membership that fails
+        -- a test is excluded from the netting set exposure and listed by
+        -- excluded_members with its reasons from the closed list
+        -- 16 NettingSetExclusion: counterparty_disagreement, or
+        -- membership_disagreement (also a trade naming the netting set but
+        -- absent from its membership); it is never moved to another netting
+        -- set. Trades with no netting set or an unresolved one are listed by
+        -- 16 (no_netting_set, unresolved_netting_set).
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+-- A netting set of one counterparty. Its membership is a bitemporal series
+-- whose versions carry a NettingSetMembership.
+entity NettingSet {
+    netting_set_ref: String
+    counterparty_ref: String
+    membership: data/InputSeries
+    valid_from: Timestamp
+    valid_to: Timestamp?
+    recorded_at: Timestamp
+
+    invariant NettingSetHasCounterparty { counterparty_ref != "" }
+
+    invariant NettingSetValidityOrdered {
+        valid_to = null or valid_to > valid_from
+    }
+}
+
+-- One collateral agreement (CSA) between the bank and one counterparty, over
+-- one netting set. Its terms, schedule and inventory are bitemporal series;
+-- the agreement itself holds only the references.
+entity CollateralAgreement {
+    agreement_ref: String
+    counterparty_ref: String
+    netting_set: NettingSet
+    -- Versions carry CsaTerms.
+    terms: data/InputSeries
+    -- Versions carry CollateralInventory. Changed by collateral settlement in
+    -- 32c; in slice 1 a received input.
+    collateral_inventory: data/InputSeries
+    recorded_at: Timestamp
+
+    invariant AgreementHasCounterparty { counterparty_ref != "" }
+
+    invariant AgreementCoversItsCounterpartysNettingSet {
+        counterparty_ref = netting_set.counterparty_ref
+    }
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- Netting sets and agreements are received from the collateral system's
+-- adapter (D-139 (4)); Veridian never creates one of its own.
+rule RecordNettingSet {
+    when: NettingSetReceived(adapter, netting_set_ref, counterparty_ref, membership, valid_from, valid_to?)
+    requires: data/permitted(adapter, "collateral.reference.record", counterparty_ref)
+    requires: not exists NettingSet{netting_set_ref: netting_set_ref}
+    requires: valid_to = null or valid_to > valid_from
+    ensures: NettingSet.created(
+        netting_set_ref: netting_set_ref,
+        counterparty_ref: counterparty_ref,
+        membership: membership,
+        valid_from: valid_from,
+        valid_to: valid_to,
+        recorded_at: now
+    )
+}
+
+-- An agreement whose counterparty differs from its netting set's is refused at
+-- intake and reported to the source, never corrected here.
+rule RecordCollateralAgreement {
+    when: CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory)
+    requires: data/permitted(adapter, "collateral.reference.record", counterparty_ref)
+    requires: not exists CollateralAgreement{agreement_ref: agreement_ref}
+    requires: netting_set.counterparty_ref = counterparty_ref
+    ensures: CollateralAgreement.created(
+        agreement_ref: agreement_ref,
+        counterparty_ref: counterparty_ref,
+        netting_set: netting_set,
+        terms: terms,
+        collateral_inventory: collateral_inventory,
+        recorded_at: now
+    )
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+-- One agreement per netting set in slice 1 (A-01, A-03).
+invariant OneAgreementPerNettingSet {
+    for a in CollateralAgreements:
+        for b in CollateralAgreements:
+            a != b implies a.netting_set != b.netting_set
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface CollateralReferenceIntake {
+    facing adapter: ingest/SourceAdapter
+
+    provides:
+        NettingSetReceived(adapter, netting_set_ref, counterparty_ref, membership, valid_from, valid_to?)
+        CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory)
+
+    contracts:
+        demands CollateralReferenceData
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- netting_set_members, csa_terms_at, eligible_collateral_schedule_at,
+--   collateral_inventory_at: data/resolve_version (01) on the series, then
+--   the payload read by its schema (Julia, D-018).
+-- eligible_line_for: matches asset class, currency and residual maturity
+--   band; the residual maturity is counted from the valuation date (open
+--   question on the band bounds below).
+-- data/permitted(user, action, target): 04.
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Feed kind: spec 10 DataSource.feed has no kind for collateral agreements, netting sets, schedules and inventory, so no source can deliver them yet. Add a feed kind (for example collateral) to spec 10 and to 16 RecordDelivery, or carry them on the parties feed?"
+-- Until the band bounds are decided, fixtures avoid residual maturities at
+-- exactly a band boundary (1, 5 or 10 years at the valuation date).
+open question "Residual maturity band bounds: A-17 says 'up to 1 y; 1 to 5 y; 5 to 10 y; over 10 y'. Which band holds an asset of exactly 1, 5 or 10 years (for example open-low, closed-high or the reverse), and is residual maturity counted in calendar years or ACT/365F?"
+open question "Netting set membership is stated twice: by the membership series here (fixture netting_set_membership, scenarios section 7) and by the trade's netting_set_ref (16, TradeReferences). Which is authoritative? Until decided, a trade must appear in both to count, and a disagreement excludes it and lists it (MembersShareTheCounterparty)."
