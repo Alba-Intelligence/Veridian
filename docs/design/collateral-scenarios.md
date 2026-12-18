@@ -37,7 +37,9 @@ terms and realistic cases. This file gives them.
 - Mix for seed 1, by an independent replica of the generator (`book_mix.jl`, not by the package itself):
   n = 20: 11 pay_fixed, 9 receive_fixed; n = 1000: 478 pay_fixed (notional 12,111,801,607), 522 receive_fixed
   (notional 13,995,390,743), notional 1,075,779 to 49,977,816.
-- NOT known: the sign of the net PV of the book. It is pinned by the first run (open point Q-01).
+- Net PV of the book for n = 1000, from the holder's (the bank's) side: -167,765,035.37, so the bank owes and posts
+  collateral. Figure reported by the main agent from the demo run [not re-run for this note]. Q-01 is answered by the
+  owner (D-141): the bank may post, and the demo has two books (S-14, S-15).
 
 ## 3. Assumption table
 
@@ -47,7 +49,7 @@ terms and realistic cases. This file gives them.
 | A-02 | Currency of the agreement (base currency) | USD. All calls in USD. | Book is USD only [V]. | FX on the exposure. |
 | A-03 | Netting set | The whole demo book: all trades, one counterparty. | Simplest real case. | Membership fixture changes. |
 | A-04 | CSA type | Two-way variation margin (VM) CSA. VM: collateral that covers today's mark-to-market. | [I] Usual between banks and large counterparties. | One-way CSA: one direction only. |
-| A-05 | CSA threshold T (exposure that is not collateralised), both parties | 0 USD. | D-139; [I] usual for VM today. | R changes (G-11 tests the formula). |
+| A-05 | CSA threshold T (netting set exposure that is not collateralised), both parties | 0 USD. | D-139; [I] usual for VM today. | R changes (G-11 tests the formula). |
 | A-06 | Minimum transfer amount (MTA), both parties, both directions | 500,000 USD. | [I] Order of size often seen. | Below-MTA cases move. |
 | A-07 | Rounding unit | 10,000 USD. Delivery amount rounded UP, return amount rounded DOWN. | [I] Usual pattern. | G-03 to G-05, G-10 change. |
 | A-08 | Independent amount IA | 0 in slice 1. | No initial margin in slice 1. | R gains IA. |
@@ -57,14 +59,14 @@ terms and realistic cases. This file gives them.
 | A-12 | PV basis | Slice 1 discounts on the demo curve and says so on the statement. A later step discounts at A-11. A missing rate input rejects the run (D-139 (5)). | Plan risk "PV basis". | Statement wording. |
 | A-13 | Disputes | None, except story S-09. | Keep slice 1 small. | More lifecycle cases. |
 | A-14 | Calendar | USD business days (US_GOV calendar of the demo). | Book uses it [V `ois_trades.jl`]. | Dates move. |
-| A-15 | Bank posting collateral | The CSA is two-way, but slice 1 does not compute a call where the bank must post. It rejects it: "not supported: bank would post". | Keeps slice 1 one-direction; never a silent zero. | G-07 becomes a call. |
+| A-15 | Bank posting collateral | The bank may post (D-141, owner). Slice 1 computes calls in both directions: the bank receives, returns or posts collateral by the rule of section 4. The details (signed R, held and posted pools, delivery or return by sign, one net transfer) are PROPOSED by the main agent. Was: "not supported: bank would post" (retired). | Two-way VM CSA (A-04); the demo has a receiving book and a posting book (S-14, S-15). | Split transfers or other rounding per direction change G-33, G-34. |
 | A-16 | Eligible collateral schedule | USD cash; US Treasuries (UST) in four residual-maturity bands; investment-grade (IG) corporate bonds, one band; EUR, GBP, JPY, CHF cash. | [I] Typical shape of a schedule. | Schedule fixture changes. |
 | A-17 | Haircut (percentage cut from market value) | USD cash 0; UST up to 1 y 0.5%; 1 to 5 y 2%; 5 to 10 y 4%; over 10 y 6%; IG corporate 10%; foreign cash 0 (asset). | [I] Longer and riskier assets get larger cuts. | All mixed cases change. |
 | A-18 | FX haircut (extra cut on cash not in USD) | 8%, ADDED to the asset haircut. | [I] Figure of this size is often seen. Not checked. | G-16, G-17, G-23 change. |
 | A-19 | Concentration limit | IG corporate bonds count for at most 25% of the pool value after haircut, before this limit. The excess counts zero and is listed. | [I] Limits of this kind exist. | G-24 changes. |
 | A-20 | Prices | Mid prices per 100 face, dirty (with accrued interest), as of the valuation date, an input. | [I] Usual valuation basis. | Values change. |
 | A-21 | FX rates on 2026-12-15 (USD for one unit) | EUR 1.0850; GBP 1.2700; JPY 0.0067; CHF missing on purpose (G-21). | Round, realistic levels [I]. | FX cases change. |
-| A-22 | Asset outside the schedule, missing price, missing FX rate | The call is rejected and the asset is named. Never valued at zero, never defaulted. | CLAUDE.md: no silent fallback. | none |
+| A-22 | Asset outside the schedule, missing price, missing FX rate, security with no maturity date | The call is rejected and the asset is named. Never valued at zero, never defaulted. No FX rate is needed for USD (G-40). | CLAUDE.md: no silent fallback. | none |
 | A-23 | Rounding of the pool value | Pool value after haircut, rounded once at the total, to the cent, half-even (D-015). | Project rule D-015. | G-23 changes. |
 | A-24 | Who chooses the asset | The counterparty chooses which eligible asset to deliver. The check only verifies the value after haircut. It does not choose. | [I] Usual: the giver chooses. | Allocation logic needed. |
 | A-25 | Swaption volatility (story S-07) | Normal (Bachelier) volatility 80 bp = 0.0080. | [I] Realistic USD level. | S-07 amounts. |
@@ -74,35 +76,57 @@ thresholds, rate, dispute, who chooses). A-20 and A-21 come from market data fee
 
 ## 4. The call formula (ASSUMED)
 
+The bank may post collateral (D-141, decided by the owner). The two-way details below are PROPOSED by the main agent
+as ASSUMED market practice [I], pending the owner; the real CSA text decides. Specs: 32b (the call), 32d (rejections),
+32e (pool value).
+
 Terms, each defined once:
-- E: exposure. Net PV of the netting set from the bank's side. Positive means the counterparty owes the bank.
+- E: netting set exposure. Net PV of the netting set from the bank's side. Positive means the counterparty owes the
+  bank. A netting set with no included trade has E = 0.
 - T_c, T_b: CSA thresholds of the counterparty and of the bank (both 0, A-05).
 - IA_c, IA_b: independent amounts (both 0, A-08).
-- R: credit support amount, the collateral the bank should hold. Negative means the bank should post.
-- V: collateral value held by the bank, after haircut, in USD (section 4.1). Plain USD cash: V = the balance B.
-- D: the difference. Positive: collateral moves to the bank (delivery amount). Negative: back to the counterparty (return amount).
+- R: credit support amount, signed. Positive: the counterparty must cover the bank (the bank should hold collateral).
+  Negative: the bank must cover the counterparty (the bank should post collateral).
+- V held: value after haircut of the collateral the bank holds (received from the counterparty). V posted: value after
+  haircut of the collateral the bank has posted (held by the counterparty). Both by section 4.1, in USD.
+- B: collateral position, B = V held - V posted.
+- D: the difference, D = R - B. Positive: collateral moves to the bank, paid by the counterparty. Negative: collateral
+  moves to the counterparty, paid by the bank.
 
 Rule:
 1. R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b).
-2. If R < 0: reject, "not supported: bank would post" (A-15). Never a silent zero.
-3. D = R - V.
-4. If |D| < MTA: no call. If |D| = MTA or more: a call. (MTA tested on the unrounded amount.)
-5. D > 0: delivery amount = D rounded UP to 10,000. D < 0: return amount = |D| rounded DOWN to 10,000.
+2. B = V held - V posted. D = R - B.
+3. If D = 0 or |D| < MTA: no call. If |D| = MTA or more: a call. (MTA tested on |D| before rounding, the same in both
+   directions.)
+4. Delivery or return. A DELIVERY when R and D have the same sign: |D| rounded UP to 10,000. Otherwise (R = 0, or R
+   and D of opposite signs) a RETURN: |D| rounded DOWN to 10,000. The four cases:
+   - R > 0, D > 0: the counterparty delivers to the bank.
+   - R >= 0, D < 0: the bank returns held collateral it does not need.
+   - R < 0, D < 0: the bank delivers (posts) to the counterparty.
+   - R <= 0, D > 0: the counterparty returns collateral the bank over-posted.
+5. If the rounded amount is 0: no call, never a call of 0.
+6. One net transfer. When the bank holds collateral but R is negative, the return of what it holds and the new posting
+   are one delivery by the bank (G-34). Netting the two legs is ASSUMED; the owner may want them split.
+With posted collateral 0 and R >= 0 this is exactly the one-way rule of D-140.
 
 ### 4.1 Value of a collateral pool (ASSUMED)
 
+The same rule values each pool, held and posted, with the same schedule (ASSUMED symmetric, D-141, PROPOSED).
 V = sum over assets of market value x (1 - asset haircut - FX haircut) x FX rate, with:
-market value = cash amount, or face x price / 100; FX haircut 0 for USD; FX rate = USD for one unit (1 for USD).
+market value = cash amount, or face x price / 100; FX haircut 0 for USD; FX rate = USD for one unit. For USD itself
+the rate is 1 by definition: it is not read and not needed, and a USD row in the rate table is ignored (G-40).
 Then the concentration limit (A-19) removes the excess, and the total is rounded once (A-23).
-Any asset outside the schedule, missing price or missing FX rate rejects the call and names the asset (A-22).
+Any asset outside the schedule, a missing price, a missing FX rate for a foreign currency, or a security with no
+maturity date rejects the call and names the asset (A-22, G-41).
 Substitution: the counterparty swaps one asset for another. The check verifies that V after the swap still covers R
 (the call is recomputed; it does not change if V does not change).
 
-Open points to confirm against the real CSA (also in section 9):
-- MTA on the net amount D, or per direction? Same MTA for delivery and return?
-- Is MTA tested before or after rounding? Does rounding apply to the return amount too?
-- A full return that rounding cuts (G-12 leaves 4,567.89 held): is it allowed?
-- Haircuts added or multiplied (A-18)? Concentration limit measured on which base (A-19)?
+Points the owner answered for tests (D-140, section 9), still to confirm against the real CSA:
+- MTA on the net amount D, the same for both directions; tested before rounding; a return rounds down.
+- A full return that rounding cuts (G-12 leaves 4,567.89 held) is allowed.
+- Haircuts are added; the concentration limit is measured on the pool value before the limit.
+Still open (D-141, PROPOSED): one net transfer or two legs (G-34); the same schedule for posted collateral; whether an
+empty netting set needs its own outcome.
 
 ## 5. Golden cases (exact, Decimal, cents)
 
@@ -115,18 +139,18 @@ Defaults: T = 0, IA = 0, MTA 500,000.00, rounding 10,000.00. Amounts in USD. Col
 | G-03 | 500,000.01 | 0.00 | | delivery 510,000.00 | just above, round up |
 | G-04 | 3,456,789.12 | 1,000,000.00 | | delivery 2,460,000.00 | delivery rounds up |
 | G-05 | 2,000,000.00 | 3,456,789.12 | | return 1,450,000.00 | return rounds down |
-| G-06 | 0.00 | 2,500,000.00 | | return 2,500,000.00 | zero exposure, full return |
-| G-07 | -750,000.00 | 0.00 | | REJECT "not supported: bank would post" (R -750,000.00) | negative exposure |
+| G-06 | 0.00 | 2,500,000.00 | | return 2,500,000.00 | zero netting set exposure, full return |
+| G-07 | -750,000.00 | 0.00 | | delivery 750,000.00, payer bank (R -750,000.00, D -750,000.00; D-141: the bank may post. Was: REJECT "bank would post") | negative netting set exposure |
 | G-08 | 4,200,000.00 | 4,200,000.00 | | no call (D 0.00) | collateral exactly right |
 | G-09 | 1,000,000.00 | 1,499,999.99 | | no call (D -499,999.99) | return below MTA |
-| G-10 | 987,654,321.09 | 950,000,000.00 | | delivery 37,660,000.00 | large exposure |
-| G-11 | 3,250,000.50 | 1,500,000.00 | T_c 1,000,000.00 | delivery 760,000.00 | threshold (outside slice-1 terms; formula test) |
+| G-10 | 987,654,321.09 | 950,000,000.00 | | delivery 37,660,000.00 | large netting set exposure |
+| G-11 | 3,250,000.50 | 1,500,000.00 | T_c 1,000,000.00 | delivery 760,000.00 | CSA threshold of the counterparty (outside slice-1 terms; formula test) |
 | G-12 | 0.00 | 1,234,567.89 | | return 1,230,000.00; 4,567.89 stays held | rounding cuts a full return |
-| G-25 | -100,000.00 | 0.00 | | no call (R -100,000.00, D -100,000.00 below MTA) | negative R rejects only when a call would be made |
+| G-25 | -100,000.00 | 0.00 | | no call (R -100,000.00, D -100,000.00 below MTA) | below the MTA on the bank side: no call by the MTA rule (no special case since D-141) |
 | G-26 | 0.00 | 1,234.00 | MTA 0.00 | no call (return rounds down to 0.00; never a call of 0) | amount rounding to zero |
 | G-27 | 1,000,000.00 | 0.00 | rounding unit missing, or 0.00 | REJECT, names "rounding_unit" (missing_term or invalid_term) | rounding unit missing or not above zero |
 | G-28 | 1,000,000.00 | USD cash 1,000,000; T_c 250,000.00, T_b 500,000.00, IA_c 5,000,000.00, IA_b 3,000,000.00 | 1,000,000.00 (R 4,250,000.00) | delivery 3,250,000.00 | ASSUMED: all four CSA amounts nonzero, both sides of R (drop any one and the call changes) |
-| G-29 | -2,000,000.00 | none; T_c 500,000.00, IA_c 5,000,000.00 | 0.00 (R 500,000.00) | delivery 500,000.00 (= MTA) | ASSUMED: negative exposure, the counterparty side carries R |
+| G-29 | -2,000,000.00 | none; T_c 500,000.00, IA_c 5,000,000.00 | 0.00 (R 500,000.00) | delivery 500,000.00 (= MTA) | ASSUMED: negative netting set exposure, the counterparty side carries R |
 | G-30 | 1,506,415.41 | JPY cash 50,001,250 twice (308,207.705 each) | 616,415.41 (per line rounding: 616,415.40) | delivery 890,000.00 (per line rounding: 900,000.00) | ASSUMED: the total is rounded once, not each line |
 | G-31 | 2,975,000.00 | EUR cash 2,000,000 with haircut 1% (EUR cash line), FX haircut 8% | 1,974,700.00 (multiplied: 1,976,436.00) | delivery 1,010,000.00 (multiplied: 1,000,000.00) | ASSUMED: haircuts added (9%), not multiplied (8.92%) |
 
@@ -135,13 +159,45 @@ belong with G-25 to G-27 until the owner confirms them). Their values were deriv
 script `/tmp/vc_scratch/new_golden.jl` (plain rational arithmetic, no package code), which prints the same R, D, V and
 amounts.
 
-Decision trail: G-01 to G-24 follow D-140 (which accepted Q-01 to Q-09 only). G-25 to G-27 are PROPOSED rulings of
-the main agent, added on 2026-12-18 with the audit fixes of specs 32b and 32d, that refine D-140 Q-01: a negative
-requirement with |D| below the MTA is "no call", not "bank would post" (R < 0 rejects only when |D| >= MTA and the
-rounded amount is above zero); an amount that rounds to 0 is no call; a rounding unit that is missing or not above zero
-rejects naming it. They are PENDING the owner's confirmation (open question in spec 32d). Reproduced, with G-01 to
-G-12 unchanged under the amended rule, by
+Decision trail: G-01 to G-24 follow D-140 (which accepted Q-01 to Q-09 only), except G-07, which changed under D-141.
+The owner decided that the bank may post (D-141): the rejection "bank would post" is retired and G-07 becomes a
+delivery by the bank. G-25 to G-27 are
+PROPOSED rulings of the main agent, added on 2026-12-18 with the audit fixes of specs 32b and 32d: an amount that rounds
+to 0 is no call; a rounding unit that is missing or not above zero rejects naming it; G-25 is now plain no call by the MTA
+rule. They are PENDING the owner's confirmation (open question in spec 32d). The first reproduction, before D-141, was
 `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_amended.jl` (integer cents, no floating point).
+
+Two-way rule (D-141, PROPOSED by the main agent as ASSUMED market practice [I], pending the owner; the real CSA text
+decides; specs 32b, 32e): B = V held - V posted, each pool valued by section 4.1 with the same schedule (ASSUMED
+symmetric); D = R - B; D > 0 the counterparty pays, D < 0 the bank pays; a DELIVERY (rounded up) when D and R have the
+same sign, otherwise a RETURN (rounded down); MTA on |D| before rounding; a rounded amount of 0 is no call. With posted
+collateral 0 and R >= 0 this is the one-way rule above. G-01 to G-31 recomputed under it with posted collateral empty
+are identical to the tables above except G-07 (a delivery by the bank); among the others the payer is the counterparty
+for every delivery and the bank for every return. Reproduced, with G-32 to G-39, by `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_two_way.jl`
+(Rational{BigInt} values, BigInt cents, no floating point; G-20 to G-22 are lookups and are not recomputed there).
+
+| Id | E | Held (V held) | Posted (V posted) | Other | Expected | Tests |
+|---|---|---|---|---|---|---|
+| G-32 | -2,456,789.12 | none (0.00) | none (0.00) | | delivery 2,460,000.00, payer bank (R -2,456,789.12, D -2,456,789.12) | bank posts, rounded up |
+| G-33 | -1,000,000.00 | none (0.00) | USD cash 3,000,000 (3,000,000.00) | | return 2,000,000.00, payer counterparty (B -3,000,000.00, D 2,000,000.00) | counterparty returns over-posted collateral, rounded down |
+| G-34 | -1,500,000.00 | USD cash 4,000,000 (4,000,000.00) | none (0.00) | | delivery 5,500,000.00, payer bank (D -5,500,000.00) | one net transfer: the bank returns its held 4,000,000.00 AND posts 1,500,000.00 as a single delivery of 5,500,000.00 rounded up; netting the two legs is ASSUMED (open question in 32b: the owner may want them split) |
+| G-35 | -3,000,000.00 | UST 1-5 y face 1,000,000 at 98.50 (965,300.00) | EUR cash 2,000,000 (1,996,400.00); UST 5-10 y face 1,000,000 at 101.25 (972,000.00); total 2,968,400.00 | | delivery 1,000,000.00, payer bank (B -2,003,100.00, D -996,900.00) | both pools with haircuts, foreign cash and FX haircut on the posted side |
+| G-36 | -2,000,000.00 | none (0.00) | USD cash 1,600,000 (1,600,000.00) | | no call (D -400,000.00 below MTA) | below MTA on the bank side |
+| G-37 | -3,123,456.78 | none | none | T_b 1,000,000.00, IA_b 500,000.00, IA_c 200,000.00 | delivery 2,630,000.00, payer bank (R -2,623,456.78) | bank-side threshold and independent amount with R < 0 |
+| G-38 | 1,000,000.00 | none (0.00) | version absent | | REJECT missing_input "collateral_inventory_posted" | absent posted inventory is never zero |
+| G-39 | 1,000,000.00 | none (0.00) | empty version (0.00) | | delivery 1,000,000.00, payer counterparty | empty posted inventory is a real zero |
+
+G-32 to G-39 are PROPOSED (D-141 two-way rule), pending the owner like G-25 to G-31.
+
+Two more input cases (PROPOSED, pending the owner). Valuation date 2026-12-15, base currency USD, schedule A-16 and
+A-17. Reproduced by `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_g40_g41.jl`, which also does the FX lookup and
+the match to a maturity band (Rational{BigInt}, no floating point; residual maturity counted ACT/365F, away from band
+edges). The script also re-runs G-16 and G-21 as controls: both give the results in the table below.
+
+| Id | E | Held | Other | Expected | Tests |
+|---|---|---|---|---|---|
+| G-40 | 1,000,000.00 | USD cash 400,000 (400,000.00) | FX table has EUR 1.0850 and no USD row | delivery 600,000.00, payer counterparty (D 600,000.00). The same with a USD row of 1.2000: the row is ignored | USD needs no FX rate: its rate is 1 by definition, never read |
+| G-41 | 1,000,000.00 | UST face 1,000,000 at 99.00, asset_ref "UST-NOMAT", no maturity date | | REJECT missing_input "maturity_date.UST-NOMAT" (with a maturity of 2029-12-15: band 1-5 y, V 970,200.00, no call) | a security with no maturity date cannot be matched to a band; never ineligible by default, never valued |
 
 Collateral mixes. Prices per 100 face; FX on 2026-12-15 (A-21). V is computed by the rule of section 4.1.
 
@@ -163,9 +219,11 @@ Collateral mixes. Prices per 100 face; FX on 2026-12-15 (A-21). V is computed by
 ## 6. End-to-end stories on the demo book
 
 Book: `demo_book(n)` with seed 1, market `demo_market(2026-12-15)`, terms A-01 to A-25. Amounts are produced by one run,
-reviewed by the owner, then pinned. If the book's net PV is negative, A-15 rejects S-01 (see Q-01).
+reviewed by the owner, then pinned. The bank may post (D-141): a negative net PV gives a call paid by the bank, not a
+rejection. S-01 to S-13 run on either book of S-14 and S-15.
 
-- S-01 Day one. A new netting set, no collateral held. Expected: one delivery call, or a rejection by A-15. First call.
+- S-01 Day one. A new netting set, no collateral held or posted. Expected: one delivery call: by the counterparty on
+  the receiving book (S-14), by the bank on the posting book (S-15). First call.
 - S-02 Rates up 25 bp, parallel, on all curve nodes. Trades unchanged. A pay_fixed trade gains when rates rise [V
   `ois.jl:14,183`]. The book's net change is NOT known: receive_fixed notional is larger (section 2), which suggests a
   loss [I], but maturities weigh in. Pinned by the run. Expected: a call or a return of the sign the run shows.
@@ -191,6 +249,18 @@ reviewed by the owner, then pinned. If the book's net PV is negative, A-15 rejec
 - S-13 Downgrade. An IG corporate bond becomes ineligible from a future effective date (recorded today). Expected:
   today's call unchanged; from the effective date the bond is rejected and listed, and the call excludes it; replay
   at the old known_at gives the old result (bitemporal).
+- S-14 The bank receives collateral (D-141). The book is the demo book with every trade's direction turned round, so
+  its net PV from the bank's side is +167,765,035.37 for n = 1000 (the mirror of S-15). The counterparty owes the bank
+  and delivers collateral to it. Day one, with no collateral held: a delivery by the counterparty of 167,770,000.00
+  (R rounded up to 10,000). The mirror is a demo construction, ASSUMED: it is not a second real portfolio. The owner may
+  prefer a separately generated book with its own counterparty and agreement (open question in spec 32b).
+- S-15 The bank posts collateral (D-141). The book is the demo book as priced, from the holder's (the bank's) side:
+  net PV -167,765,035.37 for n = 1000. The bank owes the counterparty and posts collateral to it. Day one, with no
+  collateral posted: a delivery by the bank of 167,770,000.00 (|R| rounded up to 10,000). Later days: when the bank
+  has posted too much, the counterparty returns the excess (as G-33).
+The day-one amounts of S-14 and S-15 follow from the reported net PV by the rule of section 4 (T = 0, IA = 0, nothing
+held or posted), checked by `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_two_way.jl`; the net PV itself is
+pinned by the run, then the owner reviews it.
 
 ## 7. Data to create (fixtures; names only)
 
@@ -201,8 +271,11 @@ All are bitemporal input series (spec 01): each version has an effective date an
 - `haircut_schedule.<agreement>`: asset haircut per class and band, FX haircut, concentration limits.
 - `collateral_prices.<date>`: mid dirty prices per security.
 - `fx_rates.<date>`: USD per unit, per currency.
-- `collateral_inventory.<agreement>`: balance by asset (cash per currency, securities by face).
-- `golden_cases_vm.<version>`: G-01 to G-24, inputs and expected results.
+- `collateral_inventory.<agreement>`: collateral held by the bank, by asset (cash per currency, securities by face,
+  each with its form and, for a security, its maturity date).
+- `collateral_inventory_posted.<agreement>`: collateral posted by the bank, same shape (D-141). An absent version is a
+  rejection; an empty version is zero.
+- `golden_cases_vm.<version>`: G-01 to G-41, inputs and expected results.
 New acceptance tests for slice 1: pool value equals the sum of section 4.1 by hand; an ineligible asset, missing
 price or missing FX rate rejects and names the asset; a substitution with equal value leaves the call unchanged.
 
@@ -221,11 +294,11 @@ than USD, wrong-way risk, collateral choice optimisation.
 ## 9. Assumptions confirmed by the owner (D-140, 2026-12-18: "Question recommendations accepted")
 
 The recommended answer below is the accepted one. These stay ASSUMED terms until the real CSA and market data feeds
-arrive (Q-08). Q-01 is accepted as written: keep A-15 (reject), and the owner chooses the counterparty side or posting
-by the bank after the first run.
+arrive (Q-08). Q-01 was later answered by the owner (D-141): the bank may post.
 
-- Q-01 If the demo book's net PV is negative, A-15 rejects. [Keep A-15 and choose the counterparty's side so E is
-  positive, or allow the bank to post in slice 1; owner chooses after the first run.]
+- Q-01 If the demo book's net PV is negative, what happens? [D-140: keep A-15 (reject) and decide after the first run.
+  ANSWERED by the owner, D-141: the bank may post; the demo has two books, one where the bank receives collateral and
+  one where it posts (S-14, S-15). The two-way details (section 4) are PROPOSED by the main agent, pending the owner.]
 - Q-02 MTA on the net amount, same for both directions? [Yes.]
 - Q-03 MTA tested before rounding? [Yes.]
 - Q-04 Return rounded down even when it leaves a small balance (G-12)? [Yes, until the CSA says otherwise.]

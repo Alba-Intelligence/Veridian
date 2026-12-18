@@ -1,0 +1,168 @@
+-- allium: 3
+-- 32e-collateral-pool-valuation.allium
+
+-- Scope: the value after haircut of one collateral pool of an agreement on a
+--   valuation date (scenarios section 4.1): the lines, haircuts, FX haircut,
+--   FX rate, concentration limit and the one rounding at the total. Used for
+--   both pools of D-141: collateral held by the bank and collateral posted
+--   by the bank, valued by the SAME rules and the same schedule (ASSUMED
+--   symmetric schedule, PROPOSED by the main agent pending the owner; the
+--   real CSA text decides; open question in 32).
+--   Part of 32b, split off by size (D-101); it uses only 32, so 32b and 32d
+--   use it without a circular use.
+-- Excludes: the margin call (32b), the rejections (32d), the schedule and the
+--   inventories as data (32).
+-- Dependencies: 32. Used by 32b, 32d.
+--
+-- ASSUMED (D-139, D-140): no haircut, FX haircut, limit, price or FX rate is
+--   in this file; they are ASSUMED (A-16 to A-21) and live in fixtures.
+-- The rule (section 4.1): V = sum over lines of market value x (1 - haircut
+--   - FX haircut) x FX rate (haircuts ADDED, Q-05), less the concentration
+--   excess measured against the pool value before the limit (Q-06), rounded
+--   ONCE at the total to the minor unit of the base currency, half-even. The
+--   rounding is an ASSUMED term (A-23, Q-09; D-139, D-140), not the hashing
+--   rounding (D-004). Stated below as derived values of PoolValuation, so the
+--   formula is the definition, not a check after the fact.
+--
+-- Golden cases: PoolLine.value_after_haircut, PoolValuation.pool_value: G-13
+--   to G-19, G-23, G-24, G-30, G-31, G-35 (both pools). FX: G-16, G-17,
+--   G-23, G-35 (foreign cash on the posted side); base-currency line with no
+--   FX row: G-40. Concentration: G-24 (excess 425,000.00), G-15 (no
+--   excess). Rounded once: G-23, G-30. Security with no maturity date: G-41
+--   (rejected by 32d).
+--
+-- Vocabulary (vocabulary.md "Collateral management" and 32, unless NEW):
+--   pool value (V): collateral of one pool after haircuts, in the base
+--     currency, rounded once at the total.
+--   pool value before the limit: exact sum of the lines' values after
+--     haircut, before the concentration limit and rounding. NEW.
+--   concentration excess: a concentration group's value above its cap; it
+--     counts zero and is listed (A-19). NEW.
+--   market value: cash amount, or face x price / 100 (A-20).
+--   FX rate: units of the base currency for one unit of the line's currency
+--     (A-21); 1 for the base currency.
+
+use "./32-collateral-agreements.allium" as agr
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- One asset of a pool, one line per holding of the inventory. holding_form
+-- and maturity_date are the holding's own (32 CollateralHolding). Haircut and
+-- concentration group come from the one eligible collateral line covering
+-- it (32), never a default; eligible_line is absent when no line covers it,
+-- and cannot be found for a security with no maturity date. price is per 100
+-- face, absent for cash. FX haircut 0 in the base currency.
+-- Base currency: for a line in the pool's base currency the FX rate is NOT
+-- read and NOT required; it is 1 by definition, not a default for a missing
+-- input, and a rate row for the base currency is ignored (G-40). fx_rate is
+-- read only for a foreign line and is absent when no rate is found (G-21).
+value PoolLine {
+    asset_ref: String
+    description: String
+    holding_form: agr/CollateralForm
+    maturity_date: Timestamp?
+    eligible_line: agr/EligibleCollateralLine?
+    currency: String
+    base_currency: String
+    quantity: Decimal
+    price: Decimal?
+    fx_haircut: Decimal
+    fx_rate: Decimal?
+
+    in_base_currency: currency = base_currency
+    -- A security needs its maturity date to be matched to a band (G-41).
+    maturity_known: holding_form = cash or maturity_date != null
+    -- The formal gate on a line's inputs (32d names each failure).
+    is_complete: maturity_known
+        and eligible_line != null
+        and (eligible_line.form = cash or price != null)
+        and (in_base_currency or fx_rate != null)
+    form: eligible_line.form
+    haircut: eligible_line.haircut
+    concentration_group: eligible_line.concentration_group
+    rate: if in_base_currency: 1 else: fx_rate
+    market_value: if form = cash: quantity else: quantity * price / 100
+    -- Haircuts added, not multiplied (A-18, Q-05). Exact, not rounded.
+    value_after_haircut: market_value * (1 - haircut - fx_haircut) * rate
+}
+
+-- The cap of one concentration group (A-19, Q-06), listed on the result.
+value ConcentrationCheck {
+    concentration_group: String
+    max_share: Decimal
+    group_value: Decimal
+    cap: Decimal
+    excess: Decimal
+}
+
+-- One pool, held or posted. The totals are absent unless every line is
+-- complete: nothing is summed over an incomplete line.
+value PoolValuation {
+    base_currency: String
+    lines: List<PoolLine>
+    concentration_checks: List<ConcentrationCheck>
+
+    is_complete: lines.all(l => l.is_complete)
+    value_before_limit: if is_complete: total(lines, l => l.value_after_haircut) else: null
+    concentration_excess: if is_complete: total(concentration_checks, c => c.excess) else: null
+    pool_value: if is_complete: round_half_even_to_minor_unit(value_before_limit - concentration_excess, base_currency) else: null
+
+    -- Each check is the cap of its group against the pool value before the
+    -- limit; the FX haircut applies only to foreign cash; a line's form is
+    -- the form its holding states.
+    follows_section_4_1: concentration_checks.all(c =>
+            c.group_value = group_total(lines, c.concentration_group)
+                and c.cap = c.max_share * value_before_limit
+                and c.excess = (if c.group_value > c.cap: c.group_value - c.cap else: 0))
+        and lines.all(l =>
+            (l.in_base_currency implies l.fx_haircut = 0)
+                and (l.form = security implies l.fx_haircut = 0)
+                and l.form = l.holding_form
+                and l.base_currency = base_currency)
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract CollateralPoolValuation {
+    -- Absent when the inventory version of that side, or the schedule
+    -- version, is absent; otherwise one line per holding, complete or not.
+    held_pool_of: (agreement: agr/CollateralAgreement, valuation_date: Timestamp, known_at: Timestamp) -> PoolValuation?
+    posted_pool_of: (agreement: agr/CollateralAgreement, valuation_date: Timestamp, known_at: Timestamp) -> PoolValuation?
+
+    @invariant SameRulesBothSides
+        -- held_pool_of reads 32 collateral_inventory_at, posted_pool_of reads
+        -- collateral_inventory_posted_at; both use the agreement's one
+        -- eligible collateral schedule and every rule of this file (D-141,
+        -- ASSUMED symmetric schedule). An empty inventory gives a pool with
+        -- no lines and value 0; an absent one gives no pool (32d).
+
+    @invariant LineInputs
+        -- A line's price is the mid dirty price per 100 face at the
+        -- valuation date (A-20); a foreign line's FX rate is at the valuation
+        -- date (A-21), a base-currency line has none (PoolLine);
+        -- its eligible line is the one covering it (32
+        -- OnlyScheduledAssetsCount); its FX haircut is the schedule's for
+        -- cash not in the base currency, else 0. Securities not in the base
+        -- currency are out of slice 1 (scenarios section 8): no line covers
+        -- them.
+
+    @invariant OneCheckPerLimit
+        -- One concentration check per concentration limit of the schedule,
+        -- in each pool separately.
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+-- total(c, f): exact decimal sum of f over c. group_total(lines, group): the
+--   exact sum of value_after_haircut of the lines of that group.
+-- round_half_even_to_minor_unit(x, currency): half-even to the minor unit of
+--   the currency (the cent for USD), A-23.
+-- held_pool_of, posted_pool_of: from 32 (inventory of the side, schedule,
+--   eligible_line_for), with prices and FX rates as input series (no FX
+--   market object yet, plan section 2).

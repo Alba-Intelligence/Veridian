@@ -1,47 +1,61 @@
 # Rejections of the variation margin check (32d): every gate is named, nothing
 # is defaulted, every problem is listed together, and a rejected result has no
-# amount. Tags name the 32d rule or invariant each test reproduces.
+# amount and no payer. Tags name the 32d rule or invariant each test reproduces.
 
-# One margin call on the demo inputs, with any input replaced by a keyword.
+# One margin call on the demo inputs, with any input replaced by a keyword. inventory
+# is the held side, posted the posted side (nothing: an absent version; the default is
+# an empty version, a real zero).
 function vm(;
         exposure = dec("1000000.00"), terms = usd_terms(),
         schedule = demo_schedule(),
         membership = NettingSetMembership(trade_ids = Set(["T-1"])),
         holdings = [cash_holding("USD-CASH", "USD", "1000000.00")],
         inventory = CollateralInventory(holdings = holdings),
+        posted = EMPTY_POSTED,
         prices = Dict{String, Decimal}(), fx = DEMO_FX,
         valuation_date = VALUATION_DATE, business_day = us_gov_business_day,
         trade_references = demo_trade_refs()
     )
     return call_margin(
         exposure, terms, schedule, membership, inventory, prices, fx, valuation_date;
-        business_day = business_day, trade_references = trade_references
+        inventory_posted = posted, business_day = business_day, trade_references = trade_references
     )
 end
 
 rejected_items(res) = Set(res.rejections)
 
-@testset "RejectionItem: the asset reasons carry the asset, the others do not" begin
-    # spec: 32d RejectionReason, 32b RejectionItem (asset_ref present for the three asset reasons)
+@testset "RejectionItem: the asset reasons and the maturity item carry the asset" begin
+    # spec: 32d RejectionReason, 32b RejectionItem (asset_ref present for the three asset reasons
+    #       and for the maturity_date item)
     @test RejectionItem(:missing_term, "rounding_unit").asset_ref === nothing
     @test RejectionItem(:missing_price, "missing price for UST F", "UST-F").asset_ref == "UST-F"
+    @test RejectionItem(:missing_input, "maturity_date.UST-X", "UST-X").asset_ref == "UST-X"
     @test_throws ArgumentError RejectionItem(:missing_price, "missing price for UST F")
+    @test_throws ArgumentError RejectionItem(:missing_input, "maturity_date.UST-X")
     @test_throws ArgumentError RejectionItem(:missing_term, "rounding_unit", "UST-F")
+    @test_throws ArgumentError RejectionItem(:missing_input, "collateral_inventory", "UST-F")
     @test_throws ArgumentError RejectionItem(:not_a_reason, "x")
 end
 
-@testset "a missing CSA terms version is named; the pool is still computed" begin
-    # spec: 32 InputRejectionsNameEveryTerm (terms = null names csa_terms); 32b:164-166
-    # (the pool is absent only when the inventory or the schedule is absent)
+@testset "bank_would_post is retired: no such reason (D-141)" begin
+    # spec: 32d (bank_would_post retired; the bank may post, the call is computed by 32b)
+    @test !(:bank_would_post in VeridianCollateral.REJECTION_REASONS)
+    @test_throws ArgumentError RejectionItem(:bank_would_post, "R = -750000.00")
+end
+
+@testset "a missing CSA terms version is named; the pools are still computed" begin
+    # spec: 32 InputRejectionsNameEveryTerm (terms = null names csa_terms); 32b (the pools are
+    # absent only when an inventory or the schedule is absent)
     res = vm(terms = nothing)
     @test res.outcome == :rejected
     @test rejected_items(res) == Set([RejectionItem(:missing_term, "csa_terms")])
-    @test res.pool !== nothing
+    @test res.pool_held !== nothing
+    @test res.pool_posted !== nothing
     @test res.amount === nothing
 end
 
 @testset "a missing CSA terms version still lists the pool problems (H4)" begin
-    # spec: 32b:164-166, 32d InputRejectionsListedInFull (pool problems that need no base currency)
+    # spec: 32d InputRejectionsListedInFull (pool problems that need no base currency)
     res = vm(
         terms = nothing, holdings = [
             security_holding("UST-F", "UST F", "US Treasury", "1000000.00", MAT_UST_1_5Y),
@@ -70,7 +84,7 @@ end
             RejectionItem(:missing_price, "missing price for UST F", "UST-F"),
         ]
     )
-    @test res.pool !== nothing
+    @test res.pool_held !== nothing
 end
 
 @testset "a missing eligible collateral schedule version is named" begin
@@ -78,7 +92,8 @@ end
     res = vm(schedule = nothing)
     @test res.outcome == :rejected
     @test rejected_items(res) == Set([RejectionItem(:missing_term, "eligible_collateral_schedule")])
-    @test res.pool === nothing
+    @test res.pool_held === nothing
+    @test res.pool_posted === nothing
 end
 
 @testset "every absent CSA term is named by its field" begin
@@ -153,12 +168,89 @@ end
     @test rejected_items(res) == Set([RejectionItem(:missing_input, "netting_set_exposure")])
 end
 
-@testset "an absent inventory is never zero collateral" begin
+@testset "an absent held inventory is never zero collateral" begin
     # spec: 32d AbsentInventoryNeverZero
     res = vm(inventory = nothing)
     @test res.outcome == :rejected
-    @test res.pool === nothing
+    @test res.pool_held === nothing
+    @test res.pool_posted !== nothing
+    @test res.collateral_position === nothing
     @test rejected_items(res) == Set([RejectionItem(:missing_input, "collateral_inventory")])
+end
+
+@testset "an absent posted inventory is never zero collateral (G-38)" begin
+    # spec: 32d AbsentInventoryNeverZero (posted side), MissingInputsNamed
+    res = vm(posted = nothing)
+    @test res.outcome == :rejected
+    @test res.pool_posted === nothing
+    @test res.pool_held !== nothing
+    @test res.collateral_position === nothing
+    @test res.payer === nothing
+    @test res.amount === nothing
+    @test rejected_items(res) == Set([RejectionItem(:missing_input, "collateral_inventory_posted")])
+end
+
+@testset "an empty posted inventory is a real zero (G-39)" begin
+    # spec: 32d AbsentInventoryNeverZero (an empty inventory is a real zero), 32b CollateralPositionFormula
+    res = vm(exposure = dec("1000000.00"), posted = EMPTY_POSTED)
+    @test res.pool_posted.pool_value == 0
+    @test res.collateral_position == dec("1000000.00")
+    @test isempty(res.rejections)
+end
+
+@testset "posted-side problems are listed with the same names as held-side ones" begin
+    # spec: 32d LineRejectionsNameTheAsset (both pools, the same test written once per pool)
+    res = vm(
+        posted = CollateralInventory(
+            holdings = [
+                security_holding("UST-P", "UST P", "US Treasury", "1000000.00", MAT_UST_1_5Y),
+                security_holding("ACME-P", "ACME common stock", "common stock", "10000.00", MAT_IG),
+            ]
+        ),
+        prices = Dict{String, Decimal}()
+    )
+    @test res.outcome == :rejected
+    @test rejected_items(res) == Set(
+        [
+            RejectionItem(:missing_price, "missing price for UST P", "UST-P"),
+            RejectionItem(:ineligible_asset, "ACME common stock", "ACME-P"),
+        ]
+    )
+end
+
+@testset "a security with no maturity date is rejected naming the item, never ineligible (G-41)" begin
+    # spec: 32d LineRejectionsNameTheAsset (maturity_date item), 32e PoolLine.maturity_known, 32 OnlyScheduledAssetsCount
+    res = vm(
+        holdings = [security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)],
+        prices = Dict("UST-NOMAT" => dec("99.00"))
+    )
+    @test res.outcome == :rejected
+    @test rejected_items(res) == Set([RejectionItem(:missing_input, "maturity_date.UST-NOMAT", "UST-NOMAT")])
+    @test res.pool_held.is_complete == false
+    @test res.amount === nothing
+end
+
+@testset "a holding whose form differs from the line's form is ineligible (OnlyScheduledAssetsCount)" begin
+    # spec: 32 OnlyScheduledAssetsCount (same asset class, same form, same currency); 32 CollateralHolding.form
+    cash_form_ust = CollateralHolding(
+        asset_ref = "UST-X", description = "UST as cash", asset_class = "US Treasury", form = :cash,
+        currency = "USD", quantity = dec("1000000.00"), maturity_date = nothing,
+    )
+    res = vm(holdings = [cash_form_ust])
+    @test rejected_items(res) == Set([RejectionItem(:ineligible_asset, "UST as cash", "UST-X")])
+end
+
+@testset "a base-currency line needs no FX rate, and a rate row for it is ignored (G-40)" begin
+    # spec: 32e BaseCurrencyNeedsNoRate, 32d NoFxRateAskedInBaseCurrency
+    res = vm(exposure = dec("3600000.00"), holdings = [cash_holding("USD-CASH", "USD", "3000000.00")], fx = Dict{String, Decimal}())
+    @test res.outcome == :delivery
+    @test res.amount == dec("600000.00")
+    @test isempty(res.rejections)
+    with_row = vm(
+        exposure = dec("3600000.00"), holdings = [cash_holding("USD-CASH", "USD", "3000000.00")],
+        fx = Dict("USD" => dec("1.2000"))
+    )
+    @test with_row.amount == res.amount
 end
 
 @testset "a missing FX haircut of the schedule is missing_term, named" begin
@@ -213,7 +305,7 @@ end
 end
 
 @testset "a foreign-currency security is covered by no line (M1)" begin
-    # spec: 32b:185-192 (LineInputs: securities not in the base currency are covered by no line)
+    # spec: 32 OnlyScheduledAssetsCount (securities not in the base currency are covered by no line)
     # EUR security: face 1,000,000 at 98.00 = 980,000 EUR, x 1.0850 = 1,063,300.00 USD.
     eur_bond = security_holding("EUR-BOND", "EUR gov bond", "EUR government bond", "1000000.00", MAT_UST_1_5Y; ccy = "EUR")
     @test dec("1000000.00") * dec("98.00") / 100 * DEMO_FX["EUR"] == dec("1063300.00")
@@ -243,8 +335,8 @@ end
     res = vm(terms = usd_terms(base_currency = "XYZ"), holdings = CollateralHolding[])
     @test res.outcome == :rejected
     @test rejected_items(res) == Set([RejectionItem(:invalid_term, "base_currency")])
-    @test res.pool !== nothing
-    @test res.pool.pool_value === nothing
+    @test res.pool_held !== nothing
+    @test res.pool_held.pool_value === nothing
 end
 
 @testset "a holding in a currency without a minor unit is named (M2)" begin
@@ -282,10 +374,12 @@ end
     @test isempty(validate_schedule(demo_schedule()))
 end
 
-@testset "a negative requirement with incomplete inputs lists only the inputs (open question 32d)" begin
-    # spec: 32d RejectBankWouldPost (requires input_rejections count = 0), open question (R from complete inputs only)
+@testset "incomplete inputs with a negative requirement list only the inputs" begin
+    # spec: 32b ComputeVariationMargin (the arithmetic runs only on complete inputs; R and D are
+    #       not computed for a rejected result)
     res = vm(exposure = dec("-750000.00"), membership = nothing)
     @test rejected_items(res) == Set([RejectionItem(:missing_input, "netting_set_membership")])
+    @test res.difference === nothing
 end
 
 @testset "a member trade without its references is a named missing input" begin
@@ -296,10 +390,11 @@ end
     @test res.outcome == :rejected
 end
 
-@testset "a rejected result has no amount and names what is behind it" begin
+@testset "a rejected result has no amount and no payer, and names what is behind it" begin
     # spec: 32d RejectionsNameTheItem, ComputedResultHasCompleteInputs
     res = vm(membership = nothing)
     @test res.amount === nothing
+    @test res.payer === nothing
     @test !isempty(res.rejections)
     @test all(i -> !isempty(i.item), res.rejections)
 end
@@ -308,6 +403,7 @@ end
     # spec: 32d RejectionsNameTheItem (a computed result has none)
     res = vm(exposure = dec("3600000.00"), holdings = [cash_holding("USD-CASH", "USD", "3000000.00")])
     @test res.outcome == :delivery
+    @test res.payer == :counterparty
     @test isempty(res.rejections)
 end
 
@@ -334,7 +430,8 @@ end
 end
 
 @testset "a computed result carries the identities and the fields of 32b (M5)" begin
-    # spec: 32b VariationMarginResult (agreement, valuation_date, known_at, recorded_at, terms, schedule, membership, inventory)
+    # spec: 32b VariationMarginResult (agreement, valuation_date, known_at, recorded_at, terms,
+    #       schedule, membership, inventory_held, inventory_posted, pool_held, pool_posted)
     res = vm(exposure = dec("3600000.00"), holdings = [cash_holding("USD-CASH", "USD", "3000000.00")])
     @test res.agreement_ref == AGREEMENT_REF
     @test res.valuation_date == VALUATION_DATE
@@ -343,6 +440,9 @@ end
     @test res.terms !== nothing
     @test res.schedule !== nothing
     @test res.membership !== nothing
-    @test res.inventory !== nothing
+    @test res.inventory_held !== nothing
+    @test res.inventory_posted !== nothing
+    @test res.pool_held !== nothing
+    @test res.pool_posted !== nothing
     @test res.excluded_trades == ExcludedTrade[]
 end

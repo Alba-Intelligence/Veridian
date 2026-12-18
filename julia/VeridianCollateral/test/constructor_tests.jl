@@ -57,8 +57,23 @@ end
 @testset "CollateralHolding refuses a Float64 quantity (H3)" begin
     # spec: 32 CollateralHolding (quantity is a Decimal)
     @test_throws ArgumentError CollateralHolding(
-        asset_ref = "x", description = "x", asset_class = "cash", currency = "USD", quantity = 1.0
+        asset_ref = "x", description = "x", asset_class = "cash", form = :cash, currency = "USD", quantity = 1.0
     )
-    h = CollateralHolding(asset_ref = "x", description = "x", asset_class = "cash", currency = "USD", quantity = 1)
+    h = CollateralHolding(
+        asset_ref = "x", description = "x", asset_class = "cash", form = :cash, currency = "USD", quantity = 1
+    )
     @test h.quantity == 1
+end
+
+@testset "CollateralHolding requires its form: never taken as cash by default (D-141, 32 CollateralHolding)" begin
+    # spec: 32 CollateralHolding (form is required; never taken as cash by default)
+    @test_throws UndefKeywordError CollateralHolding(
+        asset_ref = "x", description = "x", asset_class = "cash", currency = "USD", quantity = 1
+    )
+    @test_throws ArgumentError CollateralHolding(
+        asset_ref = "x", description = "x", asset_class = "cash", form = :bond, currency = "USD", quantity = 1
+    )
+    @test CollateralHolding(
+        asset_ref = "x", description = "x", asset_class = "cash", form = :security, currency = "USD", quantity = 1
+    ).form == :security
 end

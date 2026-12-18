@@ -1,19 +1,28 @@
-# The golden cases G-01 to G-27 of docs/design/collateral-scenarios.md section 5,
-# copied as data. Defaults (section 5): T = 0, IA = 0, MTA 500,000.00, rounding
-# unit 10,000.00, FX rates of A-21. Each expected value is the note's, exact.
+# The golden cases G-01 to G-41 of docs/design/collateral-scenarios.md section 5 and
+# section 6 (S-14, S-15 are checked by the scenario fixtures), copied as data.
+# Defaults (section 5): T = 0, IA = 0, MTA 500,000.00, rounding unit 10,000.00,
+# FX rates of A-21. Each expected value is the note's, exact.
 # Fields not given in the note are nothing (not checked): V (pool value), R, D
-# (difference), excess, amount. A rejected case lists every rejection in full
-# (32d InputRejectionsListedInFull).
+# (difference), excess, amount, B (collateral position), payer. A rejected case
+# lists every rejection in full (32d InputRejectionsListedInFull).
+# pool_value is the HELD pool value V held; posted_value the POSTED pool value V
+# posted (nothing: 0 when the posted inventory is empty). posted_absent marks a
+# posted inventory version that is absent (G-38).
 
 struct GoldenCase
     id::String
     exposure::Union{Nothing, Decimal}
     terms::NamedTuple
     holdings::Vector{CollateralHolding}
+    posted::Vector{CollateralHolding}
+    posted_absent::Bool
     prices::Dict{String, Decimal}
     outcome::Symbol
     amount::Union{Nothing, Decimal}
     pool_value::Union{Nothing, Decimal}
+    posted_value::Union{Nothing, Decimal}
+    position::Union{Nothing, Decimal}
+    payer::Union{Nothing, Symbol}
     excess::Union{Nothing, Decimal}
     credit_support::Union{Nothing, Decimal}
     difference::Union{Nothing, Decimal}
@@ -24,15 +33,20 @@ end
 
 function gcase(;
         id, exposure, terms = NamedTuple(), holdings = CollateralHolding[],
+        posted = CollateralHolding[], posted_absent = false,
         prices = Dict{String, Decimal}(), outcome, amount = nothing, pool_value = nothing,
+        posted_value = nothing, position = nothing, payer = nothing,
         excess = nothing, credit_support = nothing, difference = nothing, rejections = [],
         lines = nothing
     )
     return GoldenCase(
-        id, exposure === nothing ? nothing : dec(exposure), terms, holdings, prices,
+        id, exposure === nothing ? nothing : dec(exposure), terms, holdings, posted, posted_absent, prices,
         outcome,
         amount === nothing ? nothing : dec(amount),
         pool_value === nothing ? nothing : dec(pool_value),
+        posted_value === nothing ? nothing : dec(posted_value),
+        position === nothing ? nothing : dec(position),
+        payer,
         excess === nothing ? nothing : dec(excess),
         credit_support === nothing ? nothing : dec(credit_support),
         difference === nothing ? nothing : dec(difference),
@@ -73,10 +87,10 @@ const GOLDEN_CASES = [
         pool_value = "2500000.00", difference = "-2500000.00"
     ),
     # Negative requirement: rejected only when a call would be made.
+    # D-141: the bank may post; the call is paid by the bank (was a rejection before D-141).
     gcase(
-        id = "G-07", exposure = "-750000.00", outcome = :rejected,
-        pool_value = "0.00", credit_support = "-750000.00", difference = "-750000.00",
-        rejections = [(:bank_would_post, "R = -750000.00", nothing)]
+        id = "G-07", exposure = "-750000.00", outcome = :delivery, amount = "750000.00", payer = :bank,
+        pool_value = "0.00", position = "0.00", credit_support = "-750000.00", difference = "-750000.00"
     ),
     gcase(
         id = "G-08", exposure = "4200000.00", outcome = :no_call,
@@ -268,5 +282,85 @@ const GOLDEN_CASES = [
         holdings = [cash_holding("EUR-CASH", "EUR", "2000000.00")],
         outcome = :delivery, amount = "1010000.00",
         pool_value = "1974700.00", difference = "1000300.00"
+    ),
+    # D-141 two-way rule (PROPOSED, pending the owner). B = V held - V posted; D = R - B;
+    # a delivery when D and R have the same sign (rounded up), otherwise a return
+    # (rounded down); the payer is the counterparty when D > 0, the bank when D < 0.
+    # G-32: the bank posts from nothing (both inventories present and empty).
+    gcase(
+        id = "G-32", exposure = "-2456789.12", outcome = :delivery, amount = "2460000.00", payer = :bank,
+        pool_value = "0.00", posted_value = "0.00", position = "0.00",
+        credit_support = "-2456789.12", difference = "-2456789.12"
+    ),
+    # G-33: the counterparty returns collateral the bank over-posted.
+    gcase(
+        id = "G-33", exposure = "-1000000.00", outcome = :return, amount = "2000000.00", payer = :counterparty,
+        posted = [cash_holding("USD-POSTED", "USD", "3000000.00")],
+        pool_value = "0.00", posted_value = "3000000.00", position = "-3000000.00",
+        credit_support = "-1000000.00", difference = "2000000.00"
+    ),
+    # G-34: one net transfer: the bank returns its held 4,000,000.00 and posts 1,500,000.00,
+    # as one delivery of 5,500,000.00 (netting the two legs is ASSUMED; open question in 32b).
+    gcase(
+        id = "G-34", exposure = "-1500000.00", outcome = :delivery, amount = "5500000.00", payer = :bank,
+        holdings = [cash_holding("USD-HELD", "USD", "4000000.00")],
+        pool_value = "4000000.00", posted_value = "0.00", position = "4000000.00",
+        credit_support = "-1500000.00", difference = "-5500000.00"
+    ),
+    # G-35: both pools with haircuts; foreign cash and its FX haircut on the posted side.
+    gcase(
+        id = "G-35", exposure = "-3000000.00", outcome = :delivery, amount = "1000000.00", payer = :bank,
+        holdings = [security_holding("UST-1-5", "UST 1-5 y", "US Treasury", "1000000.00", MAT_UST_1_5Y)],
+        prices = Dict("UST-1-5" => dec("98.50"), "UST-5-10" => dec("101.25")),
+        posted = [
+            cash_holding("EUR-POSTED", "EUR", "2000000.00"),
+            security_holding("UST-5-10", "UST 5-10 y", "US Treasury", "1000000.00", MAT_UST_5_10Y),
+        ],
+        pool_value = "965300.00", posted_value = "2968400.00", position = "-2003100.00",
+        credit_support = "-3000000.00", difference = "-996900.00"
+    ),
+    # G-36: below the MTA on the bank side.
+    gcase(
+        id = "G-36", exposure = "-2000000.00", outcome = :no_call,
+        posted = [cash_holding("USD-POSTED", "USD", "1600000.00")],
+        pool_value = "0.00", posted_value = "1600000.00", position = "-1600000.00",
+        credit_support = "-2000000.00", difference = "-400000.00"
+    ),
+    # G-37: bank-side threshold and independent amount with R < 0.
+    gcase(
+        id = "G-37", exposure = "-3123456.78",
+        terms = (
+            csa_threshold_bank = dec("1000000.00"), independent_amount_bank = dec("500000.00"),
+            independent_amount_counterparty = dec("200000.00"),
+        ),
+        outcome = :delivery, amount = "2630000.00", payer = :bank,
+        pool_value = "0.00", posted_value = "0.00", position = "0.00",
+        credit_support = "-2623456.78", difference = "-2623456.78"
+    ),
+    # G-38: an absent posted inventory is never zero collateral.
+    gcase(
+        id = "G-38", exposure = "1000000.00", posted_absent = true, outcome = :rejected,
+        rejections = [(:missing_input, "collateral_inventory_posted", nothing)]
+    ),
+    # G-39: an empty posted inventory is a real zero.
+    gcase(
+        id = "G-39", exposure = "1000000.00", outcome = :delivery, amount = "1000000.00", payer = :counterparty,
+        pool_value = "0.00", posted_value = "0.00", position = "0.00",
+        credit_support = "1000000.00", difference = "1000000.00"
+    ),
+    # G-40 (PROPOSED): a base-currency line needs no FX rate; the USD row, if any, is ignored.
+    gcase(
+        id = "G-40", exposure = "1000000.00", outcome = :delivery, amount = "600000.00", payer = :counterparty,
+        holdings = [cash_holding("USD-HELD", "USD", "400000.00")],
+        pool_value = "400000.00", posted_value = "0.00", position = "400000.00",
+        credit_support = "1000000.00", difference = "600000.00"
+    ),
+    # G-41 (PROPOSED): a security with no maturity date is rejected naming the item; it is
+    # never ineligible and never valued. With maturity 2029-12-15 it is valued (see tests).
+    gcase(
+        id = "G-41", exposure = "1000000.00", outcome = :rejected,
+        holdings = [security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)],
+        prices = Dict("UST-NOMAT" => dec("99.00")),
+        rejections = [(:missing_input, "maturity_date.UST-NOMAT", "UST-NOMAT")]
     ),
 ]

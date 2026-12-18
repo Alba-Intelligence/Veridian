@@ -79,15 +79,19 @@ end
 # A holding of cash in its own currency (quantity is the cash amount).
 function cash_holding(ref::String, ccy::String, amount::AbstractString)
     return CollateralHolding(
-        asset_ref = ref, description = "$ccy cash", asset_class = "cash",
+        asset_ref = ref, description = "$ccy cash", asset_class = "cash", form = :cash,
         currency = ccy, quantity = dec(amount), maturity_date = nothing,
     )
 end
 
-# A holding of a security (quantity is the face amount).
-function security_holding(ref::String, description::String, asset_class::String, face::AbstractString, maturity::Date; ccy = "USD")
+# A holding of a security (quantity is the face amount). maturity = nothing models a
+# security with no maturity date (G-41).
+function security_holding(
+        ref::String, description::String, asset_class::String, face::AbstractString,
+        maturity::Union{Nothing, Date}; ccy = "USD"
+    )
     return CollateralHolding(
-        asset_ref = ref, description = description, asset_class = asset_class,
+        asset_ref = ref, description = description, asset_class = asset_class, form = :security,
         currency = ccy, quantity = dec(face), maturity_date = maturity,
     )
 end
@@ -122,14 +126,20 @@ const KNOWN_NETTING_SETS = Set([NETTING_SET_REF])
 # The references of trade T-1, a member of the demo netting set.
 demo_trade_refs() = [TradeReferences(trade_id = "T-1", counterparty_ref = COUNTERPARTY, netting_set_ref = NETTING_SET_REF)]
 
+# An empty posted inventory (a present version with no holdings: a real zero).
+const EMPTY_POSTED = CollateralInventory(holdings = CollateralHolding[])
+
 # margin_call with the demo identities and calendar; any keyword replaces one of them.
+# inventory_held is positional; inventory_posted defaults to an empty version, and
+# nothing passed for either models an absent version.
 function call_margin(
-        exposure, terms, schedule, membership, inventory, prices, fx, valuation_date::Date;
+        exposure, terms, schedule, membership, inventory_held, prices, fx, valuation_date::Date;
+        inventory_posted = EMPTY_POSTED,
         business_day = us_gov_business_day, trade_references = demo_trade_refs(),
         netting_set_ref = NETTING_SET_REF, counterparty = COUNTERPARTY, known_netting_sets = KNOWN_NETTING_SETS
     )
     return margin_call(
-        exposure, terms, schedule, membership, inventory, prices, fx, valuation_date;
+        exposure, terms, schedule, membership, inventory_held, inventory_posted, prices, fx, valuation_date;
         agreement_ref = AGREEMENT_REF, known_at = KNOWN_AT, recorded_at = RECORDED_AT,
         business_day = business_day, trade_references = trade_references,
         netting_set_ref = netting_set_ref, counterparty = counterparty,

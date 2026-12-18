@@ -50,13 +50,16 @@ run tools/spec-index.sh to regenerate.
 ## specs/collateral
 
 - [specs/collateral/32-collateral-agreements.allium](../specs/collateral/32-collateral-agreements.allium)
-  Scope: the reference data of collateral management, slice 1 (D-139): the netting set and its trade membership, the collateral agreement (CSA) with its variation margin terms, the eligible collateral schedule with its haircuts and concentration limits, and the collateral inventory held under an agreement. All are received, bitemporal input series (01).
+  Scope: the reference data of collateral management, slice 1 (D-139): the netting set and its trade membership, the collateral agreement (CSA) with its variation margin terms, the eligible collateral schedule with its haircuts and concentration limits, and the two collateral inventories of an agreement: collateral held by the bank and collateral posted by the bank (D-141, PROPOSED). All are received, bitemporal input series (01).
   Models: none
 - [specs/collateral/32b-variation-margin.allium](../specs/collateral/32b-variation-margin.allium)
-  Scope: the variation margin (VM) check of one collateral agreement on one valuation date (D-139): netting set exposure, credit support amount, pool value after haircut, minimum transfer amount and rounding unit, exactly as docs/design/collateral-scenarios.md section 4 and its golden cases (section 5). G-01 to G-24 follow D-140 (Q-01 to Q-09 accepted). G-25 to G-27 follow PROPOSED rulings of the main agent that refine D-140 Q-01 (a negative R below the MTA is no call, not bank_would_post), an amount rounding to 0 is no call, a rounding unit not above zero is rejected; PENDING the owner's confirmation (32d open question).
+  Scope: the variation margin (VM) check of one collateral agreement on one valuation date (D-139), in both directions (D-141): netting set exposure, credit support amount, collateral position (held less posted), minimum transfer amount, rounding unit, delivery or return, and who pays. Exactly as docs/design/collateral-scenarios.md section 4 and its golden cases (section 5).
   Models: none
 - [specs/collateral/32d-margin-call-rejections.allium](../specs/collateral/32d-margin-call-rejections.allium)
-  Scope: the rejections of the variation margin check of 32b: incomplete or invalid inputs, and a margin call the bank would have to post (A-15). Part of 32b, split off by size (D-101); 32c is reserved for the margin call lifecycle.
+  Scope: the rejections of the variation margin check of 32b: incomplete or invalid inputs. Part of 32b, split off by size (D-101); 32c is reserved for the margin call lifecycle.
+  Models: none
+- [specs/collateral/32e-collateral-pool-valuation.allium](../specs/collateral/32e-collateral-pool-valuation.allium)
+  Scope: the value after haircut of one collateral pool of an agreement on a valuation date (scenarios section 4.1): the lines, haircuts, FX haircut, FX rate, concentration limit and the one rounding at the total. Used for both pools of D-141: collateral held by the bank and collateral posted by the bank, valued by the SAME rules and the same schedule (ASSUMED symmetric schedule, PROPOSED by the main agent pending the owner; the real CSA text decides; open question in 32). Part of 32b, split off by size (D-101); it uses only 32, so 32b and 32d use it without a circular use.
   Models: none
 
 ## specs/compute
@@ -252,4 +255,4 @@ run tools/spec-index.sh to regenerate.
   Models: none
   Regulation ids: CRR.Art105(10), CRR.Art105(12), CRR.Art105(2), CRR.Art105(5), CRR.Art105(9), CRR.Art34(1)
 
-Specs: 65
+Specs: 66

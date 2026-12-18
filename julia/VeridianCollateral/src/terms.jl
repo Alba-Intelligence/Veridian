@@ -4,14 +4,18 @@
 # built by dec: an Integer, a Rational or decimal text is exact, a Float64 is
 # refused with an ArgumentError (H3).
 
-# 32b MarginCallOutcome and 32d/32b RejectionReason.
+# 32b MarginCallOutcome and 32d/32b RejectionReason. bank_would_post is retired (D-141):
+# the bank may post, so a call the bank must pay is computed, never rejected.
 const MARGIN_CALL_OUTCOMES = (:no_call, :delivery, :return, :rejected)
 const REJECTION_REASONS = (
-    :bank_would_post, :missing_term, :invalid_term, :missing_input,
+    :missing_term, :invalid_term, :missing_input,
     :not_a_valuation_date, :ineligible_asset, :missing_price, :missing_fx_rate,
 )
-# The three reasons that name a held asset (asset_ref present).
+# The three reasons that name a held or posted asset (asset_ref present), and the
+# maturity_date item of a security, which names its asset too (32d).
 const ASSET_REASONS = (:ineligible_asset, :missing_price, :missing_fx_rate)
+names_asset(reason::Symbol, item::AbstractString)::Bool =
+    reason in ASSET_REASONS || (reason == :missing_input && startswith(item, "maturity_date."))
 # 32 CollateralForm.
 const COLLATERAL_FORMS = (:cash, :security)
 # 16 NettingSetExclusion: the closed list of reasons a trade is left out.
@@ -108,19 +112,23 @@ struct EligibleCollateralSchedule
 end
 
 # 32 CollateralHolding: quantity is the cash amount, or the face amount of a security.
+# form is required (:cash or :security), never taken as cash by default (32). A security
+# needs its maturity_date to be matched to a residual maturity band (32d, G-41).
 struct CollateralHolding
     asset_ref::String
     description::String
     asset_class::String
+    form::Symbol
     currency::String
     quantity::Decimal
     maturity_date::Union{Nothing, Date}
 
     function CollateralHolding(;
-            asset_ref, description, asset_class, currency, quantity, maturity_date = nothing
+            asset_ref, description, asset_class, form, currency, quantity, maturity_date = nothing
         )
+        form in COLLATERAL_FORMS || throw(ArgumentError("form must be :cash or :security, got $(repr(form))"))
         return new(
-            String(asset_ref), String(description), String(asset_class), String(currency),
+            String(asset_ref), String(description), String(asset_class), form, String(currency),
             exact(quantity), maturity_date,
         )
     end
@@ -165,8 +173,8 @@ value_hash(a, h::UInt) = foldl(
     init = hash(nameof(typeof(a)), h)
 )
 
-# 32b RejectionItem: the reason, the named item, and the asset for the three asset
-# reasons (asset_ref absent otherwise).
+# 32b RejectionItem: the reason, the named item, and the asset for the asset reasons and
+# the maturity_date item (asset_ref absent otherwise).
 struct RejectionItem
     reason::Symbol
     item::String
@@ -174,8 +182,8 @@ struct RejectionItem
 
     function RejectionItem(reason::Symbol, item::AbstractString, asset_ref::Union{Nothing, AbstractString} = nothing)
         reason in REJECTION_REASONS || throw(ArgumentError("unknown rejection reason $reason"))
-        (reason in ASSET_REASONS) == (asset_ref !== nothing) ||
-            throw(ArgumentError("asset_ref is given for the asset reasons only, got $reason"))
+        names_asset(reason, item) == (asset_ref !== nothing) ||
+            throw(ArgumentError("asset_ref is given for the asset reasons only, got $reason $item"))
         return new(reason, String(item), asset_ref === nothing ? nothing : String(asset_ref))
     end
 end

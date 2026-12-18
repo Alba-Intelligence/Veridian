@@ -67,12 +67,12 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | initial margin (IM) | finance | Collateral that covers potential future exposure over a close-out period. Later slice. |
 | independent amount | finance [?] | A fixed extra amount in a CSA, separate from VM. [? overlap with IM] |
 | **CSA threshold** | finance, legal | The exposure below which no collateral is called. Always write "CSA threshold", never bare "threshold" in specs. Spec 13's alert kind "threshold" is a different concept. |
-| minimum transfer amount (MTA) | finance | The smallest transfer the agreement allows. ASSUMED 500,000 USD in the scenarios; open whether it applies to the net amount or per direction. |
+| minimum transfer amount (MTA) | finance | The smallest transfer the agreement allows. ASSUMED 500,000 USD in the scenarios. Tested on the absolute value of the net difference D, before rounding, the same in both directions (D-140, Q-02, Q-03). |
 | **rounding unit** | finance [?] | The unit to which a delivery or return amount is rounded (also written CSA rounding in the CSA text [?]). Direction is a rule of 32b: delivery rounds up, return rounds down. Not the D-015 rounding of results (half-even). |
-| credit support amount | finance [?] | The collateral the agreement requires at a valuation date. |
-| delivery amount | finance [?] | The amount to be delivered to the holder. ASSUMED rounded up in the scenarios. |
-| return amount | finance [?] | The amount to be given back to the giver. ASSUMED rounded down in the scenarios. |
-| **margin call** | finance, operations | A demand for a delivery amount on a valuation date. Always write "margin call"; "call" alone is a function call. |
+| credit support amount | finance [?] | R in 32b: the signed collateral the agreement requires at a valuation date. R above 0: the counterparty must cover the bank (the bank should hold collateral). R below 0: the bank must cover the counterparty (the bank should post). R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b) (D-141). |
+| delivery amount | finance [?] | A transfer that builds up collateral in the direction R requires: D and R have the same sign. Made by the counterparty when both are positive, by the bank when both are negative. Rounded up. ASSUMED (D-141, PROPOSED). |
+| return amount | finance [?] | A transfer that gives collateral back: D and R do not have the same sign, or R = 0. Made by the bank when D is negative, by the counterparty when D is positive. Rounded down. ASSUMED (D-141, PROPOSED). |
+| **margin call** | finance, operations | A demand for a delivery or return amount on a valuation date, made by the counterparty or the bank (D-141). In 32b it is the computed amount only; Veridian sends no demand (D-139). Always write "margin call"; "call" alone is a function call. |
 | **margin** | finance | Collateral exchanged under a CSA. Use only for collateral; spec 07 `walltime_drain_margin` is a time margin. |
 | **credit exposure** | finance | The amount lost if the counterparty defaults now, before collateral. Always qualify. Specs 19d and 22 use "risk exposure amount" for it. |
 | valuation date | finance | The date on which exposure and collateral are valued for a call. ASSUMED every USD business day in the scenarios. |
@@ -83,7 +83,12 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | concentration limit | finance | A cap on the share of pool value one asset group may count. Excess counts zero and is listed. ASSUMED 25% for IG corporate bonds. |
 | pool value | finance, operations | The total value of a collateral pool after haircuts, rounded once at the total (scenarios section 4.1). |
 | collateral balance | finance, operations | The cash held under one agreement, in one currency. |
-| collateral inventory | operations | The assets a party holds that can be used as collateral, by asset. |
+| collateral inventory | operations | The assets of one side of an agreement, by asset (cash per currency, securities by face amount). An agreement has two: collateral held and collateral posted. |
+| collateral held | finance, operations | The collateral the bank has received from the counterparty under one agreement (series `collateral_inventory`). |
+| collateral posted | finance, operations | The collateral the bank has delivered to the counterparty, held by the counterparty (series `collateral_inventory_posted`, D-141). |
+| `collateral_inventory_posted` | operations | The input series of an agreement's posted collateral, and the item name of the rejection when its version is absent (`missing_input`). |
+| collateral position | finance | B in 32b: pool value of the collateral held minus pool value of the collateral posted. Signed. Both pools are valued by the same rules and the same schedule (ASSUMED, D-141). |
+| payer (`TransferPayer`) | finance, operations | The party that makes a margin call transfer: `counterparty` when D is above 0, `bank` when D is below 0. Absent when there is no call or a rejection (D-141). |
 | **collateral allocation** | finance, operations | The choice of which assets go to which margin call. Never the bare word "allocation" for collateral. Not built. |
 | **collateral settlement** | finance, operations | The confirmed transfer of collateral. Models use "settled" for protocol completion; collateral files write "collateral settlement". |
 | substitution | operations | Swapping one posted asset for another. Out of the first slice; the scenarios only check that the pool still covers the call. |
@@ -103,34 +108,36 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | netting set exposure | finance | The net present value of a netting set's trades from the bank's side, positive when the counterparty owes the bank. This is E in 32b. Always qualified. Not "credit exposure" (above, before collateral) and not "risk exposure amount" (19d and 22). |
 | pool value before the limit | finance | The exact sum of the assets' values after haircut, before the concentration limit and before rounding. |
 | concentration excess | finance | A concentration group's value above its cap. It counts zero and is listed. |
-| difference | finance | D = R - V (credit support amount minus pool value). Positive: collateral moves to the bank. The amount D is compared with the minimum transfer amount, before rounding, by its absolute value. |
+| difference | finance | D = R - B (credit support amount minus collateral position, D-141). Positive: collateral moves to the bank, paid by the counterparty. Negative: collateral moves to the counterparty, paid by the bank. The absolute value of D is compared with the minimum transfer amount, before rounding. |
 | no call | finance, operations | No amount is due: the absolute value of D is below the minimum transfer amount, D = 0, or an amount that rounds to 0. Never a margin call of 0. |
 | rejection item | operations | The reason and the named item (term, asset, security, currency pair and date) behind a rejection. |
-| collateral form | finance | How a line's market value is read: `cash` (the cash amount) or `security` (face x price / 100). |
+| collateral form | finance | How a line's market value is read: `cash` (the cash amount) or `security` (face x price / 100). Stated by each holding and by each eligible collateral line; never taken as cash by default. |
 | invalid term | operations | A term that is present but unusable: a rounding unit not above 0, or a negative MTA, CSA threshold or independent amount. Rejected by name, never replaced by a default. |
-| excluded trade | operations | A trade left out of a netting set calculation, with one reason. Listed on the run and on the margin call result. Never put in a default netting set. |
+| excluded trade | operations | A trade left out of a netting set calculation, with every reason that applies (a set of reasons, one row per trade). Listed on the run and on the margin call result. Never put in a default netting set. |
 | `no_netting_set` | operations | Exclusion reason: the trade's netting set reference is absent. |
 | `unresolved_netting_set` | operations | Exclusion reason: the netting set reference names no netting set at the as-of date. Also an unresolved reference break. |
 | `counterparty_disagreement` | operations | Exclusion reason: the trade's counterparty is not the netting set's counterparty. |
 | `membership_disagreement` | operations | Exclusion reason: the trade is in a netting set's membership but names another netting set, or names one whose membership omits it. |
 | market value | finance | The cash amount of a cash line, or face x price / 100 for a security (A-20). |
-| FX rate | finance | Units of the base currency for one unit of the asset's currency; 1 for the base currency (A-21). |
+| FX rate | finance | Units of the base currency for one unit of the asset's currency (A-21). For an asset in the base currency the rate is 1 by definition: it is not read and not required, and a rate row for the base currency is ignored (G-40). |
 | netting set membership | finance, legal | The trades a netting set nets, by source trade id (16). |
 | trade references | operations | The references a trade carries besides its book and security: trade id, counterparty key, netting set reference (16). |
 | asset class | finance [?] | The kind of asset an eligible collateral line covers. Used in 32 but not defined there; the example kinds are in collateral-scenarios.md A-16. |
 | base currency | finance, legal | The currency of an agreement's calls and of every value in them (A-02). |
-| exposure node | operations | The calculation node that holds the netting set exposure (E in 32b): the sum of the present values of the netting set's trades, from the bank's side. Absent when the node has no result. |
-| rejected | operations | The outcome of a margin call check that could not be computed. The check names the item and issues nothing. The same outcome is used for `bank_would_post`, where a call would be due but the bank would have to post. |
-| `bank_would_post` | finance | Rejection reason: the credit support amount is below 0 and a margin call would be due (the amount is at or above the MTA and above 0 after rounding). Shows R and D. With R below 0 and no call due, there is no call. |
+| exposure node | operations | The calculation node that holds the netting set exposure (E in 32b): the sum of the present values of the netting set's included trades, from the bank's side. With no included trade the exposure is 0 (an empty set is a real zero). Absent only when a member's present value is missing. |
+| rejected | operations | The outcome of a margin call check that could not be computed because an input is missing or unusable. The check names the item and issues nothing. |
+| `bank_would_post` | finance | RETIRED by D-141 (the bank may post). It was a rejection reason for a margin call the bank would have had to pay. |
+| missing input | operations | An input that is not a CSA term and is absent: the netting set membership version, the held or posted collateral inventory version, the netting set exposure, or the maturity date of a security holding. |
 | `missing_term` | operations | Rejection reason: a required CSA term, the terms version, the schedule version, the schedule's FX haircut, a security line's lower maturity bound or a concentration limit is absent. Never defaulted. |
-| `missing_input` | operations | Rejection reason: an input version or the exposure is absent: netting set membership, collateral inventory, or netting set exposure. Never read as zero. |
+| `invalid_term` | operations | Rejection reason: a term is present but unusable: a rounding unit not above 0, or a negative MTA, CSA threshold or independent amount. Named by the term. |
+| `missing_input` | operations | Rejection reason: a missing input (above). Items `netting_set_membership`, `collateral_inventory`, `collateral_inventory_posted`, `netting_set_exposure`, `maturity_date.<asset_ref>`. Never read as zero. |
 | `not_a_valuation_date` | operations | Rejection reason: the date is not a business day of the agreement's valuation calendar. |
-| `ineligible_asset` | finance | Rejection reason: no eligible collateral line covers a held asset. The asset is named by its `asset_ref`. |
-| `missing_price` | finance | Rejection reason: a held security has no price at the valuation date. The asset is named by its `asset_ref`. |
-| `missing_fx_rate` | finance | Rejection reason: a held currency has no FX rate to the base currency at the valuation date. The asset is named by its `asset_ref`. |
-| rejection item names | operations | The item of a rejection: a term by its field name (`rounding_unit`), a version (`csa_terms`), `eligible_line.<line_ref>.maturity_from`, or `concentration_limit.<concentration_group>`. |
-| asset reference (`asset_ref`) | operations | The id of a held asset. A rejection item carries it for `ineligible_asset`, `missing_price` and `missing_fx_rate`; it is absent for the other reasons. |
-| absent inventory | operations | A collateral inventory version that is absent is a rejection (`missing_input`, item `collateral_inventory`), never zero collateral. An empty inventory (a version with no holdings) is a real zero. |
+| `ineligible_asset` | finance | Rejection reason: no eligible collateral line covers an asset of either pool whose inputs are all there. The asset is named by its `asset_ref`. |
+| `missing_price` | finance | Rejection reason: a security of either pool has no price at the valuation date. The asset is named by its `asset_ref`. |
+| `missing_fx_rate` | finance | Rejection reason: an asset of either pool in a foreign currency has no FX rate to the base currency at the valuation date. Never raised for the base currency. The asset is named by its `asset_ref`. |
+| rejection item names | operations | The item of a rejection: a term by its field name (`rounding_unit`), a version (`csa_terms`), an input series (`collateral_inventory_posted`), `eligible_line.<line_ref>.maturity_from`, `concentration_limit.<concentration_group>`, or `maturity_date.<asset_ref>`. |
+| asset reference (`asset_ref`) | operations | The id of an asset in either pool. A rejection item carries it for `ineligible_asset`, `missing_price`, `missing_fx_rate` and the `maturity_date.<asset_ref>` item; it is absent for the other items. |
+| absent inventory | operations | A collateral inventory version (held or posted) that is absent is a rejection (`missing_input`, item `collateral_inventory` or `collateral_inventory_posted`), never zero collateral. An empty inventory (a version with no holdings) is a real zero. |
 
 ## B. Devops, SRE and distributed-systems reviewers
 

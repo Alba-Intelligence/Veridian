@@ -126,14 +126,27 @@ end
     @test !pool.is_complete
 end
 
-@testset "a security with no maturity date is not covered by a band (inferred)" begin
-    # spec: 32 EligibleCollateralLine (residual maturity band); inferred: no band, so ineligible
+@testset "a security with no maturity date is not matched to a band, and its maturity is unknown (G-41)" begin
+    # spec: 32e PoolLine.maturity_known (holding_form = cash or maturity_date != null), 32 OnlyScheduledAssetsCount
     holding = CollateralHolding(
-        asset_ref = "UST-X", description = "UST X", asset_class = "US Treasury",
+        asset_ref = "UST-X", description = "UST X", asset_class = "US Treasury", form = :security,
         currency = "USD", quantity = dec("1000000.00"), maturity_date = nothing
     )
     pool = pool_valuation([holding], demo_schedule(), Dict("UST-X" => dec("100.00")), DEMO_FX, "USD", VALUATION_DATE)
-    @test only(pool.lines).eligible_line === nothing
+    line = only(pool.lines)
+    @test line.eligible_line === nothing
+    @test !maturity_known(line)
+    @test !pool.is_complete
+end
+
+@testset "a base-currency line needs no FX rate: the rate table may be empty (G-40)" begin
+    # spec: 32e PoolLine.is_complete (in_base_currency or fx_rate), BaseCurrencyNeedsNoRate
+    pool = pool_valuation(
+        [cash_holding("USD-CASH", "USD", "3000000.00")], demo_schedule(), POOL_EMPTY_PRICES,
+        Dict{String, Decimal}(), "USD", VALUATION_DATE
+    )
+    @test pool.is_complete
+    @test pool.pool_value == dec("3000000.00")
 end
 
 @testset "overlapping eligible lines: no line is chosen, the pool is incomplete (M3)" begin

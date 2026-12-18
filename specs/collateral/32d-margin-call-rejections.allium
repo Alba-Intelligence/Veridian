@@ -2,43 +2,50 @@
 -- 32d-margin-call-rejections.allium
 
 -- Scope: the rejections of the variation margin check of 32b: incomplete or
---   invalid inputs, and a margin call the bank would have to post (A-15).
---   Part of 32b, split off by size (D-101); 32c is reserved for the margin
---   call lifecycle.
--- Includes: the rules RejectIncompleteInputs and RejectBankWouldPost, the
---   formal list of every term and input the rules of 32b read, and the
---   invariants that every rejection names its item.
--- Excludes: the calculation itself (32b); the terms and the schedule (32).
--- Dependencies: 32, 32b.
+--   invalid inputs. Part of 32b, split off by size (D-101); 32c is reserved
+--   for the margin call lifecycle.
+-- Includes: the rule RejectIncompleteInputs, the formal list of every term
+--   and input the rules of 32b read, and the invariants that every rejection
+--   names its item.
+-- Excludes: the calculation itself (32b); the pool valuation (32e); the
+--   terms, the schedule and the inventories (32).
+-- Dependencies: 32, 32b, 32e.
 --
 -- ASSUMED (D-139, D-140): as in 32b. No value of a term is in this file.
---   G-07, G-20 to G-22 follow D-140. G-25 (a negative R below the MTA is no
---   call, not bank_would_post) and G-27 (a rounding unit not above zero is
---   rejected) are PROPOSED rulings of the main agent refining D-140 Q-01,
---   PENDING the owner's confirmation (open question below).
+--   G-20 to G-22 follow D-140. The bank may post (D-141, owner): a margin
+--   call the bank must pay is computed by 32b, never rejected; the former
+--   reason bank_would_post and its rule are retired. G-27 (a rounding unit
+--   not above zero is rejected), G-38 (an absent posted inventory), G-40 (no
+--   FX rate needed in the base currency) and G-41 (a security with no
+--   maturity date) are PROPOSED rulings of the main agent, PENDING the owner
+--   (open question).
 --
 -- Rejection reasons (32b RejectionReason):
---   bank_would_post: R < 0 and a margin call would be made: |D| at or above
---     the MTA and an amount above 0 after rounding (A-15, Q-01, G-07). R < 0
---     with no call is no call (G-25, pending).
 --   missing_term: a CSA term, the terms version, the schedule version, the
 --     schedule's FX haircut, a security line's lower maturity bound, or the
 --     concentration limit of a group a line names is absent (32
 --     CsaTermsNeverDefaulted; S-06).
 --   invalid_term: a term is present but unusable: a rounding unit not above
---     zero (G-27, pending), a negative MTA, CSA threshold or independent
---     amount. Never replaced by a default.
---   missing_input: the netting set membership version, the collateral
---     inventory version or the netting set exposure is absent. Items
+--     zero (G-27), a negative MTA, CSA threshold or independent amount.
+--     Never replaced by a default.
+--   missing_input: the netting set membership version, the held or posted
+--     collateral inventory version, the netting set exposure, or the
+--     maturity date of a security holding is absent. Items
 --     "netting_set_membership", "collateral_inventory",
---     "netting_set_exposure". An absent inventory is never zero collateral.
+--     "collateral_inventory_posted" (G-38), "netting_set_exposure",
+--     "maturity_date.<asset_ref>" (G-41, with the asset_ref). An absent
+--     inventory of either side is never zero collateral; an empty one is
+--     (G-39).
 --   not_a_valuation_date: the date is not a business day of the agreement's
 --     valuation calendar.
---   ineligible_asset: no eligible collateral line covers a held asset (G-20).
---   missing_price: a held security has no price at the valuation date (G-22).
---   missing_fx_rate: a held currency has no FX rate to the base currency at
---     the valuation date (G-21).
---   The three asset reasons carry the asset's asset_ref.
+--   ineligible_asset: no eligible collateral line covers an asset of either
+--     pool whose inputs are all there (G-20).
+--   missing_price: a security of either pool has no price at the valuation
+--     date (G-22).
+--   missing_fx_rate: a foreign-currency asset of either pool has no FX rate
+--     to the base currency at the valuation date (G-21). Never raised for
+--     the base currency, whose rate is 1 by definition (32e, G-40).
+--   The asset reasons and the maturity_date item carry the asset_ref.
 --
 -- Item names (RejectionItem.item): a term by its field name in 32 CsaTerms
 --   or EligibleCollateralSchedule ("rounding_unit", "fx_haircut"); a version
@@ -49,11 +56,12 @@
 --
 -- Golden cases: RejectIncompleteInputs, RejectionsNameTheItem,
 --   InputRejectionsNameEveryTerm, LineRejectionsNameTheAsset: G-20, G-21,
---   G-22, G-27, story S-06. RejectBankWouldPost, NegativeRequirementRejected:
---   G-07; G-25 (no call).
+--   G-22, G-27, G-41, story S-06; G-40 (base-currency line, no rejection).
+--   AbsentInventoryNeverZero: G-38 (and G-39, an empty posted inventory,
+--   computed by 32b).
 --
--- Vocabulary: as 32 and 32b. invalid term: a term present with a value the
---   rule cannot use. missing input: an input version or the netting set
+-- Vocabulary: as 32, 32b and 32e. invalid term: a term present with a value
+--   the rule cannot use. missing input: an input version or the netting set
 --   exposure that is absent. Both NEW.
 --
 -- Enum values of 32b are written with the alias (vm/rejected,
@@ -63,6 +71,7 @@
 
 use "./32-collateral-agreements.allium" as agr
 use "./32b-variation-margin.allium" as vm
+use "./32e-collateral-pool-valuation.allium" as pv
 
 ------------------------------------------------------------
 -- Contracts
@@ -73,11 +82,13 @@ contract MarginCallRejections {
     -- or concentration group (item names above). A set: deterministic, no
     -- duplicates.
     missing_term_items: (terms: agr/CsaTerms?, schedule: agr/EligibleCollateralSchedule?) -> Set<vm/RejectionItem>
-    -- One item per absent membership, inventory or exposure (missing_input)
-    -- and per incomplete pool line (ineligible_asset, missing_price,
-    -- missing_fx_rate, with the asset_ref). A set.
-    missing_input_items: (membership: agr/NettingSetMembership?, inventory: agr/CollateralInventory?, exposure: Decimal?, pool: vm/PoolValuation?) -> Set<vm/RejectionItem>
+    -- One item per absent membership, inventory (held or posted) or exposure
+    -- (missing_input) and per incomplete line of either pool (missing_input
+    -- for a security's maturity date, ineligible_asset, missing_price,
+    -- missing_fx_rate for a foreign line, with the asset_ref). A set.
+    missing_input_items: (membership: agr/NettingSetMembership?, held: agr/CollateralInventory?, posted: agr/CollateralInventory?, exposure: Decimal?, pool_held: pv/PoolValuation?, pool_posted: pv/PoolValuation?) -> Set<vm/RejectionItem>
     maturity_from_item: (line: agr/EligibleCollateralLine) -> String
+    maturity_date_item: (asset_ref: String) -> String
     concentration_limit_item: (concentration_group: String) -> String
 
     @invariant InputRejectionsListedInFull
@@ -86,9 +97,9 @@ contract MarginCallRejections {
         -- first: every missing or invalid term the rules of 32b read, a
         -- missing version, a missing input, a date that is not a valuation
         -- date, an ineligible asset (G-20), a missing price (G-22), a missing
-        -- FX rate (G-21). Nothing missing is ever valued at zero or defaulted
-        -- (A-22, 32). The union is a set, so an item found twice is listed
-        -- once.
+        -- FX rate (G-21), in either pool. Nothing missing is ever valued at
+        -- zero or defaulted (A-22, 32). The union is a set, so an item found
+        -- twice is listed once.
 }
 
 ------------------------------------------------------------
@@ -96,7 +107,7 @@ contract MarginCallRejections {
 ------------------------------------------------------------
 
 -- Every problem with the inputs is listed together (G-20 to G-22, G-27,
--- S-06). Each gate of 32b ComputeVariationMargin is written out, so an
+-- G-38, S-06). Each gate of 32b ComputeVariationMargin is written out, so an
 -- incomplete input rejects even if the problem list were empty.
 rule RejectIncompleteInputs {
     when: vm/VariationMarginRequested(engine, agreement, valuation_date, known_at)
@@ -104,15 +115,18 @@ rule RejectIncompleteInputs {
     let terms = agr/csa_terms_at(agreement, valuation_date, known_at)
     let schedule = agr/eligible_collateral_schedule_at(agreement, valuation_date, known_at)
     let membership = agr/netting_set_members(agreement.netting_set, valuation_date, known_at)
-    let inventory = agr/collateral_inventory_at(agreement, valuation_date, known_at)
+    let held = agr/collateral_inventory_at(agreement, valuation_date, known_at)
+    let posted = agr/collateral_inventory_posted_at(agreement, valuation_date, known_at)
     let e = vm/netting_set_exposure_of(agreement.netting_set, valuation_date, known_at)
-    let pool = vm/pool_valuation_of(agreement, valuation_date, known_at)
+    let pool_held = pv/held_pool_of(agreement, valuation_date, known_at)
+    let pool_posted = pv/posted_pool_of(agreement, valuation_date, known_at)
     let problems = vm/input_rejections_of(agreement, valuation_date, known_at)
     requires: problems.count > 0
         or terms = null or not terms.is_complete
         or schedule = null or not schedule.is_complete
-        or membership = null or inventory = null or e = null
-        or pool = null or not pool.is_complete
+        or membership = null or held = null or posted = null or e = null
+        or pool_held = null or not pool_held.is_complete
+        or pool_posted = null or not pool_posted.is_complete
     ensures: vm/VariationMarginResult.created(
         agreement: agreement,
         valuation_date: valuation_date,
@@ -120,60 +134,19 @@ rule RejectIncompleteInputs {
         terms: terms,
         schedule: schedule,
         membership: membership,
-        inventory: inventory,
+        inventory_held: held,
+        inventory_posted: posted,
         outcome: vm/rejected,
         netting_set_exposure: e,
         credit_support_amount: null,
-        pool: pool,
+        pool_held: pool_held,
+        pool_posted: pool_posted,
+        collateral_position: null,
         difference: null,
         amount: null,
-        rejections: problems + missing_term_items(terms, schedule) + missing_input_items(membership, inventory, e, pool),
+        payer: null,
+        rejections: problems + missing_term_items(terms, schedule) + missing_input_items(membership, held, posted, e, pool_held, pool_posted),
         excluded_trades: [],
-        recorded_at: now
-    )
-}
-
--- Slice 1 computes no margin call where the bank must post (A-15, Q-01,
--- G-07): R < 0 with a margin call due is a rejection that shows R and D,
--- never a silent zero. Same gates as 32b ComputeVariationMargin.
-rule RejectBankWouldPost {
-    when: vm/VariationMarginRequested(engine, agreement, valuation_date, known_at)
-    requires: not exists vm/VariationMarginResult{agreement: agreement, valuation_date: valuation_date, known_at: known_at}
-    requires: vm/input_rejections_of(agreement, valuation_date, known_at).count = 0
-    let terms = agr/csa_terms_at(agreement, valuation_date, known_at)
-    let schedule = agr/eligible_collateral_schedule_at(agreement, valuation_date, known_at)
-    let membership = agr/netting_set_members(agreement.netting_set, valuation_date, known_at)
-    let inventory = agr/collateral_inventory_at(agreement, valuation_date, known_at)
-    let e = vm/netting_set_exposure_of(agreement.netting_set, valuation_date, known_at)
-    let pool = vm/pool_valuation_of(agreement, valuation_date, known_at)
-    requires: terms != null and terms.is_complete
-    requires: schedule != null and schedule.is_complete
-    requires: membership != null and inventory != null and e != null
-    requires: pool != null and pool.is_complete
-    let owed_by_counterparty = e + terms.independent_amount_counterparty - terms.csa_threshold_counterparty
-    let owed_by_bank = 0 - e + terms.independent_amount_bank - terms.csa_threshold_bank
-    let r = (if owed_by_counterparty > 0: owed_by_counterparty else: 0) - (if owed_by_bank > 0: owed_by_bank else: 0)
-    requires: r < 0
-    let d = r - pool.pool_value
-    let size = if d < 0: 0 - d else: d
-    let rounded = if d > 0: vm/round_up_to_multiple(d, terms.rounding_unit) else: vm/round_down_to_multiple(size, terms.rounding_unit)
-    requires: d != 0 and size >= terms.minimum_transfer_amount and rounded > 0
-    ensures: vm/VariationMarginResult.created(
-        agreement: agreement,
-        valuation_date: valuation_date,
-        known_at: known_at,
-        terms: terms,
-        schedule: schedule,
-        membership: membership,
-        inventory: inventory,
-        outcome: vm/rejected,
-        netting_set_exposure: e,
-        credit_support_amount: r,
-        pool: pool,
-        difference: d,
-        amount: null,
-        rejections: {vm/bank_would_post_item(r)},
-        excluded_trades: vm/excluded_trades_of(agreement.netting_set, valuation_date, known_at),
         recorded_at: now
     )
 }
@@ -181,15 +154,6 @@ rule RejectBankWouldPost {
 ------------------------------------------------------------
 -- Invariants
 ------------------------------------------------------------
-
--- R < 0 is never a margin call: a rejection when one would be due, else no
--- call (G-07, G-25).
-invariant NegativeRequirementRejected {
-    for v in vm/VariationMarginResults:
-        v.credit_support_amount != null and v.credit_support_amount < 0 implies
-            not v.is_margin_call
-                and (v.outcome = vm/rejected implies v.rejections.any(i => i.reason = vm/bank_would_post))
-}
 
 -- A rejection names what is behind it; a computed result has none.
 invariant RejectionsNameTheItem {
@@ -205,20 +169,26 @@ invariant ComputedResultHasCompleteInputs {
         v.outcome != vm/rejected implies
             v.terms != null and v.terms.is_complete
                 and v.schedule != null and v.schedule.is_complete
-                and v.membership != null and v.inventory != null
-                and v.netting_set_exposure != null
-                and v.pool != null and v.pool.is_complete
+                and v.membership != null and v.netting_set_exposure != null
+                and v.inventory_held != null and v.inventory_posted != null
+                and v.pool_held != null and v.pool_held.is_complete
+                and v.pool_posted != null and v.pool_posted.is_complete
 }
 
--- An absent inventory version is never read as zero collateral: it rejects,
--- names "collateral_inventory", and no pool value exists. An empty inventory
--- (a version with no holdings) is a real zero.
+-- An absent inventory version of either side is never read as zero
+-- collateral: it rejects, names the series, and no collateral position
+-- exists. An empty inventory (a version with no holdings) is a real zero
+-- (G-39).
 invariant AbsentInventoryNeverZero {
     for v in vm/VariationMarginResults:
-        v.inventory = null implies
-            v.outcome = vm/rejected
-                and (v.pool = null or v.pool.pool_value = null)
-                and v.rejections.any(i => i.reason = vm/missing_input and i.item = "collateral_inventory")
+        (v.inventory_held = null implies
+            v.outcome = vm/rejected and v.collateral_position = null
+                and (v.pool_held = null or v.pool_held.pool_value = null)
+                and v.rejections.any(i => i.reason = vm/missing_input and i.item = "collateral_inventory"))
+        and (v.inventory_posted = null implies
+            v.outcome = vm/rejected and v.collateral_position = null
+                and (v.pool_posted = null or v.pool_posted.pool_value = null)
+                and v.rejections.any(i => i.reason = vm/missing_input and i.item = "collateral_inventory_posted"))
 }
 
 invariant MissingInputsNamed {
@@ -229,18 +199,41 @@ invariant MissingInputsNamed {
             and v.rejections.any(i => i.reason = vm/missing_input and i.item = "netting_set_exposure"))
 }
 
--- Every incomplete pool line rejects, naming the asset (G-20, G-21, G-22).
+-- Every incomplete line of either pool rejects, naming the asset (G-20,
+-- G-21, G-22, G-41). A base-currency line is never asked for an FX rate
+-- (G-40). The same test is written once per pool.
 invariant LineRejectionsNameTheAsset {
     for v in vm/VariationMarginResults:
-        v.pool != null implies
-            v.pool.lines.all(l =>
-                (l.eligible_line = null implies v.outcome = vm/rejected
+        (v.pool_held != null implies
+            v.pool_held.lines.all(l =>
+                (not l.maturity_known implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_input and i.item = maturity_date_item(l.asset_ref) and i.asset_ref = l.asset_ref))
+                and (l.maturity_known and l.eligible_line = null implies v.outcome = vm/rejected
                     and v.rejections.any(i => i.reason = vm/ineligible_asset and i.asset_ref = l.asset_ref))
                 and (l.eligible_line != null and l.eligible_line.form = security and l.price = null
                     implies v.outcome = vm/rejected
                     and v.rejections.any(i => i.reason = vm/missing_price and i.asset_ref = l.asset_ref))
-                and (l.fx_rate = null implies v.outcome = vm/rejected
-                    and v.rejections.any(i => i.reason = vm/missing_fx_rate and i.asset_ref = l.asset_ref)))
+                and (not l.in_base_currency and l.fx_rate = null implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_fx_rate and i.asset_ref = l.asset_ref))))
+        and (v.pool_posted != null implies
+            v.pool_posted.lines.all(l =>
+                (not l.maturity_known implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_input and i.item = maturity_date_item(l.asset_ref) and i.asset_ref = l.asset_ref))
+                and (l.maturity_known and l.eligible_line = null implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/ineligible_asset and i.asset_ref = l.asset_ref))
+                and (l.eligible_line != null and l.eligible_line.form = security and l.price = null
+                    implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_price and i.asset_ref = l.asset_ref))
+                and (not l.in_base_currency and l.fx_rate = null implies v.outcome = vm/rejected
+                    and v.rejections.any(i => i.reason = vm/missing_fx_rate and i.asset_ref = l.asset_ref))))
+}
+
+-- No base-currency line is ever rejected for a missing FX rate (G-40).
+invariant NoFxRateAskedInBaseCurrency {
+    for v in vm/VariationMarginResults:
+        v.rejections.all(i => i.reason != vm/missing_fx_rate
+            or not ((v.pool_held != null and v.pool_held.lines.any(l => l.asset_ref = i.asset_ref and l.in_base_currency))
+                or (v.pool_posted != null and v.pool_posted.lines.any(l => l.asset_ref = i.asset_ref and l.in_base_currency))))
 }
 
 -- Every absent term is missing_term by its name, every negative or zero
@@ -288,6 +281,7 @@ invariant ScheduleItemsNamed {
 ------------------------------------------------------------
 
 -- maturity_from_item(line) = "eligible_line.<line_ref>.maturity_from";
+-- maturity_date_item(asset_ref) = "maturity_date.<asset_ref>";
 -- concentration_limit_item(group) = "concentration_limit.<group>".
 -- missing_term_items, missing_input_items: as their contract comments; the
 --   rejections shown are sorted by reason, then item.
@@ -296,6 +290,4 @@ invariant ScheduleItemsNamed {
 -- Open Questions
 ------------------------------------------------------------
 
-open question "Q-01 (D-140): if the demo book's net PV is negative, every check where a margin call is due is rejected as 'bank would post'. After the first run the owner chooses the counterparty's side so that E is positive, or allows the bank to post in slice 1 (then the bank_would_post case becomes a margin call from the bank)."
-open question "PENDING owner confirmation of the main agent's proposed rulings that refine D-140 Q-01 (golden cases G-25 to G-27): a negative R with |D| below the MTA is no call, not bank_would_post (G-25); an amount that rounds to 0 is no call (G-26); a rounding unit missing or not above zero is rejected naming it (G-27). D-140 accepted only Q-01 to Q-09."
-open question "When the inputs are incomplete and R would also be negative with a margin call due, only the input problems are listed: R is computed only from complete inputs. Should bank_would_post also be listed whenever E and the terms are available?"
+open question "PENDING owner confirmation of the main agent's proposed rulings (D-141 and the audit fixes): an amount that rounds to 0 is no call (G-26); a rounding unit missing or not above zero is rejected naming it (G-27); an absent posted inventory is a missing_input rejection while an empty one is zero (G-38, G-39); a base-currency line needs no FX rate (G-40); a security with no maturity date is a missing_input rejection (G-41). D-140 accepted only Q-01 to Q-09; D-141 decided only that the bank may post."

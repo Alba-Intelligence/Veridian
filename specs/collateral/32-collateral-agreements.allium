@@ -4,8 +4,9 @@
 -- Scope: the reference data of collateral management, slice 1 (D-139): the
 --   netting set and its trade membership, the collateral agreement (CSA) with
 --   its variation margin terms, the eligible collateral schedule with its
---   haircuts and concentration limits, and the collateral inventory held under
---   an agreement. All are received, bitemporal input series (01).
+--   haircuts and concentration limits, and the two collateral inventories of
+--   an agreement: collateral held by the bank and collateral posted by the
+--   bank (D-141, PROPOSED). All are received, bitemporal input series (01).
 -- Includes: what each term is, how a term arrives and is changed (version,
 --   succession, correction with four-eyes), and the rule that a missing term,
 --   an asset outside the schedule, a missing price or a missing FX rate is a
@@ -21,7 +22,7 @@
 --     workflow: later or out (collateral-management-plan.md section 1).
 --   - Veridian issues no margin call and is never the system of record for an
 --     agreement (D-042, D-139 (1)): terms come from the collateral system.
--- Dependencies: 01, 01b, 10, 16. Used by 32b and 32d.
+-- Dependencies: 01, 01b, 10, 16. Used by 32b, 32d and 32e.
 --
 -- ASSUMED values (D-139, D-140). No number of an agreement is written here.
 --   Every term is a data field of a received version. The values used by the
@@ -29,8 +30,13 @@
 --   haircuts, FX haircut 8%, concentration limit 25%, ...) are ASSUMED in
 --   docs/design/collateral-scenarios.md section 3 (A-01 to A-25) and live in
 --   the fixtures csa_terms.<agreement>, eligible_collateral_schedule.<agreement>
---   and collateral_inventory.<agreement> (scenarios section 7), never in a spec
---   or in code.
+--   and collateral_inventory.<agreement> (scenarios section 7, with a posted
+--   inventory per agreement, D-141), never in a spec or in code.
+--
+-- D-141 (owner: the bank may post; the two-way details are PROPOSED by the
+--   main agent, pending the owner, ASSUMED market practice [I]; the real CSA
+--   text decides): an agreement has two inventories, held and posted, valued
+--   by the same schedule and the same rules (ASSUMED symmetric schedule).
 --
 -- Vocabulary (docs/design/vocabulary.md, "Collateral management", unless
 --   marked NEW):
@@ -67,8 +73,13 @@
 --   concentration limit: a cap on the share of pool value one asset group may
 --     count; concentration group: the group a line belongs to for that cap.
 --     The group is NEW.
---   collateral inventory: the assets held by the bank under one agreement, by
+--   collateral inventory: the assets of one side under one agreement, by
 --     asset (cash per currency, securities by face amount).
+--   collateral held: the inventory the bank has received from the
+--     counterparty (series collateral_inventory). NEW.
+--   collateral posted: the inventory the bank has delivered to the
+--     counterparty, held by the counterparty (series
+--     collateral_inventory_posted). NEW.
 --   currency code: an ISO 4217 code ("USD", "EUR", "CHF"). Currencies are
 --     data here, not the instrument enum of instruments/ois-swap. NEW.
 --   ASSUMED: a value chosen so that tests can run; not a rule of an agreement
@@ -166,18 +177,23 @@ value EligibleCollateralSchedule {
             or concentration_limits.any(c => c.concentration_group = l.concentration_group))
 }
 
--- One asset held under an agreement. quantity is the cash amount for cash and
--- the face amount for a security, in the asset's currency.
+-- One asset of an inventory (held or posted). quantity is the cash amount for
+-- cash and the face amount for a security, in the asset's currency. form is
+-- required (never taken as cash by default). A security needs maturity_date
+-- to be matched to a residual maturity band; without it the margin call is
+-- rejected naming "maturity_date.<asset_ref>" (32d, missing_input, G-41).
 value CollateralHolding {
     asset_ref: String
     description: String
     asset_class: String
+    form: CollateralForm
     currency: String
     quantity: Decimal
     maturity_date: Timestamp?
 }
 
--- The content of one version of an agreement's collateral inventory.
+-- The content of one version of an agreement's collateral inventory, held or
+-- posted. An empty list is a real zero; an absent version is missing.
 value CollateralInventory {
     holdings: List<CollateralHolding>
 }
@@ -193,6 +209,7 @@ contract CollateralReferenceData {
     csa_terms_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CsaTerms?
     eligible_collateral_schedule_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> EligibleCollateralSchedule?
     collateral_inventory_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CollateralInventory?
+    collateral_inventory_posted_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CollateralInventory?
     -- The one line of the schedule that covers the holding at the date, or
     -- null when none does.
     eligible_line_for: (schedule: EligibleCollateralSchedule, holding: CollateralHolding, as_of: Timestamp) -> EligibleCollateralLine?
@@ -204,8 +221,8 @@ contract CollateralReferenceData {
     excluded_members: (membership: NettingSetMembership, netting_set: NettingSet, as_of: Timestamp, known_at: Timestamp) -> List<ref/ExcludedTrade>
 
     @invariant TermsAreInputVersions
-        -- CSA terms, the eligible collateral schedule, the collateral
-        -- inventory and netting set membership are input series (01): each
+        -- CSA terms, the eligible collateral schedule, both collateral
+        -- inventories and netting set membership are input series (01): each
         -- version has an effective period and a recorded time, nothing is
         -- edited in place, and a call is computed from the versions in force
         -- at its valuation date as known at its known_at. A CSA amendment is a
@@ -229,16 +246,19 @@ contract CollateralReferenceData {
         -- (invalid_term). No term is ever taken as zero, from another
         -- version or from another agreement (A-22). A missing version of the
         -- terms or of the schedule is missing in the same way; a missing
-        -- membership or inventory version is missing_input, and an absent
-        -- inventory is never read as zero collateral (32d). The derived
+        -- membership, held inventory or posted inventory version is
+        -- missing_input, and an absent inventory of either side is never read
+        -- as zero collateral (32d). The derived
         -- is_complete of CsaTerms, EligibleCollateralLine and
         -- EligibleCollateralSchedule is the formal test (32b rules). S-06.
 
     @invariant OnlyScheduledAssetsCount
-        -- An asset of the collateral inventory counts only through the one
+        -- An asset of either collateral inventory counts only through the one
         -- eligible collateral line that covers it: same asset class, same
-        -- currency, residual maturity at the valuation date inside the line's
-        -- band. An asset no line covers is ineligible: the margin call is
+        -- form, same currency, residual maturity at the valuation date inside
+        -- the line's band. A security with no maturity date is not matched at
+        -- all: it is a missing input, not an ineligible asset (G-41). An
+        -- asset with its inputs that no line covers is ineligible: the call is
         -- rejected and the asset is named (32b, ineligible_asset; G-20). It is
         -- never valued at zero and never left out silently (A-22).
 
@@ -248,11 +268,12 @@ contract CollateralReferenceData {
         -- when it is validated, before it is recorded.
 
     @invariant PricesAndRatesNeverDefaulted
-        -- A security without a price at the valuation date, or a currency
-        -- without an FX rate to the base currency at the valuation date,
-        -- rejects the margin call naming the security, or the currency pair
-        -- and the date (32b, missing_price G-22, missing_fx_rate G-21). Never
-        -- zero, never the previous day's value.
+        -- A security without a price at the valuation date, or a foreign
+        -- currency without an FX rate to the base currency at the valuation
+        -- date, rejects the margin call naming the security, or the currency
+        -- pair and the date (32d, missing_price G-22, missing_fx_rate G-21).
+        -- Never zero, never the previous day's value. The base currency needs
+        -- no rate: its rate is 1 by definition (32e PoolLine, G-40).
 
     @invariant MembersShareTheCounterparty
         -- A trade belongs to a netting set only if its counterparty (16,
@@ -289,8 +310,8 @@ entity NettingSet {
 }
 
 -- One collateral agreement (CSA) between the bank and one counterparty, over
--- one netting set. Its terms, schedule and inventory are bitemporal series;
--- the agreement itself holds only the references.
+-- one netting set. Its terms, schedule and inventories are bitemporal
+-- series; the agreement itself holds only the references.
 entity CollateralAgreement {
     agreement_ref: String
     counterparty_ref: String
@@ -298,8 +319,10 @@ entity CollateralAgreement {
     -- Versions carry CsaTerms.
     terms: data/InputSeries
     -- Versions carry CollateralInventory. Changed by collateral settlement in
-    -- 32c; in slice 1 a received input.
+    -- 32c; in slice 1 received inputs. Held: received by the bank. Posted:
+    -- delivered by the bank, held by the counterparty (D-141).
     collateral_inventory: data/InputSeries
+    collateral_inventory_posted: data/InputSeries
     recorded_at: Timestamp
 
     invariant AgreementHasCounterparty { counterparty_ref != "" }
@@ -333,7 +356,7 @@ rule RecordNettingSet {
 -- An agreement whose counterparty differs from its netting set's is refused at
 -- intake and reported to the source, never corrected here.
 rule RecordCollateralAgreement {
-    when: CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory)
+    when: CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory, collateral_inventory_posted)
     requires: data/permitted(adapter, "collateral.reference.record", counterparty_ref)
     requires: not exists CollateralAgreement{agreement_ref: agreement_ref}
     requires: netting_set.counterparty_ref = counterparty_ref
@@ -343,6 +366,7 @@ rule RecordCollateralAgreement {
         netting_set: netting_set,
         terms: terms,
         collateral_inventory: collateral_inventory,
+        collateral_inventory_posted: collateral_inventory_posted,
         recorded_at: now
     )
 }
@@ -367,7 +391,7 @@ surface CollateralReferenceIntake {
 
     provides:
         NettingSetReceived(adapter, netting_set_ref, counterparty_ref, membership, valid_from, valid_to?)
-        CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory)
+        CollateralAgreementReceived(adapter, agreement_ref, counterparty_ref, netting_set, terms, collateral_inventory, collateral_inventory_posted)
 
     contracts:
         demands CollateralReferenceData
@@ -378,11 +402,13 @@ surface CollateralReferenceIntake {
 ------------------------------------------------------------
 
 -- netting_set_members, csa_terms_at, eligible_collateral_schedule_at,
---   collateral_inventory_at: data/resolve_version (01) on the series, then
+--   collateral_inventory_at, collateral_inventory_posted_at:
+--   data/resolve_version (01) on the series, then
 --   the payload read by its schema (Julia, D-018).
--- eligible_line_for: matches asset class, currency and residual maturity
---   band; the residual maturity is counted from the valuation date (open
---   question on the band bounds below).
+-- eligible_line_for: matches asset class, form, currency and residual
+--   maturity band; the residual maturity is counted from the valuation date
+--   (open question on the band bounds below). Not called for a security with
+--   no maturity date (missing input).
 -- data/permitted(user, action, target): 04.
 
 ------------------------------------------------------------
@@ -394,3 +420,4 @@ open question "Feed kind: spec 10 DataSource.feed has no kind for collateral agr
 -- exactly a band boundary (1, 5 or 10 years at the valuation date).
 open question "Residual maturity band bounds: A-17 says 'up to 1 y; 1 to 5 y; 5 to 10 y; over 10 y'. Which band holds an asset of exactly 1, 5 or 10 years (for example open-low, closed-high or the reverse), and is residual maturity counted in calendar years or ACT/365F?"
 open question "Netting set membership is stated twice: by the membership series here (fixture netting_set_membership, scenarios section 7) and by the trade's netting_set_ref (16, TradeReferences). Which is authoritative? Until decided, a trade must appear in both to count, and a disagreement excludes it and lists it (MembersShareTheCounterparty)."
+open question "D-141 (PROPOSED): the posted inventory is valued with the same eligible collateral schedule, haircuts, FX haircut and concentration limits as the held inventory (ASSUMED symmetric schedule). A real CSA may give each party its own schedule; does the owner want a second schedule series for posted collateral?"

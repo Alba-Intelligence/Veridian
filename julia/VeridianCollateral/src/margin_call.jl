@@ -1,29 +1,35 @@
-# The variation margin check of spec 32b (ComputeVariationMargin) and its
-# rejections of spec 32d (RejectIncompleteInputs, RejectBankWouldPost).
+# The variation margin check of spec 32b (ComputeVariationMargin, the two-way rule of
+# D-141) and its rejections of spec 32d (RejectIncompleteInputs).
 #
 # Order: the gates first (every term, version, input and pool line must be present
-# and complete; each problem is listed by name), then the arithmetic.
+# and complete; each problem is listed by name), then the arithmetic. The bank may
+# post (D-141): a call the bank must pay is computed, never rejected.
 
 # The recorded result of one check (32b VariationMarginResult). Fields are nothing
-# where the check did not reach them; a rejected result has no amount. The identities
-# and the input versions are carried as passed (purity: nothing is read from a clock).
-struct VariationMarginResult
+# where the check did not reach them; a rejected result has no amount and no payer.
+# The identities and the input versions are carried as passed (purity: nothing is
+# read from a clock).
+@kwdef struct VariationMarginResult
     agreement_ref::String
     valuation_date::Date
     known_at::DateTime
     recorded_at::DateTime
-    terms::Union{Nothing, CsaTerms}
-    schedule::Union{Nothing, EligibleCollateralSchedule}
-    membership::Union{Nothing, NettingSetMembership}
-    inventory::Union{Nothing, CollateralInventory}
     outcome::Symbol
-    netting_set_exposure::Union{Nothing, Decimal}
-    credit_support_amount::Union{Nothing, Decimal}
-    pool::Union{Nothing, PoolValuation}
-    difference::Union{Nothing, Decimal}
-    amount::Union{Nothing, Decimal}
-    rejections::Set{RejectionItem}
-    excluded_trades::Vector{ExcludedTrade}
+    terms::Union{Nothing, CsaTerms} = nothing
+    schedule::Union{Nothing, EligibleCollateralSchedule} = nothing
+    membership::Union{Nothing, NettingSetMembership} = nothing
+    inventory_held::Union{Nothing, CollateralInventory} = nothing
+    inventory_posted::Union{Nothing, CollateralInventory} = nothing
+    netting_set_exposure::Union{Nothing, Decimal} = nothing
+    credit_support_amount::Union{Nothing, Decimal} = nothing
+    pool_held::Union{Nothing, PoolValuation} = nothing
+    pool_posted::Union{Nothing, PoolValuation} = nothing
+    collateral_position::Union{Nothing, Decimal} = nothing
+    difference::Union{Nothing, Decimal} = nothing
+    amount::Union{Nothing, Decimal} = nothing
+    payer::Union{Nothing, Symbol} = nothing
+    rejections::Set{RejectionItem} = Set{RejectionItem}()
+    excluded_trades::Vector{ExcludedTrade} = ExcludedTrade[]
 end
 
 is_margin_call(result::VariationMarginResult)::Bool = result.outcome in (:delivery, :return)
@@ -31,10 +37,6 @@ is_margin_call(result::VariationMarginResult)::Bool = result.outcome in (:delive
 "The rejections in a fixed order: by reason, then item (32b, the shown order)."
 sorted_rejections(result::VariationMarginResult) =
     sort(collect(result.rejections); by = i -> (String(i.reason), i.item))
-
-# 32d bank_would_post: the item names R, the requirement the bank would post for.
-# PROPOSED item text (no spec text): "R = <amount>".
-bank_would_post_item(r::Decimal) = RejectionItem(:bank_would_post, "R = " * format_amount(r))
 
 # One problem with a term: nothing when the term is present and usable.
 function term_problem(name::String, value, usable)::Union{Nothing, RejectionItem}
@@ -81,14 +83,21 @@ is_complete(t::CsaTerms)::Bool = isempty(term_rejections(t))
 is_complete(s::EligibleCollateralSchedule)::Bool = isempty(schedule_rejections(s) ∪ validate_schedule(s))
 
 """
-The pool lines that are not complete, each naming its asset (32d LineRejectionsNameTheAsset).
-The FX check needs the base currency: with it unknown, no FX rate is judged.
+The pool lines that are not complete, each naming its asset (32d LineRejectionsNameTheAsset),
+for one pool (held or posted; the same test for both). A security with no maturity date is
+rejected by its maturity_date item only: it is never also ineligible (G-41). The FX check
+needs the base currency: with it unknown, no FX rate is judged, and a base-currency line
+never is (G-40).
 """
 function pool_rejections(
         pool::PoolValuation, base_currency::Union{Nothing, AbstractString}, valuation_date::Date
     )::Set{RejectionItem}
     items = Set{RejectionItem}()
     for l in pool.lines
+        if !maturity_known(l)
+            push!(items, RejectionItem(:missing_input, "maturity_date.$(l.asset_ref)", l.asset_ref))
+            continue
+        end
         if l.eligible_line === nothing
             push!(items, RejectionItem(:ineligible_asset, l.description, l.asset_ref))
             continue
@@ -109,13 +118,14 @@ function pool_rejections(
 end
 
 """
-    margin_call(exposure, terms, schedule, membership, inventory, prices, fx_rates, valuation_date;
-                agreement_ref, known_at, recorded_at, business_day, trade_references,
-                netting_set_ref, counterparty, known_netting_sets)
+    margin_call(exposure, terms, schedule, membership, inventory_held, inventory_posted,
+                prices, fx_rates, valuation_date; agreement_ref, known_at, recorded_at,
+                business_day, trade_references, netting_set_ref, counterparty, known_netting_sets)
 
-One variation margin check (32b ComputeVariationMargin). Every input is nothing when
-its version is absent; `prices` and `fx_rates` are the dictionaries of `pool_valuation`.
-Required keywords, with no default:
+One variation margin check (32b ComputeVariationMargin, two-way, D-141). Every input is
+nothing when its version is absent; `prices` and `fx_rates` are the dictionaries of
+`pool_valuation`. Both inventories are valued by the same schedule and rules (ASSUMED
+symmetric, 32e). Required keywords, with no default:
 - `business_day`: the valuation calendar, a function Date -> Bool; nothing when it is
   not available (missing_input "valuation_calendar");
 - `trade_references`, `netting_set_ref`, `counterparty`, `known_netting_sets`: the
@@ -123,16 +133,17 @@ Required keywords, with no default:
 - `agreement_ref`, `known_at`, `recorded_at`: the identities of the result, carried as
   passed (recorded_at is not read from a clock, so the check is a pure function).
 
-PROPOSED (pending the owner, scenarios G-25 to G-27): R < 0 with no call due is
-`no_call`; `bank_would_post` only when a call would be made (|D| at or above the
-MTA and a rounded amount above 0). Accepted (32 Q-03): the MTA is tested on the net D
-before rounding, and a return can round below the MTA.
+The arithmetic (32b steps 1 to 5): R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b);
+B = V held - V posted; D = R - B. A delivery when D and R have the same sign (|D| rounded
+UP to the unit), otherwise a return (|D| rounded DOWN). No call when D = 0, when |D| is
+below the MTA (tested before rounding, both directions, Q-02, Q-03), or when the rounded
+amount is 0. The payer is the counterparty when D > 0, the bank when D < 0.
 """
 function margin_call(
         exposure::Union{Nothing, Decimal}, terms::Union{Nothing, CsaTerms},
         schedule::Union{Nothing, EligibleCollateralSchedule}, membership::Union{Nothing, NettingSetMembership},
-        inventory::Union{Nothing, CollateralInventory}, prices::AbstractDict, fx_rates::AbstractDict,
-        valuation_date::Date;
+        inventory_held::Union{Nothing, CollateralInventory}, inventory_posted::Union{Nothing, CollateralInventory},
+        prices::AbstractDict, fx_rates::AbstractDict, valuation_date::Date;
         agreement_ref::AbstractString, known_at::DateTime, recorded_at::DateTime,
         business_day::Union{Nothing, Function}, trade_references::AbstractVector{TradeReferences},
         netting_set_ref::AbstractString, counterparty::AbstractString,
@@ -148,7 +159,8 @@ function margin_call(
         union!(items, validate_schedule(schedule))
     end
     membership === nothing && push!(items, RejectionItem(:missing_input, "netting_set_membership"))
-    inventory === nothing && push!(items, RejectionItem(:missing_input, "collateral_inventory"))
+    inventory_held === nothing && push!(items, RejectionItem(:missing_input, "collateral_inventory"))
+    inventory_posted === nothing && push!(items, RejectionItem(:missing_input, "collateral_inventory_posted"))
     exposure === nothing && push!(items, RejectionItem(:missing_input, "netting_set_exposure"))
     if business_day === nothing
         push!(items, RejectionItem(:missing_input, "valuation_calendar"))
@@ -161,54 +173,66 @@ function margin_call(
                 push!(items, RejectionItem(:missing_input, "trade_references.$id"))
         end
     end
-    if inventory !== nothing
+    for inventory in (inventory_held, inventory_posted)
+        inventory === nothing && continue
         for h in inventory.holdings
             has_minor_unit(h.currency) || push!(items, RejectionItem(:invalid_term, "currency $(h.currency)"))
         end
     end
 
     base = terms === nothing ? nothing : terms.base_currency
-    pool = nothing
-    if inventory !== nothing && schedule !== nothing
-        pool = pool_valuation(inventory.holdings, schedule, prices, fx_rates, base, valuation_date)
-        union!(items, pool_rejections(pool, base, valuation_date))
+    pool_held = nothing
+    pool_posted = nothing
+    if schedule !== nothing
+        if inventory_held !== nothing
+            pool_held = pool_valuation(inventory_held.holdings, schedule, prices, fx_rates, base, valuation_date)
+            union!(items, pool_rejections(pool_held, base, valuation_date))
+        end
+        if inventory_posted !== nothing
+            pool_posted = pool_valuation(inventory_posted.holdings, schedule, prices, fx_rates, base, valuation_date)
+            union!(items, pool_rejections(pool_posted, base, valuation_date))
+        end
     end
     if !isempty(items)
         return VariationMarginResult(
-            agreement_ref, valuation_date, known_at, recorded_at, terms, schedule, membership, inventory,
-            :rejected, exposure, nothing, pool, nothing, nothing, items, ExcludedTrade[],
+            agreement_ref = agreement_ref, valuation_date = valuation_date, known_at = known_at,
+            recorded_at = recorded_at, outcome = :rejected, terms = terms, schedule = schedule,
+            membership = membership, inventory_held = inventory_held, inventory_posted = inventory_posted,
+            netting_set_exposure = exposure, pool_held = pool_held, pool_posted = pool_posted,
+            rejections = items,
         )
     end
 
-    # Arithmetic (steps 1 to 4 of 32b): every input below is present and complete.
+    # Arithmetic (steps 1 to 5 of 32b): every input below is present and complete.
     t = terms
     owed_by_counterparty = exposure + t.independent_amount_counterparty - t.csa_threshold_counterparty
     owed_by_bank = -exposure + t.independent_amount_bank - t.csa_threshold_bank
     r = max(owed_by_counterparty, zero(Decimal)) - max(owed_by_bank, zero(Decimal))
-    v = pool.pool_value::Decimal
-    d = r - v
+    value_held = pool_held.pool_value::Decimal
+    value_posted = pool_posted.pool_value::Decimal
+    b = value_held - value_posted
+    d = r - b
     size = abs(d)
     unit = t.rounding_unit::Decimal
     mta = t.minimum_transfer_amount::Decimal
-    rounded = d > 0 ? round_up_to_multiple(d, unit) : round_down_to_multiple(size, unit)
+    same_sign = (d > 0 && r > 0) || (d < 0 && r < 0)
+    rounded = same_sign ? round_up_to_multiple(size, unit) : round_down_to_multiple(size, unit)
     no_call = d == 0 || size < mta || rounded == 0
     excluded = excluded_trades(membership, trade_references, netting_set_ref, counterparty, known_netting_sets)
 
+    base_result = (
+        agreement_ref = agreement_ref, valuation_date = valuation_date, known_at = known_at,
+        recorded_at = recorded_at, terms = terms, schedule = schedule, membership = membership,
+        inventory_held = inventory_held, inventory_posted = inventory_posted,
+        netting_set_exposure = exposure, credit_support_amount = r, pool_held = pool_held,
+        pool_posted = pool_posted, collateral_position = b, difference = d,
+        excluded_trades = excluded,
+    )
     if no_call
-        return VariationMarginResult(
-            agreement_ref, valuation_date, known_at, recorded_at, terms, schedule, membership, inventory,
-            :no_call, exposure, r, pool, d, nothing, Set{RejectionItem}(), excluded,
-        )
+        return VariationMarginResult(; base_result..., outcome = :no_call)
     end
-    if r < 0
-        return VariationMarginResult(
-            agreement_ref, valuation_date, known_at, recorded_at, terms, schedule, membership, inventory,
-            :rejected, exposure, r, pool, d, nothing, Set([bank_would_post_item(r)]), excluded,
-        )
-    end
-    outcome = d > 0 ? :delivery : :return
     return VariationMarginResult(
-        agreement_ref, valuation_date, known_at, recorded_at, terms, schedule, membership, inventory,
-        outcome, exposure, r, pool, d, rounded, Set{RejectionItem}(), excluded,
+        ; base_result..., outcome = same_sign ? :delivery : :return,
+        amount = rounded, payer = d > 0 ? :counterparty : :bank,
     )
 end

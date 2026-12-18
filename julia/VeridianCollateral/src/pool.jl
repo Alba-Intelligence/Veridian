@@ -3,11 +3,14 @@
 # measured against the pool value before the limit (A-19, Q-06), and one rounding of
 # the total to the minor unit of the base currency (A-23).
 
-# One held asset with the inputs of its valuation. A field that could not be
+# One asset of a pool (held or posted) with the inputs of its valuation. holding_form and
+# maturity_date are the holding's own (32 CollateralHolding). A field that could not be
 # found is nothing: a line with a nothing input is incomplete and is never valued.
 struct PoolLine
     asset_ref::String
     description::String
+    holding_form::Symbol
+    maturity_date::Union{Nothing, Date}
     eligible_line::Union{Nothing, EligibleCollateralLine}
     currency::String
     quantity::Decimal
@@ -42,11 +45,20 @@ for T in (PoolLine, ConcentrationCheck, PoolValuation)
 end
 
 """
+    maturity_known(line)
+
+A cash holding needs no maturity; a security needs its maturity_date (32e PoolLine.maturity_known, G-41).
+"""
+maturity_known(line::PoolLine)::Bool = line.holding_form == :cash || line.maturity_date !== nothing
+
+"""
     is_complete(line)
 
-Eligible line, a price for a security, and an FX rate and FX haircut (32b PoolLine.is_complete).
+Maturity known, an eligible line, a price for a security, and an FX rate and FX haircut
+(32e PoolLine.is_complete). A base-currency line has rate 1 by definition (BaseCurrencyNeedsNoRate).
 """
 function is_complete(line::PoolLine)::Bool
+    maturity_known(line) || return false
     line.eligible_line === nothing && return false
     line.eligible_line.form == :security && line.price === nothing && return false
     return line.fx_rate !== nothing && line.fx_haircut !== nothing
@@ -120,7 +132,7 @@ function eligible_line_for(
     )::Union{Nothing, EligibleCollateralLine}
     matches = EligibleCollateralLine[]
     for line in schedule.lines
-        (line.asset_class == holding.asset_class && line.currency == holding.currency) || continue
+        (line.asset_class == holding.asset_class && line.currency == holding.currency && line.form == holding.form) || continue
         if line.form == :cash
             push!(matches, line)
             continue
@@ -146,8 +158,12 @@ function pool_line(
     price = line !== nothing && line.form == :security ? get(prices, holding.asset_ref, nothing) : nothing
     if base_currency === nothing
         # The base currency is unknown: no FX rate or FX haircut can be decided.
-        return PoolLine(holding.asset_ref, holding.description, line, holding.currency, holding.quantity, price, nothing, nothing)
+        return PoolLine(
+            holding.asset_ref, holding.description, holding.form, holding.maturity_date, line,
+            holding.currency, holding.quantity, price, nothing, nothing,
+        )
     end
+    # The base currency's rate is 1 by definition: a rate row for it is never read (G-40).
     fx_rate = holding.currency == base_currency ? one(Decimal) : get(fx_rates, holding.currency, nothing)
     fx_haircut = if line === nothing
         nothing
@@ -157,8 +173,8 @@ function pool_line(
         zero(Decimal)
     end
     return PoolLine(
-        holding.asset_ref, holding.description, line, holding.currency,
-        holding.quantity, price, fx_haircut, fx_rate,
+        holding.asset_ref, holding.description, holding.form, holding.maturity_date, line,
+        holding.currency, holding.quantity, price, fx_haircut, fx_rate,
     )
 end
 

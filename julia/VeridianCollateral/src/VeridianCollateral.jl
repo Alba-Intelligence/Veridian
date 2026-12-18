@@ -24,8 +24,8 @@ export CsaTerms, EligibleCollateralLine, EligibleCollateralSchedule, Concentrati
 export CollateralHolding, CollateralInventory, NettingSetMembership, RejectionItem
 export TradeReferences, ExcludedTrade, excluded_trades, validate_schedule, netting_set_exposure
 export PoolLine, PoolValuation, ConcentrationCheck, pool_valuation, eligible_line_for
-export is_complete, market_value, value_after_haircut
+export is_complete, market_value, value_after_haircut, maturity_known
 export VariationMarginResult, margin_call, is_margin_call, sorted_rejections
-export bank_would_post_item, format_amount
+export format_amount
 
 end # module

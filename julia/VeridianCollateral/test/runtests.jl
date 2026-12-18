@@ -24,5 +24,6 @@ include("golden_cases.jl")
     include("exposure_tests.jl")
     include("book_exposure_tests.jl")
     include("invariant_tests.jl")
+    include("two_way_tests.jl")
     include("negative_controls.jl")
 end

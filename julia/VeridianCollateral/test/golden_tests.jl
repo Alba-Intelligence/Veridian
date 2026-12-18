@@ -1,8 +1,9 @@
-# Golden cases G-01 to G-31 (scenarios section 5 and the ASSUMED additions G-28
-# to G-31): exact outcome, amount, pool value, concentration excess, R, D and the
-# named rejections, all in Decimal. Tags name the rule or invariant of spec 32b /
-# 32d that each case reproduces. G-25 to G-27 are PROPOSED (pending the owner);
-# G-28 to G-31 are ASSUMED additions of this audit.
+# Golden cases G-01 to G-41 (scenarios section 5): exact outcome, payer, amount, held
+# and posted pool values, the collateral position B, concentration excess, R, D and
+# the named rejections, all in Decimal. Tags name the rule or invariant of spec 32b /
+# 32d / 32e that each case reproduces. G-07 changed under D-141 (a delivery by the
+# bank, was a rejection); G-25 to G-27 and G-32 to G-41 are PROPOSED (pending the
+# owner); G-28 to G-31 are ASSUMED additions of this audit.
 
 const GOLDEN_RULE = Dict(
     "G-01" => "32b NoCallBelowMinimumTransferAmount",
@@ -11,7 +12,7 @@ const GOLDEN_RULE = Dict(
     "G-04" => "32b DeliveryRoundsUp, PoolValueFormula",
     "G-05" => "32b ReturnRoundsDown",
     "G-06" => "32b ReturnRoundsDown, PoolValueFormula",
-    "G-07" => "32d RejectBankWouldPost, NegativeRequirementRejected",
+    "G-07" => "32b DeliveryOrReturnBySign, PayerFollowsDifference (D-141: the bank posts)",
     "G-08" => "32b NoCallBelowMinimumTransferAmount (D = 0)",
     "G-09" => "32b NoCallBelowMinimumTransferAmount (return below MTA)",
     "G-10" => "32b DeliveryRoundsUp (large exposure)",
@@ -27,40 +28,69 @@ const GOLDEN_RULE = Dict(
     "G-20" => "32d RejectIncompleteInputs, LineRejectionsNameTheAsset (ineligible)",
     "G-21" => "32d LineRejectionsNameTheAsset (missing FX rate)",
     "G-22" => "32d LineRejectionsNameTheAsset (missing price)",
-    "G-23" => "32b PoolValueRoundedOnce (half-even), DeliveryRoundsUp",
-    "G-24" => "32b ConcentrationLimitApplied (excess listed), DeliveryRoundsUp",
-    "G-25" => "PROPOSED: 32d NegativeRequirementRejected; 32b NoCallBelowMinimumTransferAmount",
+    "G-23" => "32e PoolValueRoundedOnce (half-even), DeliveryRoundsUp",
+    "G-24" => "32e ConcentrationLimitApplied (excess listed), DeliveryRoundsUp",
+    "G-25" => "PROPOSED: 32b NoCallBelowMinimumTransferAmount (negative R below the MTA)",
     "G-26" => "PROPOSED: 32b CallAmountIsPositive (return rounds to 0)",
     "G-27a" => "PROPOSED: 32d InputRejectionsNameEveryTerm (rounding unit missing)",
     "G-27b" => "PROPOSED: 32d InputRejectionsNameEveryTerm (rounding unit not above zero)",
     "G-28" => "ASSUMED: 32b CreditSupportAmountFormula (all four CSA amounts nonzero, both sides)",
     "G-29" => "ASSUMED: 32b CreditSupportAmountFormula (negative exposure, counterparty side)",
-    "G-30" => "ASSUMED: 32b PoolValueRoundedOnce (total rounded once, not per line)",
-    "G-31" => "ASSUMED: 32b PoolLine.value_after_haircut (haircuts added, not multiplied)",
+    "G-30" => "ASSUMED: 32e PoolValueRoundedOnce (total rounded once, not per line)",
+    "G-31" => "ASSUMED: 32e PoolLine.value_after_haircut (haircuts added, not multiplied)",
+    "G-32" => "PROPOSED: 32b DeliveryRoundsUp, PayerFollowsDifference (bank posts from nothing)",
+    "G-33" => "PROPOSED: 32b ReturnRoundsDown, CollateralPositionFormula (counterparty returns)",
+    "G-34" => "PROPOSED: 32b DeliveryOrReturnBySign (one net transfer)",
+    "G-35" => "PROPOSED: 32e SameRulesBothSides (both pools, foreign cash on the posted side)",
+    "G-36" => "PROPOSED: 32b NoCallBelowMinimumTransferAmount (bank side, D below MTA)",
+    "G-37" => "PROPOSED: 32b CreditSupportAmountFormula (bank threshold and IA with R < 0)",
+    "G-38" => "PROPOSED: 32d AbsentInventoryNeverZero (absent posted inventory)",
+    "G-39" => "PROPOSED: 32b CollateralPositionFormula (empty posted inventory is 0)",
+    "G-40" => "PROPOSED: 32e BaseCurrencyNeedsNoRate (USD needs no FX rate)",
+    "G-41" => "PROPOSED: 32d LineRejectionsNameTheAsset (maturity_date item, never ineligible)",
 )
 
-# The inputs of one golden case, run through the rule.
+# The inputs of one golden case, run through the rule. An absent posted inventory
+# (G-38) is passed as nothing.
 function run_golden(c::GoldenCase)
     terms = usd_terms(; c.terms...)
-    inventory = CollateralInventory(holdings = c.holdings)
+    inventory_held = CollateralInventory(holdings = c.holdings)
+    inventory_posted = c.posted_absent ? nothing : CollateralInventory(holdings = c.posted)
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
     schedule = demo_schedule(lines = c.lines === nothing ? demo_lines() : c.lines)
-    return call_margin(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
+    return call_margin(
+        c.exposure, terms, schedule, membership, inventory_held, c.prices, DEMO_FX, VALUATION_DATE;
+        inventory_posted = inventory_posted
+    )
 end
 
-@testset "golden cases G-01 to G-31" begin
+@testset "golden cases G-01 to G-41" begin
     for c in GOLDEN_CASES
         # spec tag per case: GOLDEN_RULE[id] names the rule, the testset name carries it
         @testset "spec: $(GOLDEN_RULE[c.id]), $(c.id)" begin
             res = run_golden(c)
             @test res.outcome == c.outcome
             @test res.amount == c.amount
+            # the payer is given by the note for some cases; a call has one, a no call or rejection none
+            c.payer !== nothing && @test res.payer == c.payer
+            if c.outcome in (:delivery, :return)
+                @test res.payer in (:counterparty, :bank)
+            else
+                @test res.payer === nothing
+            end
             if c.pool_value !== nothing
-                @test res.pool !== nothing
-                @test res.pool.pool_value == c.pool_value
+                @test res.pool_held !== nothing
+                @test res.pool_held.pool_value == c.pool_value
+            end
+            if c.posted_value !== nothing
+                @test res.pool_posted !== nothing
+                @test res.pool_posted.pool_value == c.posted_value
+            end
+            if c.position !== nothing
+                @test res.collateral_position == c.position
             end
             if c.excess !== nothing
-                @test res.pool.concentration_excess == c.excess
+                @test res.pool_held.concentration_excess == c.excess
             end
             if c.credit_support !== nothing
                 @test res.credit_support_amount == c.credit_support
@@ -74,11 +104,54 @@ end
     end
 end
 
-@testset "golden case G-07 names R in the rejection item" begin
-    # spec: 32d RejectBankWouldPost, G-07
+@testset "golden case G-07: the bank posts, rejection retired (D-141)" begin
+    # spec: 32b DeliveryOrReturnBySign, 32d (bank_would_post retired), G-07
     res = run_golden(only(filter(c -> c.id == "G-07", GOLDEN_CASES)))
-    item = only(res.rejections)
-    @test item.reason == :bank_would_post
-    @test item.item == "R = -750000.00"
-    @test item.asset_ref === nothing
+    @test res.outcome == :delivery
+    @test res.payer == :bank
+    @test isempty(res.rejections)
+    @test !(:bank_would_post in VeridianCollateral.REJECTION_REASONS)
+end
+
+@testset "golden case G-38: the rejection names the absent posted inventory" begin
+    # spec: 32d AbsentInventoryNeverZero, G-38
+    res = run_golden(only(filter(c -> c.id == "G-38", GOLDEN_CASES)))
+    @test res.pool_posted === nothing
+    @test res.collateral_position === nothing
+    @test res.payer === nothing
+    @test res.amount === nothing
+end
+
+@testset "golden case G-40: a USD row in the rate table is ignored (no rate needed)" begin
+    # spec: 32e BaseCurrencyNeedsNoRate (a rate row for the base currency is ignored), G-40
+    c = only(filter(c -> c.id == "G-40", GOLDEN_CASES))
+    terms = usd_terms(; c.terms...)
+    membership = NettingSetMembership(trade_ids = Set(["T-1"]))
+    schedule = demo_schedule()
+    inventory = CollateralInventory(holdings = c.holdings)
+    no_usd = call_margin(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
+    with_usd = call_margin(
+        c.exposure, terms, schedule, membership, inventory, c.prices,
+        merge(DEMO_FX, Dict("USD" => dec("1.2000"))), VALUATION_DATE
+    )
+    @test no_usd.amount == dec("600000.00")
+    # the result is compared field by field: VariationMarginResult has no value equality
+    @test with_usd.outcome == no_usd.outcome
+    @test with_usd.amount == no_usd.amount
+    @test with_usd.payer == no_usd.payer
+    @test with_usd.pool_held.pool_value == no_usd.pool_held.pool_value
+    @test isempty(no_usd.rejections)
+end
+
+@testset "golden case G-41: the maturity date, once given, values the security (no call)" begin
+    # spec: 32d LineRejectionsNameTheAsset, 32e PoolLine.maturity_known; G-41 (with maturity 2029-12-15)
+    holding = security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", MAT_UST_1_5Y)
+    res = call_margin(
+        dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
+        CollateralInventory(holdings = [holding]), Dict("UST-NOMAT" => dec("99.00")), DEMO_FX, VALUATION_DATE
+    )
+    @test res.outcome == :no_call
+    @test res.pool_held.pool_value == dec("970200.00")
+    @test res.difference == dec("29800.00")
+    @test isempty(res.rejections)
 end
