@@ -5,6 +5,10 @@
 #   julia --project=test test/runtests.jl
 using Test
 using VeridianCollateral
+# Test-only: the priced demo book (book_exposure_tests.jl).
+using VeridianIRSBook: demo_book, demo_market
+using VeridianInstruments: present_value, USD
+import VeridianCanonical as VC
 
 include("helpers.jl")
 include("golden_cases.jl")
@@ -17,6 +21,8 @@ include("golden_cases.jl")
     include("golden_tests.jl")
     include("rejection_tests.jl")
     include("excluded_trades_tests.jl")
+    include("exposure_tests.jl")
+    include("book_exposure_tests.jl")
     include("invariant_tests.jl")
     include("negative_controls.jl")
 end
