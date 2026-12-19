@@ -1,4 +1,4 @@
-# The production models: `irs:price_chunk`, `irs:value_chunk` and `irs:charge` (the swap book of
+# The production models: `irs:price_chunk`, `irs:value_chunk`, `irs:pv_chunk` (src/PvChunk.jl) and `irs:charge` (the swap book of
 # VeridianIRSBook, its GIRR delta charge of VeridianFRTB). Registered by bin/worker.jl
 # on every start, with or without VERIDIAN_TEST_MODELS.
 #
@@ -21,6 +21,7 @@ production_model_code(name::AbstractString) = "model_code/sha256_v1/" * bytes2he
 const IRS_PRICE_CHUNK = production_model_code("irs:price_chunk")
 const IRS_CHARGE = production_model_code("irs:charge")
 const IRS_VALUE_CHUNK = production_model_code("irs:value_chunk")
+const IRS_PV_CHUNK = production_model_code("irs:pv_chunk")
 
 "The text of input `name`."
 function input_text(inputs::AbstractDict{<:AbstractString, Vector{UInt8}}, name::AbstractString)
@@ -169,5 +170,6 @@ function register_production_models!()
     register_model!(IRS_PRICE_CHUNK, price_chunk)
     register_model!(IRS_CHARGE, irs_charge)
     register_model!(IRS_VALUE_CHUNK, value_chunk)
+    register_model!(IRS_PV_CHUNK, pv_chunk)
     return nothing
 end

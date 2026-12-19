@@ -23,6 +23,7 @@ include("Messages.jl")
 include("Models.jl")
 include("TestModels.jl")
 include("ProductionModels.jl")
+include("PvChunk.jl")
 include("Loop.jl")
 include("WarmUp.jl")
 
