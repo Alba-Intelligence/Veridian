@@ -66,7 +66,7 @@ terms and realistic cases. This file gives them.
 | A-19 | Concentration limit | IG corporate bonds count for at most 25% of the pool value after haircut, before this limit. The excess counts zero and is listed. | [I] Limits of this kind exist. | G-24 changes. |
 | A-20 | Prices | Mid prices per 100 face, dirty (with accrued interest), as of the valuation date, an input. | [I] Usual valuation basis. | Values change. |
 | A-21 | FX rates on 2026-12-15 (USD for one unit) | EUR 1.0850; GBP 1.2700; JPY 0.0067; CHF missing on purpose (G-21). | Round, realistic levels [I]. | FX cases change. |
-| A-22 | Asset outside the schedule, missing price, missing FX rate, security with no maturity date | The call is rejected and the asset is named. Never valued at zero, never defaulted. No FX rate is needed for USD (G-40). | CLAUDE.md: no silent fallback. | none |
+| A-22 | Asset outside the schedule, missing price, missing FX rate, security with no maturity date | The call is rejected and the asset is named. Never valued at zero, never defaulted. A security with no maturity date is outside the schedule (ineligible, D-142, G-41). No FX rate is needed for USD (G-40). | CLAUDE.md: no silent fallback. | none |
 | A-23 | Rounding of the pool value | Pool value after haircut, rounded once at the total, to the cent, half-even (D-015). | Project rule D-015. | G-23 changes. |
 | A-24 | Who chooses the asset | The counterparty chooses which eligible asset to deliver. The check only verifies the value after haircut. It does not choose. | [I] Usual: the giver chooses. | Allocation logic needed. |
 | A-25 | Swaption volatility (story S-07) | Normal (Bachelier) volatility 80 bp = 0.0080. | [I] Realistic USD level. | S-07 amounts. |
@@ -116,13 +116,17 @@ V = sum over assets of market value x (1 - asset haircut - FX haircut) x FX rate
 market value = cash amount, or face x price / 100; FX haircut 0 for USD; FX rate = USD for one unit. For USD itself
 the rate is 1 by definition: it is not read and not needed, and a USD row in the rate table is ignored (G-40).
 Then the concentration limit (A-19) removes the excess, and the total is rounded once (A-23).
-Any asset outside the schedule, a missing price, a missing FX rate for a foreign currency, or a security with no
-maturity date rejects the call and names the asset (A-22, G-41).
+Any asset outside the schedule, a missing price, or a missing FX rate for a foreign currency rejects the call and
+names the asset (A-22). A security with no maturity date cannot be placed in a residual maturity band, so it is
+outside the schedule: an ineligible asset (D-142, G-41). A currency with no known minor unit, as the base currency or
+in an eligible collateral line, is an invalid term with sub-reason unknown_currency (D-142, G-42).
 Substitution: the counterparty swaps one asset for another. The check verifies that V after the swap still covers R
 (the call is recomputed; it does not change if V does not change).
 
-Points the owner answered for tests (D-140, section 9), still to confirm against the real CSA:
-- MTA on the net amount D, the same for both directions; tested before rounding; a return rounds down.
+Points the owner answered for tests (D-140, D-142, section 9), still to confirm against the real CSA:
+- MTA on the net amount D, the same for both directions; tested before rounding; a return rounds down. Decided
+  (D-142): a return that rounds below the MTA is still made (for example MTA 505,000, |D| 509,000, unit 10,000:
+  return 500,000).
 - A full return that rounding cuts (G-12 leaves 4,567.89 held) is allowed.
 - Haircuts are added; the concentration limit is measured on the pool value before the limit.
 Still open (D-141, PROPOSED): one net transfer or two legs (G-34); the same schedule for posted collateral; whether an
@@ -164,7 +168,9 @@ The owner decided that the bank may post (D-141): the rejection "bank would post
 delivery by the bank. G-25 to G-27 are
 PROPOSED rulings of the main agent, added on 2026-12-18 with the audit fixes of specs 32b and 32d: an amount that rounds
 to 0 is no call; a rounding unit that is missing or not above zero rejects naming it; G-25 is now plain no call by the MTA
-rule. They are PENDING the owner's confirmation (open question in spec 32d). The first reproduction, before D-141, was
+rule. They are PENDING the owner's confirmation (open question in spec 32d). In short: G-01 to G-24 per D-140 (G-07
+per D-141); G-25 to G-40 per D-141, PROPOSED; G-41, G-42, Q-03 and the S-14 mirror book ACCEPTED by the owner
+(D-142). The first reproduction, before D-141, was
 `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_amended.jl` (integer cents, no floating point).
 
 Two-way rule (D-141, PROPOSED by the main agent as ASSUMED market practice [I], pending the owner; the real CSA text
@@ -189,15 +195,18 @@ for every delivery and the bank for every return. Reproduced, with G-32 to G-39,
 
 G-32 to G-39 are PROPOSED (D-141 two-way rule), pending the owner like G-25 to G-31.
 
-Two more input cases (PROPOSED, pending the owner). Valuation date 2026-12-15, base currency USD, schedule A-16 and
-A-17. Reproduced by `/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_g40_g41.jl`, which also does the FX lookup and
-the match to a maturity band (Rational{BigInt}, no floating point; residual maturity counted ACT/365F, away from band
-edges). The script also re-runs G-16 and G-21 as controls: both give the results in the table below.
+Three more input cases. G-40 is PROPOSED under D-141, pending the owner. G-41 and G-42 follow rulings the owner
+ACCEPTED (D-142). Valuation date 2026-12-15, base currency USD, schedule A-16 and A-17. Reproduced by
+`/home/emmanuel/.claude/jobs/f34f6f29/tmp/scen/golden_g40_g42.jl`, which also does the FX lookup, the match to a
+maturity band and the minor-unit check (Rational{BigInt}, no floating point; residual maturity counted ACT/365F, away
+from band edges; ISO 4217 minor units USD, EUR, GBP, CHF 2 and JPY 0). The script also re-runs G-16 and G-21 as
+controls: both give the results in the tables of this section.
 
 | Id | E | Held | Other | Expected | Tests |
 |---|---|---|---|---|---|
 | G-40 | 1,000,000.00 | USD cash 400,000 (400,000.00) | FX table has EUR 1.0850 and no USD row | delivery 600,000.00, payer counterparty (D 600,000.00). The same with a USD row of 1.2000: the row is ignored | USD needs no FX rate: its rate is 1 by definition, never read |
-| G-41 | 1,000,000.00 | UST face 1,000,000 at 99.00, asset_ref "UST-NOMAT", no maturity date | | REJECT missing_input "maturity_date.UST-NOMAT" (with a maturity of 2029-12-15: band 1-5 y, V 970,200.00, no call) | a security with no maturity date cannot be matched to a band; never ineligible by default, never valued |
+| G-41 | 1,000,000.00 | UST face 1,000,000 at 99.00, asset_ref "UST-NOMAT", no maturity date | | REJECT ineligible_asset, asset "UST-NOMAT" (with a maturity of 2029-12-15: band 1-5 y, V 970,200.00, D 29,800.00, no call) | a security that cannot be placed in a residual maturity band is not eligible (D-142) |
+| G-42 | 1,000,000.00 | USD cash 400,000 | base currency "XYZ" (no known minor unit); variant: base USD with an eligible collateral line in "XYZ" | REJECT invalid_term, sub-reason unknown_currency, item "currency XYZ" (both variants) | a currency with no known minor unit cannot be rounded, so the term is unusable (D-142) |
 
 Collateral mixes. Prices per 100 face; FX on 2026-12-15 (A-21). V is computed by the rule of section 4.1.
 
@@ -252,8 +261,8 @@ rejection. S-01 to S-13 run on either book of S-14 and S-15.
 - S-14 The bank receives collateral (D-141). The book is the demo book with every trade's direction turned round, so
   its net PV from the bank's side is +167,765,035.37 for n = 1000 (the mirror of S-15). The counterparty owes the bank
   and delivers collateral to it. Day one, with no collateral held: a delivery by the counterparty of 167,770,000.00
-  (R rounded up to 10,000). The mirror is a demo construction, ASSUMED: it is not a second real portfolio. The owner may
-  prefer a separately generated book with its own counterparty and agreement (open question in spec 32b).
+  (R rounded up to 10,000). The mirror is a demo construction: it is not a second real portfolio. The owner accepted
+  it for the "bank receives" demo (D-142).
 - S-15 The bank posts collateral (D-141). The book is the demo book as priced, from the holder's (the bank's) side:
   net PV -167,765,035.37 for n = 1000. The bank owes the counterparty and posts collateral to it. Day one, with no
   collateral posted: a delivery by the bank of 167,770,000.00 (|R| rounded up to 10,000). Later days: when the bank
@@ -275,7 +284,7 @@ All are bitemporal input series (spec 01): each version has an effective date an
   each with its form and, for a security, its maturity date).
 - `collateral_inventory_posted.<agreement>`: collateral posted by the bank, same shape (D-141). An absent version is a
   rejection; an empty version is zero.
-- `golden_cases_vm.<version>`: G-01 to G-41, inputs and expected results.
+- `golden_cases_vm.<version>`: G-01 to G-42, inputs and expected results.
 New acceptance tests for slice 1: pool value equals the sum of section 4.1 by hand; an ineligible asset, missing
 price or missing FX rate rejects and names the asset; a substitution with equal value leaves the call unchanged.
 
@@ -300,7 +309,8 @@ arrive (Q-08). Q-01 was later answered by the owner (D-141): the bank may post.
   ANSWERED by the owner, D-141: the bank may post; the demo has two books, one where the bank receives collateral and
   one where it posts (S-14, S-15). The two-way details (section 4) are PROPOSED by the main agent, pending the owner.]
 - Q-02 MTA on the net amount, same for both directions? [Yes.]
-- Q-03 MTA tested before rounding? [Yes.]
+- Q-03 MTA tested before rounding? [Yes. Confirmed by the owner (D-142): a return that rounds below the MTA is still
+  made.]
 - Q-04 Return rounded down even when it leaves a small balance (G-12)? [Yes, until the CSA says otherwise.]
 - Q-05 Haircuts added, not multiplied (A-18)? [Added.]
 - Q-06 Concentration limit base (A-19)? [Pool value before the limit.]

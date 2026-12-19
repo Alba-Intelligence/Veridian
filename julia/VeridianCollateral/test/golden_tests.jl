@@ -1,4 +1,4 @@
-# Golden cases G-01 to G-41 (scenarios section 5): exact outcome, payer, amount, held
+# Golden cases G-01 to G-42 (scenarios section 5): exact outcome, payer, amount, held
 # and posted pool values, the collateral position B, concentration excess, R, D and
 # the named rejections, all in Decimal. Tags name the rule or invariant of spec 32b /
 # 32d / 32e that each case reproduces. G-07 changed under D-141 (a delivery by the
@@ -47,8 +47,13 @@ const GOLDEN_RULE = Dict(
     "G-38" => "PROPOSED: 32d AbsentInventoryNeverZero (absent posted inventory)",
     "G-39" => "PROPOSED: 32b CollateralPositionFormula (empty posted inventory is 0)",
     "G-40" => "PROPOSED: 32e BaseCurrencyNeedsNoRate (USD needs no FX rate)",
-    "G-41" => "PROPOSED: 32d LineRejectionsNameTheAsset (maturity_date item, never ineligible)",
+    "G-41" => "ACCEPTED D-142: 32d LineRejectionsNameTheAsset (no maturity date: ineligible_asset, never missing_input)",
+    "G-42" => "ACCEPTED D-142: 32d UnknownCurrencyNamed (base currency with no minor unit: invalid_term, unknown_currency)",
+    "G-42b" => "ACCEPTED D-142: 32d UnknownCurrencyNamed (eligible collateral line in a currency with no minor unit)",
 )
+
+# A golden rejection: (reason, item, asset_ref) or, for invalid_term, (reason, item, asset_ref, sub_reason).
+golden_item(t) = length(t) == 4 ? RejectionItem(t[1], t[2], t[3]; sub_reason = t[4]) : RejectionItem(t[1], t[2], t[3])
 
 # The inputs of one golden case, run through the rule. An absent posted inventory
 # (G-38) is passed as nothing.
@@ -64,7 +69,7 @@ function run_golden(c::GoldenCase)
     )
 end
 
-@testset "golden cases G-01 to G-41" begin
+@testset "golden cases G-01 to G-42" begin
     for c in GOLDEN_CASES
         # spec tag per case: GOLDEN_RULE[id] names the rule, the testset name carries it
         @testset "spec: $(GOLDEN_RULE[c.id]), $(c.id)" begin
@@ -98,7 +103,7 @@ end
             if c.difference !== nothing
                 @test res.difference == c.difference
             end
-            expected = Set(RejectionItem(r, i, a) for (r, i, a) in c.rejections)
+            expected = Set(golden_item(t) for t in c.rejections)
             @test res.rejections == expected
         end
     end
@@ -154,4 +159,23 @@ end
     @test res.pool_held.pool_value == dec("970200.00")
     @test res.difference == dec("29800.00")
     @test isempty(res.rejections)
+end
+
+@testset "golden case G-41: no maturity date is never a missing_input (negative control, D-142)" begin
+    # spec: 32d PlacedOnlyWithMaturity, LineRejectionsNameTheAsset
+    res = run_golden(only(filter(c -> c.id == "G-41", GOLDEN_CASES)))
+    @test res.outcome == :rejected
+    @test !any(i -> i.reason == :missing_input, res.rejections)
+    @test !any(i -> startswith(i.item, "maturity_date"), res.rejections)
+end
+
+@testset "golden cases G-42, G-42b: an unknown currency is invalid_term with sub-reason unknown_currency (D-142)" begin
+    # spec: 32d UnknownCurrencyNamed, RejectionItem.sub_reason (only for invalid_term)
+    for id in ("G-42", "G-42b")
+        res = run_golden(only(filter(c -> c.id == id, GOLDEN_CASES)))
+        @test res.outcome == :rejected
+        @test res.amount === nothing
+        @test res.payer === nothing
+        @test res.rejections == Set([RejectionItem(:invalid_term, "currency XYZ", sub_reason = :unknown_currency)])
+    end
 end

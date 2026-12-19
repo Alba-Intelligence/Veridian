@@ -2,6 +2,22 @@
 # and refuse an unknown enum-like form. Exact inputs (Integer, Rational, decimal
 # text) are accepted.
 
+@testset "RejectionItem carries an optional sub-reason, for invalid_term only (D-142)" begin
+    # spec: 32b RejectionItem.sub_reason (RejectionSubReason), 32d UnknownCurrencyNamed
+    t = RejectionItem(:invalid_term, "currency XYZ", sub_reason = :unknown_currency)
+    @test t.sub_reason == :unknown_currency
+    @test t.item == "currency XYZ"
+    @test t.asset_ref === nothing
+    @test RejectionItem(:invalid_term, "rounding_unit").sub_reason === nothing
+    @test t == RejectionItem(:invalid_term, "currency XYZ", sub_reason = :unknown_currency)
+    @test t != RejectionItem(:invalid_term, "currency XYZ")
+    # a sub-reason belongs to invalid_term only
+    @test_throws ArgumentError RejectionItem(:missing_term, "currency XYZ", sub_reason = :unknown_currency)
+    @test_throws ArgumentError RejectionItem(:ineligible_asset, "UST X", "UST-X", sub_reason = :unknown_currency)
+    # a sub-reason outside the closed list is refused
+    @test_throws ArgumentError RejectionItem(:invalid_term, "currency XYZ", sub_reason = :not_a_sub_reason)
+end
+
 @testset "CsaTerms refuses a Float64 amount (H3)" begin
     # spec: 32 CsaTerms (every amount is a Decimal; money is never floating point)
     @test_throws ArgumentError CsaTerms(minimum_transfer_amount = 500000.0)

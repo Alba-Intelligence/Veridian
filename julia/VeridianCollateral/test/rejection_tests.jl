@@ -24,14 +24,14 @@ end
 
 rejected_items(res) = Set(res.rejections)
 
-@testset "RejectionItem: the asset reasons and the maturity item carry the asset" begin
-    # spec: 32d RejectionReason, 32b RejectionItem (asset_ref present for the three asset reasons
-    #       and for the maturity_date item)
+@testset "RejectionItem: the asset reasons carry the asset; there is no maturity_date item (D-142)" begin
+    # spec: 32d RejectionReason, 32b RejectionItem (asset_ref present for the three asset reasons only)
     @test RejectionItem(:missing_term, "rounding_unit").asset_ref === nothing
     @test RejectionItem(:missing_price, "missing price for UST F", "UST-F").asset_ref == "UST-F"
-    @test RejectionItem(:missing_input, "maturity_date.UST-X", "UST-X").asset_ref == "UST-X"
     @test_throws ArgumentError RejectionItem(:missing_price, "missing price for UST F")
-    @test_throws ArgumentError RejectionItem(:missing_input, "maturity_date.UST-X")
+    # a security with no maturity date is ineligible_asset, never a missing_input item (D-142, G-41)
+    @test RejectionItem(:ineligible_asset, "UST no maturity", "UST-X").asset_ref == "UST-X"
+    @test_throws ArgumentError RejectionItem(:missing_input, "maturity_date.UST-X", "UST-X")
     @test_throws ArgumentError RejectionItem(:missing_term, "rounding_unit", "UST-F")
     @test_throws ArgumentError RejectionItem(:missing_input, "collateral_inventory", "UST-F")
     @test_throws ArgumentError RejectionItem(:not_a_reason, "x")
@@ -218,14 +218,14 @@ end
     )
 end
 
-@testset "a security with no maturity date is rejected naming the item, never ineligible (G-41)" begin
-    # spec: 32d LineRejectionsNameTheAsset (maturity_date item), 32e PoolLine.maturity_known, 32 OnlyScheduledAssetsCount
+@testset "a security with no maturity date is ineligible_asset, naming the asset (G-41, D-142)" begin
+    # spec: 32d LineRejectionsNameTheAsset, PlacedOnlyWithMaturity; 32e PoolLine.maturity_known (derived), 32 OnlyScheduledAssetsCount
     res = vm(
         holdings = [security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)],
         prices = Dict("UST-NOMAT" => dec("99.00"))
     )
     @test res.outcome == :rejected
-    @test rejected_items(res) == Set([RejectionItem(:missing_input, "maturity_date.UST-NOMAT", "UST-NOMAT")])
+    @test rejected_items(res) == Set([RejectionItem(:ineligible_asset, "UST no maturity", "UST-NOMAT")])
     @test res.pool_held.is_complete == false
     @test res.amount === nothing
 end
@@ -334,16 +334,30 @@ end
     # spec: 32 CsaTermsNeverDefaulted (invalid_term, named); the base currency has no minor unit
     res = vm(terms = usd_terms(base_currency = "XYZ"), holdings = CollateralHolding[])
     @test res.outcome == :rejected
-    @test rejected_items(res) == Set([RejectionItem(:invalid_term, "base_currency")])
+    # the item names the currency, with the sub-reason (D-142, G-42); no base_currency item
+    @test rejected_items(res) == Set([RejectionItem(:invalid_term, "currency XYZ", sub_reason = :unknown_currency)])
     @test res.pool_held !== nothing
     @test res.pool_held.pool_value === nothing
 end
 
-@testset "a holding in a currency without a minor unit is named (M2)" begin
-    # spec: 32 CsaTermsNeverDefaulted (invalid_term, named); the item names the currency
+@testset "a holding in a currency without a minor unit matches no line: ineligible_asset (D-142)" begin
+    # spec: 32d UnknownCurrencyNamed (no currency item for a holding), 32e eligible_line_for (a holding in an
+    # unknown currency matches no line); the holding is named as ineligible, never as invalid_term
     res = vm(holdings = [cash_holding("XYZ-CASH", "XYZ", "1000.00")])
     @test res.outcome == :rejected
-    @test RejectionItem(:invalid_term, "currency XYZ") in res.rejections
+    @test rejected_items(res) == Set([RejectionItem(:ineligible_asset, "XYZ cash", "XYZ-CASH")])
+end
+
+@testset "a missing maturity date is ineligible_asset, never missing_input (negative control, D-142, G-41)" begin
+    # spec: 32d PlacedOnlyWithMaturity, LineRejectionsNameTheAsset; 32e PoolLine.maturity_known (derived only)
+    # Negative control: the old rule reported "maturity_date.<ref>" as missing_input. No such item may appear.
+    holding = security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)
+    res = vm(holdings = [holding], prices = Dict("UST-NOMAT" => dec("99.00")))
+    @test res.outcome == :rejected
+    @test rejected_items(res) == Set([RejectionItem(:ineligible_asset, "UST no maturity", "UST-NOMAT")])
+    @test !any(i -> i.reason == :missing_input || startswith(i.item, "maturity_date"), res.rejections)
+    @test res.pool_held.pool_value === nothing
+    @test res.collateral_position === nothing
 end
 
 @testset "overlapping eligible lines are a named rejection, never a throw (M3)" begin

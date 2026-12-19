@@ -1,4 +1,4 @@
-# The golden cases G-01 to G-41 of docs/design/collateral-scenarios.md section 5 and
+# The golden cases G-01 to G-42 of docs/design/collateral-scenarios.md section 5 and
 # section 6 (S-14, S-15 are checked by the scenario fixtures), copied as data.
 # Defaults (section 5): T = 0, IA = 0, MTA 500,000.00, rounding unit 10,000.00,
 # FX rates of A-21. Each expected value is the note's, exact.
@@ -26,7 +26,8 @@ struct GoldenCase
     excess::Union{Nothing, Decimal}
     credit_support::Union{Nothing, Decimal}
     difference::Union{Nothing, Decimal}
-    rejections::Vector{Tuple{Symbol, String, Union{Nothing, String}}}
+    # (reason, item, asset_ref) or (reason, item, asset_ref, sub_reason) for invalid_term (D-142)
+    rejections::Vector{<:Tuple}
     # The schedule's lines when the case differs from demo_lines(); nothing otherwise.
     lines::Union{Nothing, Vector{EligibleCollateralLine}}
 end
@@ -36,7 +37,7 @@ function gcase(;
         posted = CollateralHolding[], posted_absent = false,
         prices = Dict{String, Decimal}(), outcome, amount = nothing, pool_value = nothing,
         posted_value = nothing, position = nothing, payer = nothing,
-        excess = nothing, credit_support = nothing, difference = nothing, rejections = [],
+        excess = nothing, credit_support = nothing, difference = nothing, rejections = Tuple[],
         lines = nothing
     )
     return GoldenCase(
@@ -355,12 +356,33 @@ const GOLDEN_CASES = [
         pool_value = "400000.00", posted_value = "0.00", position = "400000.00",
         credit_support = "1000000.00", difference = "600000.00"
     ),
-    # G-41 (PROPOSED): a security with no maturity date is rejected naming the item; it is
-    # never ineligible and never valued. With maturity 2029-12-15 it is valued (see tests).
+    # G-41 (ACCEPTED, D-142): a security with no maturity date cannot be placed in a residual
+    # maturity band, so it is ineligible_asset naming the asset; it is never valued and never a
+    # missing_input. With maturity 2029-12-15 it is valued: no call (see tests).
     gcase(
         id = "G-41", exposure = "1000000.00", outcome = :rejected,
         holdings = [security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)],
         prices = Dict("UST-NOMAT" => dec("99.00")),
-        rejections = [(:missing_input, "maturity_date.UST-NOMAT", "UST-NOMAT")]
+        rejections = [(:ineligible_asset, "UST no maturity", "UST-NOMAT")]
+    ),
+    # G-42 (ACCEPTED, D-142): a base currency with no known minor unit is an unusable term,
+    # named with sub-reason unknown_currency; nothing is rounded in it.
+    gcase(
+        id = "G-42", exposure = "1000000.00", terms = (base_currency = "XYZ",), outcome = :rejected,
+        holdings = [cash_holding("USD-CASH", "USD", "400000.00")],
+        rejections = [(:invalid_term, "currency XYZ", nothing, :unknown_currency)]
+    ),
+    # G-42b (ACCEPTED, D-142): the same, with an eligible collateral line in XYZ instead of the base.
+    gcase(
+        id = "G-42b", exposure = "1000000.00", outcome = :rejected,
+        holdings = [cash_holding("USD-CASH", "USD", "400000.00")],
+        lines = vcat(
+            demo_lines(), [
+                EligibleCollateralLine(
+                    line_ref = "XYZ cash", asset_class = "cash", form = :cash, currency = "XYZ", haircut = dec("0")
+                ),
+            ]
+        ),
+        rejections = [(:invalid_term, "currency XYZ", nothing, :unknown_currency)]
     ),
 ]

@@ -118,10 +118,13 @@ value CsaTerms {
     eligible_collateral_schedule: String?
 
     -- Every term present, a rounding unit above zero (no division by zero,
-    -- no default), and the MTA, CSA thresholds and independent amounts not
-    -- negative. A term failing this is a rejection naming it (32d:
-    -- missing_term when absent, invalid_term when present but unusable).
-    is_complete: base_currency != null
+    -- no default), the MTA, CSA thresholds and independent amounts not
+    -- negative, and a base currency with a known minor unit (the pool value
+    -- is rounded to it). A term failing this is a rejection naming it (32d:
+    -- missing_term when absent, invalid_term when present but unusable; an
+    -- unknown currency is invalid_term with sub-reason unknown_currency,
+    -- D-142, G-42).
+    is_complete: base_currency != null and minor_unit_of(base_currency) != null
         and csa_threshold_counterparty != null and csa_threshold_counterparty >= 0
         and csa_threshold_bank != null and csa_threshold_bank >= 0
         and minimum_transfer_amount != null and minimum_transfer_amount >= 0
@@ -140,7 +143,7 @@ enum CollateralForm { cash | security }
 -- is required: an asset is never taken as cash by default. Residual maturity
 -- in years: both bounds absent for cash; a security line needs its lower
 -- bound, and an absent upper bound means the band has no upper end ("over
--- 10 y", A-17).
+-- 10 y", A-17). Its currency must have a known minor unit (D-142).
 value EligibleCollateralLine {
     line_ref: String
     asset_class: String
@@ -151,7 +154,8 @@ value EligibleCollateralLine {
     haircut: Decimal
     concentration_group: String?
 
-    is_complete: form = cash or maturity_from_years != null
+    has_band: form = cash or maturity_from_years != null
+    is_complete: has_band and minor_unit_of(currency) != null
 }
 
 -- The share of the pool value before the limit (Q-06) that the assets of one
@@ -179,9 +183,10 @@ value EligibleCollateralSchedule {
 
 -- One asset of an inventory (held or posted). quantity is the cash amount for
 -- cash and the face amount for a security, in the asset's currency. form is
--- required (never taken as cash by default). A security needs maturity_date
--- to be matched to a residual maturity band; without it the margin call is
--- rejected naming "maturity_date.<asset_ref>" (32d, missing_input, G-41).
+-- required (never taken as cash by default). A security with no
+-- maturity_date cannot be placed in a residual maturity band, so it is not
+-- eligible: no line covers it and the margin call is rejected as
+-- ineligible_asset naming the asset_ref (D-142, G-41).
 value CollateralHolding {
     asset_ref: String
     description: String
@@ -210,6 +215,9 @@ contract CollateralReferenceData {
     eligible_collateral_schedule_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> EligibleCollateralSchedule?
     collateral_inventory_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CollateralInventory?
     collateral_inventory_posted_at: (agreement: CollateralAgreement, as_of: Timestamp, known_at: Timestamp) -> CollateralInventory?
+    -- The minor unit (number of decimals) of a currency, from ISO 4217
+    -- reference data; null for a currency with no known minor unit (D-142).
+    minor_unit_of: (currency: String) -> Integer?
     -- The one line of the schedule that covers the holding at the date, or
     -- null when none does.
     eligible_line_for: (schedule: EligibleCollateralSchedule, holding: CollateralHolding, as_of: Timestamp) -> EligibleCollateralLine?
@@ -256,10 +264,10 @@ contract CollateralReferenceData {
         -- An asset of either collateral inventory counts only through the one
         -- eligible collateral line that covers it: same asset class, same
         -- form, same currency, residual maturity at the valuation date inside
-        -- the line's band. A security with no maturity date is not matched at
-        -- all: it is a missing input, not an ineligible asset (G-41). An
-        -- asset with its inputs that no line covers is ineligible: the call is
-        -- rejected and the asset is named (32b, ineligible_asset; G-20). It is
+        -- the line's band. A security with no maturity date cannot be placed
+        -- in a band, so no line covers it: it is not eligible (D-142, G-41).
+        -- An asset no line covers is ineligible: the call is rejected and the
+        -- asset is named (32d, ineligible_asset; G-20, G-41). It is
         -- never valued at zero and never left out silently (A-22).
 
     @invariant OneLinePerAsset
@@ -407,8 +415,10 @@ surface CollateralReferenceIntake {
 --   the payload read by its schema (Julia, D-018).
 -- eligible_line_for: matches asset class, form, currency and residual
 --   maturity band; the residual maturity is counted from the valuation date
---   (open question on the band bounds below). Not called for a security with
---   no maturity date (missing input).
+--   (open question on the band bounds below). Null for a security with no
+--   maturity date: it cannot be placed in a band (D-142).
+-- minor_unit_of: the ISO 4217 minor unit (USD 2, EUR 2, GBP 2, JPY 0,
+--   CHF 2 in the scenarios); null for an unknown currency.
 -- data/permitted(user, action, target): 04.
 
 ------------------------------------------------------------

@@ -11,11 +11,11 @@ const REJECTION_REASONS = (
     :missing_term, :invalid_term, :missing_input,
     :not_a_valuation_date, :ineligible_asset, :missing_price, :missing_fx_rate,
 )
-# The three reasons that name a held or posted asset (asset_ref present), and the
-# maturity_date item of a security, which names its asset too (32d).
+# The three reasons that name a held or posted asset (asset_ref present). A security with
+# no maturity date is ineligible_asset (D-142, G-41): there is no maturity_date item.
 const ASSET_REASONS = (:ineligible_asset, :missing_price, :missing_fx_rate)
-names_asset(reason::Symbol, item::AbstractString)::Bool =
-    reason in ASSET_REASONS || (reason == :missing_input && startswith(item, "maturity_date."))
+# 32b RejectionSubReason: refines an invalid_term only (D-142, G-42).
+const REJECTION_SUB_REASONS = (:unknown_currency,)
 # 32 CollateralForm.
 const COLLATERAL_FORMS = (:cash, :security)
 # 16 NettingSetExclusion: the closed list of reasons a trade is left out.
@@ -173,18 +173,26 @@ value_hash(a, h::UInt) = foldl(
     init = hash(nameof(typeof(a)), h)
 )
 
-# 32b RejectionItem: the reason, the named item, and the asset for the asset reasons and
-# the maturity_date item (asset_ref absent otherwise).
+# 32b RejectionItem: the reason, the named item, the asset for the asset reasons (asset_ref
+# absent otherwise), and the sub-reason for invalid_term only (nothing otherwise).
 struct RejectionItem
     reason::Symbol
     item::String
     asset_ref::Union{Nothing, String}
+    sub_reason::Union{Nothing, Symbol}
 
-    function RejectionItem(reason::Symbol, item::AbstractString, asset_ref::Union{Nothing, AbstractString} = nothing)
+    function RejectionItem(
+            reason::Symbol, item::AbstractString, asset_ref::Union{Nothing, AbstractString} = nothing;
+            sub_reason::Union{Nothing, Symbol} = nothing
+        )
         reason in REJECTION_REASONS || throw(ArgumentError("unknown rejection reason $reason"))
-        names_asset(reason, item) == (asset_ref !== nothing) ||
+        (reason in ASSET_REASONS) == (asset_ref !== nothing) ||
             throw(ArgumentError("asset_ref is given for the asset reasons only, got $reason $item"))
-        return new(reason, String(item), asset_ref === nothing ? nothing : String(asset_ref))
+        if sub_reason !== nothing
+            reason == :invalid_term || throw(ArgumentError("a sub-reason belongs to invalid_term only, got $reason"))
+            sub_reason in REJECTION_SUB_REASONS || throw(ArgumentError("unknown sub-reason $(repr(sub_reason))"))
+        end
+        return new(reason, String(item), asset_ref === nothing ? nothing : String(asset_ref), sub_reason)
     end
 end
 

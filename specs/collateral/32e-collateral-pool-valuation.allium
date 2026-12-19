@@ -51,9 +51,11 @@ use "./32-collateral-agreements.allium" as agr
 -- One asset of a pool, one line per holding of the inventory. holding_form
 -- and maturity_date are the holding's own (32 CollateralHolding). Haircut and
 -- concentration group come from the one eligible collateral line covering
--- it (32), never a default; eligible_line is absent when no line covers it,
--- and cannot be found for a security with no maturity date. price is per 100
--- face, absent for cash. FX haircut 0 in the base currency.
+-- it (32), never a default; eligible_line is absent when no line covers it.
+-- A security with no maturity date cannot be placed in a residual maturity
+-- band, so it is not eligible: its eligible_line is absent and the call is
+-- rejected as ineligible_asset (D-142, G-41). price is per 100 face, absent
+-- for cash. FX haircut 0 in the base currency.
 -- Base currency: for a line in the pool's base currency the FX rate is NOT
 -- read and NOT required; it is 1 by definition, not a default for a missing
 -- input, and a rate row for the base currency is ignored (G-40). fx_rate is
@@ -72,11 +74,10 @@ value PoolLine {
     fx_rate: Decimal?
 
     in_base_currency: currency = base_currency
-    -- A security needs its maturity date to be matched to a band (G-41).
+    -- Without it a security has no line (32d PlacedOnlyWithMaturity, G-41).
     maturity_known: holding_form = cash or maturity_date != null
     -- The formal gate on a line's inputs (32d names each failure).
-    is_complete: maturity_known
-        and eligible_line != null
+    is_complete: eligible_line != null
         and (eligible_line.form = cash or price != null)
         and (in_base_currency or fx_rate != null)
     form: eligible_line.form
@@ -162,7 +163,8 @@ contract CollateralPoolValuation {
 -- total(c, f): exact decimal sum of f over c. group_total(lines, group): the
 --   exact sum of value_after_haircut of the lines of that group.
 -- round_half_even_to_minor_unit(x, currency): half-even to the minor unit of
---   the currency (the cent for USD), A-23.
+--   the currency (the cent for USD), A-23. Only reached for a base currency
+--   with a known minor unit (32 CsaTerms.is_complete; unknown: G-42).
 -- held_pool_of, posted_pool_of: from 32 (inventory of the side, schedule,
 --   eligible_line_for), with prices and FX rates as input series (no FX
 --   market object yet, plan section 2).

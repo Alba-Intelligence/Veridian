@@ -45,10 +45,23 @@ function term_problem(name::String, value, usable)::Union{Nothing, RejectionItem
     return nothing
 end
 
+# A currency with no known minor unit, as the base currency or an eligible line's: invalid_term
+# with sub-reason unknown_currency, named "currency <code>" (D-142, G-42). Never a default.
+currency_item(code::AbstractString)::String = "currency $code"
+currency_rejection(code::AbstractString)::RejectionItem =
+    RejectionItem(:invalid_term, currency_item(code); sub_reason = :unknown_currency)
+
+# The base currency: absent is missing_term; present but with no minor unit is currency_rejection.
+function base_currency_problem(code::Union{Nothing, String})::Union{Nothing, RejectionItem}
+    code === nothing && return RejectionItem(:missing_term, "base_currency")
+    has_minor_unit(code) && return nothing
+    return currency_rejection(code)
+end
+
 "Every absent or unusable term of the terms version, each named (32 CsaTermsNeverDefaulted)."
 function term_rejections(t::CsaTerms)::Set{RejectionItem}
     problems = [
-        term_problem("base_currency", t.base_currency, has_minor_unit),
+        base_currency_problem(t.base_currency),
         term_problem("csa_threshold_counterparty", t.csa_threshold_counterparty, v -> v >= 0),
         term_problem("csa_threshold_bank", t.csa_threshold_bank, v -> v >= 0),
         term_problem("minimum_transfer_amount", t.minimum_transfer_amount, v -> v >= 0),
@@ -78,26 +91,29 @@ function schedule_rejections(s::EligibleCollateralSchedule)::Set{RejectionItem}
     return items
 end
 
+# Each eligible line whose currency has no known minor unit, named once (D-142, G-42).
+currency_rejections(s::EligibleCollateralSchedule)::Set{RejectionItem} =
+    Set(currency_rejection(l.currency) for l in s.lines if !has_minor_unit(l.currency))
+
 # 32 CsaTerms.is_complete and EligibleCollateralSchedule.is_complete, as the gates test them.
 is_complete(t::CsaTerms)::Bool = isempty(term_rejections(t))
-is_complete(s::EligibleCollateralSchedule)::Bool = isempty(schedule_rejections(s) ∪ validate_schedule(s))
+is_complete(s::EligibleCollateralSchedule)::Bool =
+    isempty(schedule_rejections(s) ∪ validate_schedule(s) ∪ currency_rejections(s))
 
 """
 The pool lines that are not complete, each naming its asset (32d LineRejectionsNameTheAsset),
-for one pool (held or posted; the same test for both). A security with no maturity date is
-rejected by its maturity_date item only: it is never also ineligible (G-41). The FX check
-needs the base currency: with it unknown, no FX rate is judged, and a base-currency line
-never is (G-40).
+for one pool (held or posted; the same test for both). A security with no maturity date has
+no eligible line (it cannot be placed in a band), so it is ineligible_asset by its description
+and nothing else is judged for it (D-142, G-41). The FX check needs a known base currency: with
+the base unknown (its own rejection, G-42) no FX rate is judged; a base-currency line is never
+asked for one (G-40).
 """
 function pool_rejections(
         pool::PoolValuation, base_currency::Union{Nothing, AbstractString}, valuation_date::Date
     )::Set{RejectionItem}
+    fx_base = base_currency !== nothing && has_minor_unit(base_currency) ? base_currency : nothing
     items = Set{RejectionItem}()
     for l in pool.lines
-        if !maturity_known(l)
-            push!(items, RejectionItem(:missing_input, "maturity_date.$(l.asset_ref)", l.asset_ref))
-            continue
-        end
         if l.eligible_line === nothing
             push!(items, RejectionItem(:ineligible_asset, l.description, l.asset_ref))
             continue
@@ -105,11 +121,11 @@ function pool_rejections(
         if l.eligible_line.form == :security && l.price === nothing
             push!(items, RejectionItem(:missing_price, "missing price for $(l.description)", l.asset_ref))
         end
-        if base_currency !== nothing && l.fx_rate === nothing
+        if fx_base !== nothing && l.fx_rate === nothing
             push!(
                 items, RejectionItem(
                     :missing_fx_rate,
-                    "missing FX rate $(l.currency)/$(base_currency) on $(valuation_date)", l.asset_ref
+                    "missing FX rate $(l.currency)/$(fx_base) on $(valuation_date)", l.asset_ref
                 )
             )
         end
@@ -156,6 +172,7 @@ function margin_call(
         push!(items, RejectionItem(:missing_term, "eligible_collateral_schedule"))
     else
         union!(items, schedule_rejections(schedule))
+        union!(items, currency_rejections(schedule))
         union!(items, validate_schedule(schedule))
     end
     membership === nothing && push!(items, RejectionItem(:missing_input, "netting_set_membership"))
@@ -173,13 +190,7 @@ function margin_call(
                 push!(items, RejectionItem(:missing_input, "trade_references.$id"))
         end
     end
-    for inventory in (inventory_held, inventory_posted)
-        inventory === nothing && continue
-        for h in inventory.holdings
-            has_minor_unit(h.currency) || push!(items, RejectionItem(:invalid_term, "currency $(h.currency)"))
-        end
-    end
-
+    # A holding in a currency with no known minor unit matches no line: ineligible_asset (D-142).
     base = terms === nothing ? nothing : terms.base_currency
     pool_held = nothing
     pool_posted = nothing

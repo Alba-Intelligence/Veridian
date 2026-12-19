@@ -137,3 +137,15 @@ end
     @test missing.exposure === nothing
     @test missing.missing == ["T-1"]
 end
+
+@testset "a return that rounds below the MTA is still made (Q-03, D-142)" begin
+    # spec: 32b NoCallBelowMinimumTransferAmount (MTA tested on D before rounding, Q-03 confirmed by the owner).
+    # R = 1,000,000.00 > 0, B = 1,505,000.00, D = -505,000.00 = -|MTA|: |D| is not below the MTA, so the call is
+    # made; the return rounds DOWN to 500,000.00, which is below the MTA, and the call is still made at 500,000.00.
+    res = grid_margin((e = dec("1000000.00"), h = dec("1505000.00"), p = dec("0.00"), m = dec("505000.00"), u = dec("10000.00")))
+    @test res.difference == dec("-505000.00")
+    @test res.outcome == :return
+    @test res.amount == dec("500000.00")
+    @test res.amount < dec("505000.00")
+    @test res.payer == :bank
+end

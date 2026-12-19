@@ -13,10 +13,12 @@
 --   the rejection bank_would_post is retired; the demo has one book where
 --   the bank receives collateral and one where it posts). The two-way rule
 --   below (collateral position, payer, delivery or return by sign) is
---   PROPOSED by the main agent as ASSUMED market practice [I], PENDING the
---   owner; the real CSA text decides. G-25 to G-27 (no call when rounded to
---   0; a rounding unit not above zero rejected) and G-28 to G-41 are
---   PROPOSED too.
+--   PROPOSED by the main agent under D-141 as ASSUMED market practice [I],
+--   PENDING the owner; the real CSA text decides. G-25 to G-40 are PROPOSED
+--   too. ACCEPTED by the owner (D-142): Q-03 (a return rounded below the MTA
+--   is still made), the S-14 mirror book, G-41 (a security with no maturity
+--   date is ineligible_asset) and G-42 (an unknown currency is invalid_term,
+--   sub-reason unknown_currency).
 -- Excludes: the rejections (32d); the pool valuation (32e); agreements,
 --   terms, schedules, inventories (32); issuing, agreeing, disputing and
 --   settling a margin call (32c, models/collateral/margin_call.qnt, plan
@@ -50,9 +52,9 @@
 --      transfers to the counterparty. One net transfer (ASSUMED netting of a
 --      return leg and a delivery leg, G-34; open question).
 --   With posted collateral 0 and R >= 0 this is the one-way rule of D-140.
---   Accepted consequence of 3 and 4 (Q-03): when the MTA is not a multiple of
---   the rounding unit, a return rounded down can be below the MTA (MTA
---   505,000, |D| 509,000, unit 10,000: return 500,000). It is still made.
+--   Decided (Q-03, D-142): when the MTA is not a multiple of the rounding
+--   unit, a return rounded down can be below the MTA (MTA 505,000, |D|
+--   509,000, unit 10,000: return 500,000). It is still made.
 --
 -- Golden cases by rule or invariant (for "# obligation:" tags in tests):
 --   ComputeVariationMargin, CreditSupportAmountFormula, DifferenceFormula:
@@ -70,7 +72,7 @@
 --     counterparty G-33.
 --   PayerFollowsDifference, TransferCoversRequirement: every call above.
 --   Pool valuation: 32e (G-40 there). Rejections (G-20 to G-22, G-27, G-38,
---   G-41, S-06): 32d.
+--   G-41, G-42, S-06): 32d.
 --
 -- Vocabulary (vocabulary.md "Collateral management", 32 and 32e, unless NEW):
 --   netting set exposure (E): net present value of the netting set's trades
@@ -103,12 +105,18 @@ enum TransferPayer { counterparty | bank }
 -- Meanings in 32d.
 enum RejectionReason { missing_term | invalid_term | missing_input | not_a_valuation_date | ineligible_asset | missing_price | missing_fx_rate }
 
+-- A finer reason under a top-level one, not a reason of its own:
+-- unknown_currency is a kind of invalid_term (D-142, G-42).
+enum RejectionSubReason { unknown_currency }
+
 -- item names what is missing or ineligible, as a reviewer reads it:
 -- "minimum_transfer_amount", "collateral_inventory_posted", "ACME common
--- stock", "missing FX rate CHF/USD on 2026-12-15", "missing price for UST F".
--- asset_ref names the asset for the three asset reasons, else absent.
+-- stock", "missing FX rate CHF/USD on 2026-12-15", "missing price for UST F",
+-- "currency XYZ". asset_ref names the asset for the three asset reasons,
+-- else absent. sub_reason is absent except for unknown_currency.
 value RejectionItem {
     reason: RejectionReason
+    sub_reason: RejectionSubReason?
     item: String
     asset_ref: String?
 }
@@ -384,14 +392,17 @@ surface VariationMarginCheck {
         fulfils VariationMargin
 
     @guarantee GoldenCasesReproduced
-        -- G-01 to G-41 (scenarios section 5) are reproduced exactly in
+        -- G-01 to G-42 (scenarios section 5) are reproduced exactly in
         -- decimal: outcome, payer, amount, both pool values, concentration
         -- excess and the named rejection item, including G-40 (a USD cash
-        -- line with no USD FX row valued at face) and G-41 (a security with
-        -- no maturity date rejected, "maturity_date.<asset_ref>"). G-01 to
-        -- G-24 follow D-140 except G-07, which changed under D-141 (now a
-        -- delivery by the bank); G-25 to G-41 are PROPOSED and pending the
-        -- owner (header). Fixtures are pinned after the owner's review.
+        -- line with no USD FX row valued at face), G-41 (a security with no
+        -- maturity date rejected as ineligible_asset, naming its asset_ref)
+        -- and G-42 (an unknown currency rejected as invalid_term, sub-reason
+        -- unknown_currency, "currency XYZ"). G-01 to G-24 follow D-140
+        -- except G-07, which changed under D-141 (now a delivery by the
+        -- bank); G-25 to G-40 are PROPOSED under D-141 and pending the
+        -- owner; G-41 and G-42 are ACCEPTED (D-142). Fixtures are pinned
+        -- after the owner's review.
 }
 
 ------------------------------------------------------------
@@ -407,7 +418,5 @@ surface VariationMarginCheck {
 -- Open Questions
 ------------------------------------------------------------
 
-open question "Q-03 accepted consequence, to confirm against the real CSA text: with an MTA that is not a multiple of the rounding unit, a return rounded down can be below the MTA (MTA 505,000, |D| 509,000, unit 10,000 gives a return of 500,000); this spec makes it. Does the CSA test the MTA before or after rounding? The assumed values (A-06, A-07) avoid the case."
 open question "D-141 (PROPOSED): one net transfer. When the bank holds collateral and must also post (G-34: holds 4,000,000, R -1,500,000), this spec makes one delivery by the bank of 5,500,000 rounded up, netting the return of 4,000,000 and the posting of 1,500,000. A real CSA may split them into a return leg (rounded down) and a delivery leg (rounded up), each tested against the MTA. Does the owner want the legs split?"
-open question "D-141: the two demo books are stories S-14 (bank receives) and S-15 (bank posts) of the scenarios note. The posting book is the demo book as priced (E -167,765,035.37 for n = 1000); the receiving book is its mirror with every sign flipped, an ASSUMED demo construction. Does the owner accept the mirror, or want a separately generated receiving book with its own counterparty and agreement?"
 open question "An empty netting set (no included trade, for example every trade excluded or matured) has netting set exposure 0, so the check returns collateral or makes no call like any other zero exposure. Should an empty netting set have its own outcome (for example a notice that the agreement covers no trade) instead?"
