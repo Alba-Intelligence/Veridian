@@ -22,8 +22,10 @@ function caught(f)
 end
 
 one_swap(; id = "S1", direction = pay_fixed, notional = 1.0e7, rate = 0.035) =
-    ois_swap(trade_id = id, effective = AS_OF, maturity = AS_OF + Year(5), direction = direction,
-        notional = notional, rate = rate, spread = 0.0)
+    ois_swap(
+    trade_id = id, effective = AS_OF, maturity = AS_OF + Year(5), direction = direction,
+    notional = notional, rate = rate, spread = 0.0
+)
 
 indicator(r, id) = only(filter(i -> i.id == id, r.indicators))
 
@@ -68,10 +70,10 @@ end
     r = build_report(swaps, CURVE, FIXINGS, CALENDARS, DEF, den)
     c = book_charge(swaps, CURVE, FIXINGS, CALENDARS)
     gross = sum(abs(present_value(s, CURVE, FIXINGS, CALENDARS).amount) for s in swaps)
-    @test indicator(r, "MKR_6").ratio ≈ 12.5 * c.charge / 1.0e9 rtol = 1e-12
-    @test indicator(r, "MKR_16").numerator ≈ gross rtol = 1e-12
-    @test indicator(r, "MKR_16").ratio ≈ gross / 3.0e10 rtol = 1e-12   # (C + D): total assets plus total liabilities
-    @test indicator(r, "MKR_19").ratio ≈ gross / 3.0e10 rtol = 1e-12
+    @test indicator(r, "MKR_6").ratio ≈ 12.5 * c.charge / 1.0e9 rtol = 1.0e-12
+    @test indicator(r, "MKR_16").numerator ≈ gross rtol = 1.0e-12
+    @test indicator(r, "MKR_16").ratio ≈ gross / 3.0e10 rtol = 1.0e-12   # (C + D): total assets plus total liabilities
+    @test indicator(r, "MKR_19").ratio ≈ gross / 3.0e10 rtol = 1.0e-12
     @test 0 <= indicator(r, "MKR_6").ratio <= 1
 end
 
@@ -116,9 +118,11 @@ end
     jobs = jobs_for(DEF, length(swaps); seconds_per_position = 0.01, seconds_per_curve_bump = 1.0)
     p = plan(jobs, 4, window_seconds(DEF))
     text = render_report(build_report(swaps, CURVE, FIXINGS, CALENDARS, DEF, DEN; plan = p))
-    for needle in ("MAR21.19", "MAR21.42", "MAR21.6", "MAR21.7", "C 02.00", "r0540", "r0010", "c0010",
-                   "MKR_6", "MKR_16", "MKR_19", "F 01.01", "r0380", "F 01.02", "r0300",
-                   "F 10.00", "F 11.01", "F 11.02")
+    for needle in (
+            "MAR21.19", "MAR21.42", "MAR21.6", "MAR21.7", "C 02.00", "r0540", "r0010", "c0010",
+            "MKR_6", "MKR_16", "MKR_19", "F 01.01", "r0380", "F 01.02", "r0300",
+            "F 10.00", "F 11.01", "F 11.02",
+        )
         @test occursin(needle, text)
     end
     @test occursin("DEMONSTRATION REPORT: bank-wide denominators below are INVENTED", text)
@@ -132,3 +136,4 @@ end
 
 include("chunks_test.jl")
 include("submission_test.jl")
+include("vm_statement_tests.jl")

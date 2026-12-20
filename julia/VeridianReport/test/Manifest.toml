@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "aea134f94b91ae2cef3353c46bec94e191a77922"
+project_hash = "45fcfa62513389b6777d35460efe2e9f92a9c2cc"
 
 [[deps.Base64]]
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
@@ -144,6 +144,12 @@ path = "../../VeridianCanonical"
 uuid = "3b854208-4964-4d80-9ead-b902ffac3818"
 version = "0.1.0"
 
+[[deps.VeridianCollateral]]
+deps = ["Dates", "JSON", "VeridianCanonical"]
+path = "../../VeridianCollateral"
+uuid = "b1e51c8f-5ce8-4d0b-b48c-a4ab5743b871"
+version = "0.1.0"
+
 [[deps.VeridianFRTB]]
 path = "../../VeridianFRTB"
 uuid = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
@@ -162,7 +168,7 @@ uuid = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
 version = "0.1.0"
 
 [[deps.VeridianReport]]
-deps = ["Dates", "VeridianBatch", "VeridianCanonical", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
+deps = ["Dates", "SHA", "VeridianBatch", "VeridianCanonical", "VeridianCollateral", "VeridianFRTB", "VeridianIRSBook", "VeridianInstruments"]
 path = ".."
 uuid = "8e1f3c2a-5b7d-4f9e-a3c6-2d8b4e1f7a09"
 version = "0.1.0"

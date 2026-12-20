@@ -1,0 +1,76 @@
+# Book B: the bank posts collateral (ASSUMED terms, not a real agreement)
+
+## Agreement and trades
+
+- Agreement: CSA-CP1-NS1
+- Counterparty: CP-1
+- Netting set: NS-1
+- Valuation date: 2026-12-15
+- Base currency: USD
+
+Present values are discounted on the demo curve, not on the CSA rate (assumed A-12).
+
+Trades counted: 20.
+Trades excluded: none.
+
+## Netting set exposure
+
+Netting set exposure from the bank's side: USD -8,730,210.23.
+The exposure is computed exactly to 4 decimals and shown to the cent.
+
+## Terms used
+
+- Threshold of CP-1: USD 0.00. CP-1 posts only for the exposure above this amount.
+- Threshold of the bank: USD 0.00. The bank posts only for its own exposure above this amount.
+- Independent amount of CP-1: USD 0.00. It is added to the exposure before the threshold is taken off.
+- Independent amount of the bank: USD 0.00. It is added to the bank's side of the exposure before its threshold is taken off.
+- Minimum transfer amount: USD 500,000.00. A call below this amount is not made.
+- Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of USD 10,000.00.
+- Eligible collateral schedule: csa-demo. Valuation calendar: US_GOV.
+- Collateral interest rate: 0.043. It is not used in this calculation.
+
+## Credit support amount
+
+Credit support amount R: USD -8,730,210.23. R is the exposure after the independent amounts and the thresholds of both sides (see the terms above).
+
+The bank must cover USD 8,730,210.23 to CP-1.
+
+## Collateral held
+
+There is nothing held.
+
+## Collateral posted
+
+There is nothing posted.
+
+## Concentration checks
+
+- Held, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
+- Posted, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
+
+## Collateral position and difference
+
+Collateral position B (value held minus value posted): USD 0.00.
+
+Difference D (credit support amount R minus B): USD -8,730,210.23.
+
+## Decision
+
+The bank must deliver USD 8,740,000.00.
+
+## Rejections
+
+None.
+
+## Inputs
+
+The inputs, each with its sha256 digest of the bytes read, or its value:
+- demo/post/agreement.json: af1aa649cf8074cc34a9569721b85daf6f89db9d292fd15f083f7539c12b128f
+- demo/post/csa_terms.json: ee4330e8ddbb5046df1e907c09c67766963fb018e91d744e45f43d395e75d4a6
+- demo/post/fx_rates.json: 7725dca0fa72953f559982bbb06186503d671791c2c098e2239a5b0852d39cd1
+- demo/post/inventory_held.json: a44dd14d45fcfc4330d788db7dcc16d6cae19523d34a4d152b0153d93ab9e2d4
+- demo/post/inventory_posted.json: a44dd14d45fcfc4330d788db7dcc16d6cae19523d34a4d152b0153d93ab9e2d4
+- demo/post/prices.json: 8346dfdc0cfe8dcc57178b5add39a35c316014799a28bae0133d67b3e17b3fbe
+- demo/post/schedule.json: 35b8f4a91060e54018156028c537aca4e913fc7c835e16406da3e04f1a8c7408
+- book_view: as_priced
+- n: 20
