@@ -287,5 +287,6 @@ end
     ready = r.frames[1]
     @test ready["type"] == "ready"
     @test PRICE in ready["models"] && CHARGE in ready["models"]
+    @test W.COLLATERAL_EXPOSURE in ready["models"] && W.COLLATERAL_VM_CALL in ready["models"]
     @test !(ECHO in ready["models"])
 end

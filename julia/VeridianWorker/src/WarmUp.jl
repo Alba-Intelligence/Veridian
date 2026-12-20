@@ -18,6 +18,14 @@ function warm_up_requested()::Union{Bool, Nothing}
     return value == "1" ? true : value == "0" ? false : nothing
 end
 
+"""
+    warm_up_collateral_requested() -> Bool
+
+`VERIDIAN_WARM_UP_COLLATERAL=1` also warms up the collateral models (WarmUpCollateral.jl), about 3 minutes cold
+(docs/design/open-tasks.md, J7). Unset or "0" leaves them out: the default warm-up is the IRS path only.
+"""
+warm_up_collateral_requested()::Bool = get(ENV, "VERIDIAN_WARM_UP_COLLATERAL", "0") == "1"
+
 "A production model did not succeed in the warm-up: the worker must not report `ready`."
 struct WarmUpError <: Exception
     reason::String
@@ -26,12 +34,15 @@ end
 Base.showerror(io::IO, e::WarmUpError) = print(io, "warm-up failed: ", e.reason)
 
 # Runs one job of `model` through decode_command and run_job; returns the parsed `succeeded` frame.
-function warm_up_job(dir::AbstractString, model::AbstractString, inputs, prerequisites, log::IO)
+function warm_up_job(
+        dir::AbstractString, model::AbstractString, inputs, prerequisites, log::IO;
+        as_of::AbstractString = "2026-01-01T00:00:00.000000Z"
+    )
     frame = encode_frame(
         "v" => PROTOCOL_VERSION, "type" => "bundle", "jobs" => [
             Dict{String, Any}(
                 "work_item" => 0, "purpose" => "computation", "calc_id" => "calc/sha256_v1/" * WARM_UP_ID,
-                "model" => model, "as_of" => "2026-01-01T00:00:00.000000Z",
+                "model" => model, "as_of" => as_of,
                 "inputs" => inputs, "prerequisites" => prerequisites
             ),
         ]
@@ -55,7 +66,7 @@ The production models must be registered. Throws a `WarmUpError` when one does n
 """
 function warm_up(; log::IO = stderr)::Vector{String}
     started = time_ns()
-    mktempdir() do dir
+    collateral = mktempdir() do dir
         function scalar(name, text)
             path = joinpath(dir, name)
             write(path, text)
@@ -79,10 +90,11 @@ function warm_up(; log::IO = stderr)::Vector{String}
                 ),
             ], log
         )
+        warm_up_collateral_requested() ? warm_up_collateral(dir; log = log) : String[]
     end
     println(log, "warm-up done in ", round((time_ns() - started) / 1.0e9; digits = 1), " s")
     flush(log)
-    return [IRS_PRICE_CHUNK, IRS_VALUE_CHUNK, IRS_CHARGE]
+    return [IRS_PRICE_CHUNK, IRS_VALUE_CHUNK, IRS_CHARGE, collateral...]
 end
 
 # Precompile workload (PrecompileTools): run once when the package is precompiled, so the native code of the

@@ -6,6 +6,61 @@
     @test sort(ran) == sort([W.IRS_PRICE_CHUNK, W.IRS_VALUE_CHUNK, W.IRS_CHARGE])
 end
 
+@testset "the collateral warm-up is opt-in (VERIDIAN_WARM_UP_COLLATERAL=1) and runs its three models" begin
+    @test !W.warm_up_collateral_requested()
+    withenv("VERIDIAN_WARM_UP_COLLATERAL" => "1") do
+        @test W.warm_up_collateral_requested()
+        ran = W.warm_up(log = IOBuffer())
+        @test sort(ran) == sort(
+            [
+                W.IRS_PRICE_CHUNK, W.IRS_VALUE_CHUNK, W.IRS_CHARGE,
+                W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.COLLATERAL_VM_CALL,
+            ]
+        )
+    end
+    withenv("VERIDIAN_WARM_UP_COLLATERAL" => "0") do
+        @test !W.warm_up_collateral_requested()
+    end
+end
+
+@testset "a collateral model that fails in the warm-up stops the worker" begin
+    W.register_model!(W.COLLATERAL_VM_CALL, (job, inputs, prerequisites) -> throw(W.Rejection("collateral broken on purpose")))
+    try
+        e = try
+            withenv("VERIDIAN_WARM_UP_COLLATERAL" => "1") do
+                W.warm_up(log = IOBuffer())
+            end
+            nothing
+        catch err
+            err
+        end
+        @test e isa W.WarmUpError && occursin("collateral broken on purpose", sprint(showerror, e))
+    finally
+        W.register_production_models!()
+    end
+end
+
+@testset "a collateral case with another outcome stops the warm-up" begin
+    cases = W.COLLATERAL_WARM_UP_CASES
+    saved = copy(cases)
+    try
+        empty!(cases)
+        push!(cases, W.CollateralCase("wrong_outcome", "post", "as_priced", "no_call"; changes = ["minimum_transfer_amount" => "0.00"]))
+        e = try
+            mktempdir() do root
+                W.warm_up_collateral(root; log = IOBuffer())
+            end
+            nothing
+        catch err
+            err
+        end
+        @test e isa W.WarmUpError && occursin("expected no_call", sprint(showerror, e))
+    finally
+        empty!(cases)
+        append!(cases, saved)
+    end
+end
+
 @testset "a model that fails in the warm-up stops the worker" begin
     W.register_model!(W.IRS_VALUE_CHUNK, (job, inputs, prerequisites) -> throw(W.Rejection("broken on purpose")))
     try

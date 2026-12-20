@@ -29,6 +29,7 @@ include("ProductionModels.jl")
 include("PvChunk.jl")
 include("CollateralModels.jl")
 include("Loop.jl")
+include("WarmUpCollateral.jl")
 include("WarmUp.jl")
 
 export ProtocolError, read_frame, write_frame
