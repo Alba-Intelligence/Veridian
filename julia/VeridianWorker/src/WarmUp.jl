@@ -21,8 +21,10 @@ end
 """
     warm_up_collateral_requested() -> Bool
 
-`VERIDIAN_WARM_UP_COLLATERAL=1` also warms up the collateral models (WarmUpCollateral.jl), about 3 minutes cold
-(docs/design/open-tasks.md, J7). Unset or "0" leaves them out: the default warm-up is the IRS path only.
+`VERIDIAN_WARM_UP_COLLATERAL=1` also warms up the collateral models (WarmUpCollateral.jl) at start-up, about
+3 minutes cold (docs/design/open-tasks.md, J7). Unset or "0" leaves them out of the start-up pass. This is the
+opt-in for hosts whose package image has no collateral shapes. The precompile workload (D-143) always runs
+them, so on a host with the cached image the start-up pass costs little more than a run of the cases.
 """
 warm_up_collateral_requested()::Bool = get(ENV, "VERIDIAN_WARM_UP_COLLATERAL", "0") == "1"
 
@@ -59,12 +61,13 @@ function warm_up_job(
 end
 
 """
-    warm_up(; log = stderr) -> Vector{String}
+    warm_up(; log = stderr, collateral = warm_up_collateral_requested()) -> Vector{String}
 
 Runs each production model once on a book of one swap and returns their code identifiers.
+With `collateral` (default: VERIDIAN_WARM_UP_COLLATERAL=1) it also runs the collateral cases.
 The production models must be registered. Throws a `WarmUpError` when one does not succeed.
 """
-function warm_up(; log::IO = stderr)::Vector{String}
+function warm_up(; log::IO = stderr, collateral::Bool = warm_up_collateral_requested())::Vector{String}
     started = time_ns()
     collateral = mktempdir() do dir
         function scalar(name, text)
@@ -90,7 +93,7 @@ function warm_up(; log::IO = stderr)::Vector{String}
                 ),
             ], log
         )
-        warm_up_collateral_requested() ? warm_up_collateral(dir; log = log) : String[]
+        collateral ? warm_up_collateral(dir; log = log) : String[]
     end
     println(log, "warm-up done in ", round((time_ns() - started) / 1.0e9; digits = 1), " s")
     flush(log)
@@ -102,10 +105,13 @@ end
 # the production models in the precompiling process only (a worker registers them again on start), runs the warm-up
 # with its log in a buffer, and drives the loop over empty buffers. It writes nothing outside mktempdir and prints
 # nothing; it changes no state a worker reads.
+# It runs the collateral cases too (D-143), so the Arrow record shapes are compiled into the package image and a
+# fresh worker needs no environment switch. An error here is not caught by PrecompileTools: it propagates out of
+# the module's precompilation, so the package fails to precompile and no half-built image is written.
 @setup_workload begin
     @compile_workload begin
         register_production_models!()
-        warm_up(log = IOBuffer())
+        warm_up(log = IOBuffer(), collateral = true)
         main(input = IOBuffer(), output = IOBuffer(), result_dir = mktempdir(), build = "precompile", log = IOBuffer())
     end
 end

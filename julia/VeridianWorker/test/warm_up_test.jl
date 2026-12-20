@@ -1,6 +1,16 @@
 # The warm-up the worker runs before `ready` (src/WarmUp.jl). Included by runtests.jl after
 # production_models_test.jl, which registers the production models.
 
+# First in this file, and before any collateral run in this process: the cases must run fast from the package
+# image alone, with no environment switch (D-143). The bound is generous; the measured time is printed.
+@testset "after precompile the collateral cases run in under 5 s, with no environment switch" begin
+    @test !W.warm_up_collateral_requested()
+    t = @elapsed ran = W.warm_up_collateral(mktempdir(); log = IOBuffer())
+    println("collateral cases in a process started from the package image: ", round(t; digits = 3), " s")
+    @test sort(ran) == sort([W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.COLLATERAL_VM_CALL])
+    @test t < 5
+end
+
 @testset "warm-up runs every production model" begin
     ran = W.warm_up(log = IOBuffer())
     @test sort(ran) == sort([W.IRS_PRICE_CHUNK, W.IRS_VALUE_CHUNK, W.IRS_CHARGE])
