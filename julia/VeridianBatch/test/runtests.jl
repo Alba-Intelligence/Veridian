@@ -139,12 +139,16 @@ end
 
 # Hash: every field of the definition, changed alone, changes the hash ----------
 
-function variant(; name = "BK-GIRR-EOD", kind = :book, id = "BK", measures = nothing,
-                 hour = 21, minute = 0, zone = "Europe/London",
-                 dhour = 3, dminute = 0, days = 1, lead = 60)
+function variant(;
+        name = "BK-GIRR-EOD", kind = :book, id = "BK", measures = nothing,
+        hour = 21, minute = 0, zone = "Europe/London",
+        dhour = 3, dminute = 0, days = 1, lead = 60
+    )
     ms = something(measures, [GirrDeltaMeasure("USD"), GirrDeltaChargeMeasure("USD")])
-    return BatchDefinition(name, Perimeter(kind, id), ms, DailySchedule(hour, minute, zone),
-        Deadline(dhour, dminute; days_after = days, escalation_lead_minutes = lead))
+    return BatchDefinition(
+        name, Perimeter(kind, id), ms, DailySchedule(hour, minute, zone),
+        Deadline(dhour, dminute; days_after = days, escalation_lead_minutes = lead)
+    )
 end
 
 @testset "definition_hash: stable and sensitive to each field" begin
@@ -303,3 +307,5 @@ end
     @test p1 == p2
     @test plan(diamond(), 2, 10.0) == plan(diamond(), 2, 10.0)
 end
+
+include("variation_margin_tests.jl")

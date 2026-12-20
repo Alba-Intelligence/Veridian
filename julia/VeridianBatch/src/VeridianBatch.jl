@@ -15,7 +15,8 @@ include("hashing.jl")
 include("graph.jl")
 include("plan.jl")
 
-export Perimeter, GirrDeltaMeasure, GirrDeltaChargeMeasure, DailySchedule, Deadline, BatchDefinition
+export Perimeter, GirrDeltaMeasure, GirrDeltaChargeMeasure, VariationMarginMeasure, DailySchedule, Deadline
+export BatchDefinition
 export MAR21_TENORS, window_seconds, definition_hash
 export Job, jobs_for, Plan, plan, release_check, early_warning, ScheduleInfeasible
 

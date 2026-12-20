@@ -37,6 +37,14 @@ measure_value(m::GirrDeltaMeasure) = (
 
 measure_value(m::GirrDeltaChargeMeasure) = (type = "girr_delta_charge", currency = m.currency)
 
+measure_value(m::VariationMarginMeasure) = (
+    type = "variation_margin",
+    agreement_ref = m.agreement_ref,
+    netting_set_ref = m.netting_set_ref,
+    currency = m.currency,
+    book_view = m.book_view,
+)
+
 """
     definition_hash(def)::String
 
