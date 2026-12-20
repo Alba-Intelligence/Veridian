@@ -1,0 +1,5 @@
+{
+  "valuation_date": "2026-12-15",
+  "base_currency": "USD",
+  "rates": {"EUR": "1.0850", "GBP": "1.2700", "JPY": "0.0067"}
+}

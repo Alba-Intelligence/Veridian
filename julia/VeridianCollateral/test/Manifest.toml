@@ -139,7 +139,7 @@ uuid = "3b854208-4964-4d80-9ead-b902ffac3818"
 version = "0.1.0"
 
 [[deps.VeridianCollateral]]
-deps = ["Dates"]
+deps = ["Dates", "JSON"]
 path = ".."
 uuid = "b1e51c8f-5ce8-4d0b-b48c-a4ab5743b871"
 version = "0.1.0"

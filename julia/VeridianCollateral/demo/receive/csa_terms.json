@@ -1,0 +1,12 @@
+{
+  "base_currency": "USD",
+  "csa_threshold_counterparty": "0",
+  "csa_threshold_bank": "0",
+  "minimum_transfer_amount": "500000.00",
+  "rounding_unit": "10000.00",
+  "independent_amount_counterparty": "0",
+  "independent_amount_bank": "0",
+  "csa_collateral_rate": "0.0430",
+  "valuation_calendar": "US_GOV",
+  "eligible_collateral_schedule": "csa-demo"
+}

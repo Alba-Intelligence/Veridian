@@ -1,0 +1,16 @@
+{
+  "fx_haircut": "0.08",
+  "concentration_limits": [{"concentration_group": "IG corporate", "max_share": "0.25"}],
+  "lines": [
+    {"line_ref": "USD cash", "asset_class": "cash", "form": "cash", "currency": "USD", "haircut": "0"},
+    {"line_ref": "EUR cash", "asset_class": "cash", "form": "cash", "currency": "EUR", "haircut": "0"},
+    {"line_ref": "GBP cash", "asset_class": "cash", "form": "cash", "currency": "GBP", "haircut": "0"},
+    {"line_ref": "JPY cash", "asset_class": "cash", "form": "cash", "currency": "JPY", "haircut": "0"},
+    {"line_ref": "CHF cash", "asset_class": "cash", "form": "cash", "currency": "CHF", "haircut": "0"},
+    {"line_ref": "UST up to 1 y", "asset_class": "US Treasury", "form": "security", "currency": "USD", "maturity_from_years": "0", "maturity_to_years": "1", "haircut": "0.005"},
+    {"line_ref": "UST 1 to 5 y", "asset_class": "US Treasury", "form": "security", "currency": "USD", "maturity_from_years": "1", "maturity_to_years": "5", "haircut": "0.02"},
+    {"line_ref": "UST 5 to 10 y", "asset_class": "US Treasury", "form": "security", "currency": "USD", "maturity_from_years": "5", "maturity_to_years": "10", "haircut": "0.04"},
+    {"line_ref": "UST over 10 y", "asset_class": "US Treasury", "form": "security", "currency": "USD", "maturity_from_years": "10", "haircut": "0.06"},
+    {"line_ref": "IG corporate", "asset_class": "investment-grade corporate bond", "form": "security", "currency": "USD", "maturity_from_years": "0", "haircut": "0.10", "concentration_group": "IG corporate"}
+  ]
+}

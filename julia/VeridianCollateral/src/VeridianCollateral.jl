@@ -18,8 +18,13 @@ include("pool.jl")
 include("excluded.jl")
 include("exposure.jl")
 include("margin_call.jl")
+include("inputs.jl")
+include("demo.jl")
 
 export Decimal, dec, round_up_to_multiple, round_down_to_multiple, is_multiple_of
+export InputError, parse_csa_terms, parse_schedule, parse_inventory, parse_prices
+export parse_fx_rates, parse_membership, parse_trade_references, parse_agreement
+export demo_inputs, demo_netting_set
 export CsaTerms, EligibleCollateralLine, EligibleCollateralSchedule, ConcentrationLimit
 export CollateralHolding, CollateralInventory, NettingSetMembership, RejectionItem
 export TradeReferences, ExcludedTrade, excluded_trades, validate_schedule, netting_set_exposure

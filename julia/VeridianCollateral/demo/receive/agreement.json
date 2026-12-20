@@ -1,0 +1,6 @@
+{
+  "agreement_ref": "CSA-CP1-NS1",
+  "netting_set_ref": "NS-1",
+  "counterparty_ref": "CP-1",
+  "known_netting_sets": ["NS-1"]
+}

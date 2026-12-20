@@ -26,4 +26,6 @@ include("golden_cases.jl")
     include("invariant_tests.jl")
     include("two_way_tests.jl")
     include("negative_controls.jl")
+    include("inputs_tests.jl")
+    include("demo_tests.jl")
 end
