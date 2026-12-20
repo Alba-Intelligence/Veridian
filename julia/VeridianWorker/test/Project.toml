@@ -4,6 +4,7 @@ JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 VeridianCanonical = "3b854208-4964-4d80-9ead-b902ffac3818"
+VeridianCollateral = "b1e51c8f-5ce8-4d0b-b48c-a4ab5743b871"
 VeridianFRTB = "3c9a1f7e-6b2d-4e8a-9f15-7d0c4b8e2a61"
 VeridianInstruments = "5d0a3e7c-2b1f-4c8e-9a64-3f7e1b2d8c90"
 VeridianIRSBook = "b7e2d4a1-9c3f-4a6e-8d52-0f1e7c9a3b64"
@@ -12,6 +13,7 @@ VeridianWorker = "6f0c2b9e-3a71-4d5e-9b84-1c7e2a5d8f03"
 
 [sources]
 VeridianCanonical = {path = "../../VeridianCanonical"}
+VeridianCollateral = {path = "../../VeridianCollateral"}
 VeridianFRTB = {path = "../../VeridianFRTB"}
 VeridianInstruments = {path = "../../VeridianInstruments"}
 VeridianIRSBook = {path = "../../VeridianIRSBook"}
