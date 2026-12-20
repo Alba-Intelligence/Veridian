@@ -28,4 +28,12 @@ include("golden_cases.jl")
     include("negative_controls.jl")
     include("inputs_tests.jl")
     include("demo_tests.jl")
+    include("records_tests.jl")
+    # The full Arrow round trip of every golden case (about 11 min): VERIDIAN_FULL_ROUNDTRIP=1.
+    if get(ENV, "VERIDIAN_FULL_ROUNDTRIP", "") == "1"
+        @info "FULL ROUND TRIP RUN: VERIDIAN_FULL_ROUNDTRIP=1, every golden case goes through VeridianResults (about 11 min)"
+        include("records_roundtrip_full.jl")
+    else
+        @info "FULL ROUND TRIP SKIPPED: set VERIDIAN_FULL_ROUNDTRIP=1 to write and read back every golden case (about 11 min)"
+    end
 end

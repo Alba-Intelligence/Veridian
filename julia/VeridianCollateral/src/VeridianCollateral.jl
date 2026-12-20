@@ -18,6 +18,8 @@ include("pool.jl")
 include("excluded.jl")
 include("exposure.jl")
 include("margin_call.jl")
+include("records.jl")
+include("records_read.jl")
 include("inputs.jl")
 include("demo.jl")
 
@@ -32,5 +34,6 @@ export PoolLine, PoolValuation, ConcentrationCheck, pool_valuation, eligible_lin
 export is_complete, market_value, value_after_haircut, maturity_known
 export VariationMarginResult, margin_call, is_margin_call, sorted_rejections
 export format_amount
+export StorageBoundaryError, result_record, result_from_record, exposure_record
 
 end # module
