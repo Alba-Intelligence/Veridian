@@ -47,25 +47,34 @@ struct ReportInputs
     liabilities::Float64
     indicators::Vector{Indicator}
     denominators::NamedTuple
-    plan::Union{Nothing,Plan}
+    plan::Union{Nothing, Plan}
 end
 
 # The denominators must be positive and finite; the error names the field.
 function check_denominators(denominators)
     for field in (:total_rwea, :total_assets, :total_liabilities)
-        hasproperty(denominators, field) || throw(ArgumentError(
-            "build_report: denominators must name $field (INVENTED whole-bank values in USD)"))
+        hasproperty(denominators, field) || throw(
+            ArgumentError(
+                "build_report: denominators must name $field (INVENTED whole-bank values in USD)"
+            )
+        )
         x = getproperty(denominators, field)
-        (x isa Real && isfinite(x) && x > 0) || throw(ArgumentError(
-            "build_report: denominator $field must be positive and finite, got $x"))
+        (x isa Real && isfinite(x) && x > 0) || throw(
+            ArgumentError(
+                "build_report: denominator $field must be positive and finite, got $x"
+            )
+        )
     end
     return nothing
 end
 
 function single_currency(swaps)
     ccys = unique(string(s.fixed.notional.currency) for s in swaps)
-    length(ccys) == 1 || throw(ArgumentError(
-        "build_report: one currency is supported; the book has $(join(ccys, ", "))"))
+    length(ccys) == 1 || throw(
+        ArgumentError(
+            "build_report: one currency is supported; the book has $(join(ccys, ", "))"
+        )
+    )
     return only(ccys)
 end
 
@@ -82,8 +91,10 @@ indicators with the invented `denominators` (a NamedTuple with `total_rwea`, `to
 `total_liabilities`). The as-of date is the curve's. Rejects an empty book, several currencies,
 a measure of another currency, and a denominator that is not positive and finite.
 """
-function build_report(swaps, curve, fixings, calendars, definition::BatchDefinition, denominators;
-        plan::Union{Nothing,Plan} = nothing)
+function build_report(
+        swaps, curve, fixings, calendars, definition::BatchDefinition, denominators;
+        plan::Union{Nothing, Plan} = nothing
+    )
     isempty(swaps) && throw(ArgumentError("build_report: the book is empty"))
     check_denominators(denominators)
     ccy = single_currency(swaps)
@@ -99,8 +110,11 @@ end
 "Rejects a measure whose currency is not the book's `ccy`."
 function check_measures(definition::BatchDefinition, ccy::AbstractString)
     for m in definition.measures
-        m.currency == ccy || throw(ArgumentError(
-            "build_report: measure of currency $(m.currency) does not match the book's $ccy"))
+        m.currency == ccy || throw(
+            ArgumentError(
+                "build_report: measure of currency $(m.currency) does not match the book's $ccy"
+            )
+        )
     end
     return nothing
 end
@@ -112,16 +126,24 @@ The inputs of the report from what both paths know once the net delta (`tenor =>
 assets and liabilities (USD, positive) and the trade count are known: the scenarios and the charge
 (MAR21), the RWEA, the EBA indicators. Shared by `build_report` and `build_report_from_chunks`.
 """
-function report_inputs(definition::BatchDefinition, denominators, plan::Union{Nothing,Plan}, ccy::AbstractString,
-        trades::Integer, as_of::Date, net, assets::Real, liabilities::Real)
+function report_inputs(
+        definition::BatchDefinition, denominators, plan::Union{Nothing, Plan}, ccy::AbstractString,
+        trades::Integer, as_of::Date, net, assets::Real, liabilities::Real
+    )
     bucket = GirrBucket(ccy, net)
     scen = girr_delta_scenarios([bucket])
     charge = max(scen.medium, scen.high, scen.low)
     ws = VeridianFRTB.weighted_sensitivities(bucket; reduce_specified = false, domestic_currency = nothing)
-    tenors = [TenorRow(net[k].first, net[k].second, VeridianFRTB.RISK_WEIGHTS[k], ws[k])
-              for k in eachindex(net)]
-    scenarios = [ScenarioRow(sc, VeridianFRTB.within_bucket_charge(ws, VeridianFRTB.correlation_matrix(sc)),
-                             sum(ws), getproperty(scen, sc)) for sc in (:medium, :high, :low)]
+    tenors = [
+        TenorRow(net[k].first, net[k].second, VeridianFRTB.RISK_WEIGHTS[k], ws[k])
+            for k in eachindex(net)
+    ]
+    scenarios = [
+        ScenarioRow(
+            sc, VeridianFRTB.within_bucket_charge(ws, VeridianFRTB.correlation_matrix(sc)),
+            sum(ws), getproperty(scen, sc)
+        ) for sc in (:medium, :high, :low)
+    ]
 
     gross = assets + liabilities
 
@@ -129,15 +151,23 @@ function report_inputs(definition::BatchDefinition, denominators, plan::Union{No
     # MKR_16 and MKR_19 both divide by (C + D): total assets plus total liabilities (EBA list, sheet 8).
     assets_and_liabilities = denominators.total_assets + denominators.total_liabilities
     indicators = [
-        Indicator("MKR_6", "C 02.00 r0540", "C 02.00 r0010, c0010", "total RWEA",
-            rwea, denominators.total_rwea, rwea / denominators.total_rwea),
-        Indicator("MKR_16", "F 10.00", "F 01.01 r0380 + F 01.02 r0300", "total assets plus total liabilities",
-            gross, assets_and_liabilities, gross / assets_and_liabilities),
-        Indicator("MKR_19", "F 10.00, F 11.01, F 11.02", "F 01.01 r0380 + F 01.02 r0300", "total assets plus total liabilities",
-            gross, assets_and_liabilities, gross / assets_and_liabilities),
+        Indicator(
+            "MKR_6", "C 02.00 r0540", "C 02.00 r0010, c0010", "total RWEA",
+            rwea, denominators.total_rwea, rwea / denominators.total_rwea
+        ),
+        Indicator(
+            "MKR_16", "F 10.00", "F 01.01 r0380 + F 01.02 r0300", "total assets plus total liabilities",
+            gross, assets_and_liabilities, gross / assets_and_liabilities
+        ),
+        Indicator(
+            "MKR_19", "F 10.00, F 11.01, F 11.02", "F 01.01 r0380 + F 01.02 r0300", "total assets plus total liabilities",
+            gross, assets_and_liabilities, gross / assets_and_liabilities
+        ),
     ]
 
-    return ReportInputs(definition.name, definition_hash(definition), as_of, Int(trades), ccy,
+    return ReportInputs(
+        definition.name, definition_hash(definition), as_of, Int(trades), ccy,
         [measure_text(m) for m in definition.measures], window_seconds(definition), tenors, scenarios,
-        charge, rwea, assets, liabilities, indicators, denominators, plan)
+        charge, rwea, assets, liabilities, indicators, denominators, plan
+    )
 end

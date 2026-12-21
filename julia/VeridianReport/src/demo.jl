@@ -12,8 +12,10 @@ const DEMO_DENOMINATORS = (
 
 "The batch of the demonstration: GIRR delta and its charge in USD, one book, a daily run and a deadline."
 function demo_definition()
-    return BatchDefinition("IRS-OVERNIGHT-DEMO", Perimeter(:book, "USD-OIS-DEMO"),
+    return BatchDefinition(
+        "IRS-OVERNIGHT-DEMO", Perimeter(:book, "USD-OIS-DEMO"),
         [GirrDeltaMeasure("USD"), GirrDeltaChargeMeasure("USD")],
         DailySchedule(18, 0, "America/New_York"),
-        Deadline(8, 0; days_after = 1, escalation_lead_minutes = 30))
+        Deadline(8, 0; days_after = 1, escalation_lead_minutes = 30)
+    )
 end

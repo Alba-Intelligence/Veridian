@@ -4,14 +4,19 @@
 const SUB_DEMO01_ROWS = ["0010", "0020", "0030", "0040", "0050", "0060", "0070", "0080", "0090", "0100"]
 
 # Written by hand from the spec: 10 x 3 cells for C DEMO.01, 3 x 3 + 1 for C DEMO.02, 12 published cells.
-const SUB_EXPECTED_KEYS = sort(vcat(
-    [("C DEMO.01", r, c) for r in SUB_DEMO01_ROWS for c in ("0010", "0020", "0030")],
-    [("C DEMO.02", r, c) for r in ("0010", "0020", "0030") for c in ("0010", "0020", "0030")],
-    [("C DEMO.02", "0040", "0030")],
-    [("C 02.00", "0540", "0010"), ("C 02.00", "0010", "0010"),
-     ("F 10.00", "0010", "0010"), ("F 10.00", "0010", "0020"), ("F 10.00", "0020", "0010"), ("F 10.00", "0020", "0020"),
-     ("F 11.01", "0010", "0010"), ("F 11.01", "0010", "0020"), ("F 11.02", "0010", "0005"), ("F 11.02", "0010", "0007"),
-     ("F 01.01", "0380", "0010"), ("F 01.02", "0300", "0010")]))
+const SUB_EXPECTED_KEYS = sort(
+    vcat(
+        [("C DEMO.01", r, c) for r in SUB_DEMO01_ROWS for c in ("0010", "0020", "0030")],
+        [("C DEMO.02", r, c) for r in ("0010", "0020", "0030") for c in ("0010", "0020", "0030")],
+        [("C DEMO.02", "0040", "0030")],
+        [
+            ("C 02.00", "0540", "0010"), ("C 02.00", "0010", "0010"),
+            ("F 10.00", "0010", "0010"), ("F 10.00", "0010", "0020"), ("F 10.00", "0020", "0010"), ("F 10.00", "0020", "0020"),
+            ("F 11.01", "0010", "0010"), ("F 11.01", "0010", "0020"), ("F 11.02", "0010", "0005"), ("F 11.02", "0010", "0007"),
+            ("F 01.01", "0380", "0010"), ("F 01.02", "0300", "0010"),
+        ]
+    )
+)
 
 sub_cell(cells, t, r, c) = only(filter(x -> x.template == t && x.row == r && x.column == c, cells))
 
@@ -32,19 +37,21 @@ sub_report(; n = 20) = build_report(demo_book(n; seed = 1), CURVE, FIXINGS, CALE
     # MAR21.42 Table 1, GIRR regular volatility currency, as written by hand (no MAR21.44 reduction).
     rw = [0.017, 0.017, 0.016, 0.013, 0.012, 0.011, 0.011, 0.011, 0.011, 0.011]
     for (i, w) in enumerate(rw)
-        @test sub_cell(cells, "C DEMO.01", SUB_DEMO01_ROWS[i], "0020").value ≈ w atol = 1e-12
+        @test sub_cell(cells, "C DEMO.01", SUB_DEMO01_ROWS[i], "0020").value ≈ w atol = 1.0e-12
         net = sub_cell(cells, "C DEMO.01", SUB_DEMO01_ROWS[i], "0010").value
-        @test sub_cell(cells, "C DEMO.01", SUB_DEMO01_ROWS[i], "0030").value ≈ w * net rtol = 1e-9
+        @test sub_cell(cells, "C DEMO.01", SUB_DEMO01_ROWS[i], "0030").value ≈ w * net rtol = 1.0e-9
     end
     @test sub_cell(cells, "C DEMO.02", "0040", "0030").value == r.charge
-    @test sub_cell(cells, "C 02.00", "0540", "0010").value ≈ 12.5 * r.charge rtol = 1e-12
+    @test sub_cell(cells, "C 02.00", "0540", "0010").value ≈ 12.5 * r.charge rtol = 1.0e-12
     @test sub_cell(cells, "C 02.00", "0010", "0010").value == DEN.total_rwea
     @test sub_cell(cells, "F 01.01", "0380", "0010").value == DEN.total_assets
     @test sub_cell(cells, "F 01.02", "0300", "0010").value == DEN.total_liabilities
     @test sub_cell(cells, "F 10.00", "0010", "0010").value == r.assets
     @test sub_cell(cells, "F 10.00", "0010", "0020").value == r.liabilities
-    for (t, row, col) in (("F 10.00", "0020", "0010"), ("F 10.00", "0020", "0020"), ("F 11.01", "0010", "0010"),
-                          ("F 11.01", "0010", "0020"), ("F 11.02", "0010", "0005"), ("F 11.02", "0010", "0007"))
+    for (t, row, col) in (
+            ("F 10.00", "0020", "0010"), ("F 10.00", "0020", "0020"), ("F 11.01", "0010", "0010"),
+            ("F 11.01", "0010", "0020"), ("F 11.02", "0010", "0005"), ("F 11.02", "0010", "0007"),
+        )
         @test sub_cell(cells, t, row, col).value == 0.0
     end
     @test sub_cell(cells, "C DEMO.02", "0010", "0030").value == r.scenarios[1].amount
