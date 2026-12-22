@@ -46,7 +46,7 @@ function keys_deep(x)::Vector{Symbol}
     return Symbol[]
 end
 
-# The demo results: the netting set exposure from the priced book, then margin_call.
+# The demo results: the netting set exposure from the priced book, then collateral_call.
 function demo_result(side::Symbol)
     inp = demo_inputs(side)
     pvs = priced_demo_book(VeridianCollateral.DEMO_TRADE_COUNT)
@@ -54,7 +54,7 @@ function demo_result(side::Symbol)
         Dict{String, Decimal}(zip(pvs.ids, pvs.decs)), inp.membership, inp.trade_references,
         inp.netting_set_ref, inp.counterparty, inp.known_netting_sets
     ).exposure
-    return margin_call(
+    return collateral_call(
         exposure, inp.terms, inp.schedule, inp.membership, inp.inventory_held, inp.inventory_posted,
         inp.prices, inp.fx_rates, inp.valuation_date; agreement_ref = inp.agreement_ref,
         known_at = inp.known_at, recorded_at = inp.recorded_at, business_day = inp.business_day,
@@ -158,7 +158,7 @@ end
 
 # The representative Arrow round trips (default suite): one case per outcome. G-14 is a delivery
 # by the counterparty with pools; G-17 a return (same record shape as G-14, so it adds no compile);
-# G-01 a no_call; G-42 a rejection with a sub-reason. Bank deliveries (G-35) and the demo sides
+# G-01 a no_collateral_call; G-42 a rejection with a sub-reason. Bank deliveries (G-35) and the demo sides
 # are Arrow-checked in records_roundtrip_full.jl; their records are checked here without Arrow.
 # Cold, each new record shape costs Arrow.jl a compile (G-14 about 95 s, G-01 about 43 s, G-42
 # about 8 s in one fresh process), so this set is the fewest shapes that cover every outcome.
@@ -172,13 +172,13 @@ const REPRESENTATIVE_CASES = ("G-14", "G-17", "G-01", "G-42")
         push!(outcomes, r.outcome)
         check_round_trip(r, run_golden(c))
     end
-    @test outcomes == Set([:delivery, :return, :no_call, :rejected])
+    @test outcomes == Set([:delivery, :return, :no_collateral_call, :rejected])
 end
 
 @testset "the demo side that posts: record values, without Arrow" begin
     r = demo_result(:post)
     check_record_values(r, demo_result(:post))
-    @test r.outcome in (:delivery, :return, :no_call, :rejected)
+    @test r.outcome in (:delivery, :return, :no_collateral_call, :rejected)
 end
 
 @testset "the exposure node: trades and exposure, or the missing present values" begin
@@ -252,14 +252,14 @@ end
     @test_throws StorageBoundaryError VeridianCollateral.stored_rate("x", dec("0.1234567"))
 end
 
-@testset "a no_call has no amount and no payer" begin
-    no_calls = [c for c in GOLDEN_CASES if c.outcome == :no_call]
-    @test !isempty(no_calls)
-    for c in no_calls
+@testset "a no_collateral_call has no amount and no payer" begin
+    no_collateral_calls = [c for c in GOLDEN_CASES if c.outcome == :no_collateral_call]
+    @test !isempty(no_collateral_calls)
+    for c in no_collateral_calls
         rec = result_record(run_golden(c))
         @test !haskey(rec, :amount)
         @test !haskey(rec, :payer)
-        @test rec.outcome == "no_call"
+        @test rec.outcome == "no_collateral_call"
     end
 end
 
@@ -278,16 +278,16 @@ end
     end
 end
 
-@testset "no known_at or recorded_at key, and calls at different known_at give the same record" begin
+@testset "no known_at or recorded_at key, and collateral calls at different known_at give the same record" begin
     for c in GOLDEN_CASES
         rec = result_record(run_golden(c))
         @test !any(k -> k in (:known_at, :recorded_at), keys_deep(rec))
     end
     c = golden("G-03")
     r1 = run_golden(c)
-    # The same call with another known_at and recorded_at: the record must not change.
+    # The same collateral call with another known_at and recorded_at: the record must not change.
     terms = usd_terms(; c.terms...)
-    r2 = margin_call(
+    r2 = collateral_call(
         c.exposure, terms, demo_schedule(lines = demo_lines()), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = c.holdings), CollateralInventory(holdings = c.posted), c.prices,
         DEMO_FX, VALUATION_DATE; agreement_ref = AGREEMENT_REF, known_at = DateTime(2030, 1, 1, 9, 0),

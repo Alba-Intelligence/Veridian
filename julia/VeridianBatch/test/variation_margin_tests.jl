@@ -105,7 +105,7 @@ end
     @test isempty([j for j in jobs if startswith(j.id, "reval/") || startswith(j.id, "net/")])
     pv = [j for j in jobs if startswith(j.id, "pv/")]
     ex = [j for j in jobs if startswith(j.id, "exposure/")]
-    vc = [j for j in jobs if startswith(j.id, "vm_call/")]
+    vc = [j for j in jobs if startswith(j.id, "vm_collateral_call/")]
     @test length(pv) == 1000 ÷ 50
     @test length(ex) == 1
     @test length(vc) == 1
@@ -120,8 +120,8 @@ end
     @test ex.depends_on == [j.id for j in pv]
     @test ex.input_names == ["chunk_$(lpad(k - 1, 4, '0'))" => pv[k].id for k in 1:length(pv)]
     vc = only(vc)
-    @test vc.id == "vm_call/CSA-CP1-NS1"
-    @test vc.model == "collateral:vm_call"
+    @test vc.id == "vm_collateral_call/CSA-CP1-NS1"
+    @test vc.model == "collateral:vm_collateral_call"
     @test vc.depends_on == [ex.id]
     @test vc.input_names == ["exposure" => ex.id]
     # the planner accepts the graph (no cycle) and the exposure starts after every chunk has finished

@@ -173,7 +173,7 @@ in {
     # there; each model in entities_migrated imports it and declares each
     # registered universe it has as NAME: Set[Type]. Every model file is listed;
     # the instance, scenario and timing files import entities through their model.
-    entities_migrated="host_supply dispatch_calc_store calc_store_fence bundled_dispatch calc_graph ephemeral_tier shared_inputs pnl_explain release_gate release_impact scenario_register"
+    entities_migrated="host_supply dispatch_calc_store calc_store_fence bundled_dispatch calc_graph ephemeral_tier shared_inputs pnl_explain release_gate release_impact scenario_register collateral_call"
     ent=models/entities.qnt
     if grep -Eq '^[[:space:]]*const ' "$ent"; then
       echo "entities: a const in $ent (QNT404 when re-exported)"; exit 1
@@ -243,7 +243,7 @@ in {
         grep -nE 'ordinal-ok:' "$ol_f" > "$ol_wd/tag" || ol_rc=$?
         if [ "$ol_rc" -gt 1 ]; then echo "ordinal lint: grep failed (status $ol_rc) on $ol_f"; return 2; fi
         ol_check dotto '\.to\(' || return 2
-        ol_check universe '\b(HOSTS|ALLOCS|WORK_ITEMS|CALC_NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
+        ol_check universe '\b(HOSTS|ALLOCS|WORK_ITEMS|CALC_NODES|REQS|RELEASES|VERSIONS|SHARED_INPUTS|POSITIONS|COLLATERAL_CALLS|SETTLEMENTS)\b[^=]*=[[:space:]]*Set\([[:space:]]*-?[0-9]' || return 2
         ol_check get0 '\.get\([[:space:]]*0[[:space:]]*\)' || return 2
         ol_check tuple0 '\(\([[:space:]]*0[[:space:]]*,' || return 2
         ol_check map0 '(Map\(|,|^)[[:space:]]*0[[:space:]]*->' || return 2
@@ -491,6 +491,33 @@ in {
     must_fail_test host_supply_scenarios host_supply_tests_thaw_no_fence resumedLostStopsFirstTest
     must_fail_test host_supply_scenarios host_supply_tests_retired_guard resumedRetiredStopsFirstTest
     must_fail_test host_supply_timing host_supply_timing_mutant_reply_at_arrival replyArrivalTest
+
+    # Collateral call lifecycle (spec 32c, D-144). Each mutant removes one control; there are ten.
+    # Four mutants (no_supersede, drop_early_confirmation, arrival_order, over_instruct) and the
+    # three witnesses are checked by random runs at the gate's sample count. Six mutants
+    # (count_duplicate, supersede_pending, fail_reverses, stale_break, undisputed_held,
+    # settle_early) are caught by a scenario (QNT508): random runs do not reach them reliably
+    # (settle_early was caught in two of three runs at 20000 samples).
+    must_hold collateral_call collateral_call safety
+    must_fail collateral_call collateral_call_mutant_no_supersede oneOpenCollateralCallPerKey
+    must_fail collateral_call collateral_call_mutant_drop_early_confirmation confirmationNeverLost
+    must_fail collateral_call collateral_call_mutant_arrival_order balanceBreakIffMismatch
+    must_fail collateral_call collateral_call_mutant_over_instruct settledWithinAgreed
+    must_fail collateral_call collateral_call notSuperseded
+    must_fail collateral_call collateral_call notBothPayersOneDay
+    # Random runs at 20000 samples reach notCollateralSettled only with this fixed seed.
+    must_fail collateral_call collateral_call notCollateralSettled --seed=1
+    # Witnesses reached by scenarios (each asserts its witness in an expect): notParkedApplied,
+    # notSettledAfterFail, notBreakCleared; the scenario set passes.
+    must_pass_tests collateral_call_scenarios collateral_call_tests
+    must_fail_test collateral_call_scenarios collateral_call_tests_count_duplicate duplicateConfirmationTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_supersede_pending supersedeRefusedWhenPendingTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_fail_reverses lateFailAfterSettledTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_stale_break breakClearedAfterConfirmationTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_drop_early_confirmation confirmationBeforeInstructionTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_arrival_order balanceOutOfOrderTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_undisputed_held undisputedMovesTest
+    must_fail_test collateral_call_scenarios collateral_call_tests_settle_early partialSettleStaysAgreedTest
 
     echo "models: all checks as expected"
   '';

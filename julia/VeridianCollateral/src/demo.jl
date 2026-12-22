@@ -32,10 +32,10 @@ end
 """
     demo_inputs(side; n = DEMO_TRADE_COUNT)
 
-The inputs of one demo book, ready for margin_call, read from `demo/<side>/` in the package
+The inputs of one demo book, ready for collateral_call, read from `demo/<side>/` in the package
 directory (`side` is :post, S-15, or :receive, S-14). The netting set exposure is not an
-input here: it comes from the pricer, and the caller passes it to margin_call. Returns a
-NamedTuple with the keywords and positional inputs of margin_call (terms, schedule,
+input here: it comes from the pricer, and the caller passes it to collateral_call. Returns a
+NamedTuple with the keywords and positional inputs of collateral_call (terms, schedule,
 membership, inventory_held, inventory_posted, prices, fx_rates, valuation_date, the
 identities, trade_references, business_day, known_at, recorded_at). An input that does not
 belong to the demo valuation date, or to the agreement's netting set and counterparty, is

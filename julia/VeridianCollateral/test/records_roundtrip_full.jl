@@ -22,7 +22,7 @@ end
     for side in (:post, :receive)
         r = demo_result(side)
         check_round_trip(r, demo_result(side))
-        @test r.outcome in (:delivery, :return, :no_call, :rejected)
+        @test r.outcome in (:delivery, :return, :no_collateral_call, :rejected)
     end
 end
 
@@ -41,11 +41,11 @@ end
     @test VR.read_result(arrow_bytes(exposure_record(e2; base_currency = "USD"))).missing_present_values == ["T0007"]
 end
 
-@testset "FULL: calls at different known_at give byte-identical Arrow files" begin
+@testset "FULL: collateral calls at different known_at give byte-identical Arrow files" begin
     c = golden("G-03")
     r1 = run_golden(c)
     terms = usd_terms(; c.terms...)
-    r2 = margin_call(
+    r2 = collateral_call(
         c.exposure, terms, demo_schedule(lines = demo_lines()), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = c.holdings), CollateralInventory(holdings = c.posted), c.prices,
         DEMO_FX, VALUATION_DATE; agreement_ref = AGREEMENT_REF, known_at = DateTime(2030, 1, 1, 9, 0),

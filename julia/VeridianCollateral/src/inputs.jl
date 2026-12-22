@@ -1,10 +1,10 @@
-# JSON parsers for the inputs of one variation margin call (specs 32 and 16; the fixtures
+# JSON parsers for the inputs of one collateral call under variation margin (specs 32 and 16; the fixtures
 # of demo/ and the golden cases). Each parser reads the text of one input and returns the
 # package type of terms.jl, pool.jl or excluded.jl. Rules (CLAUDE.md: no silent fallback):
 # - a decimal (an amount, a price, a rate, a haircut, a quantity) is a JSON string such as
 #   "1000000.00"; a JSON number there is refused, naming the field;
 # - a field outside the format is refused;
-# - an absent or null optional term is nothing (absent, never zero): margin_call names it;
+# - an absent or null optional term is nothing (absent, never zero): collateral_call names it;
 # - an absent required field is refused; no parser supplies a default;
 # - an InputError names the field by its JSON path, with 0-based list indexes.
 # Dates are ISO 8601 strings ("2026-12-15"); form is "cash" or "security".
@@ -136,7 +136,7 @@ const CSA_FIELDS = (
     parse_csa_terms(json)
 
 The variation margin terms of one agreement version (CsaTerms, spec 32). Every term may
-be absent: an absent term is nothing, and margin_call rejects the call naming it.
+be absent: an absent term is nothing, and collateral_call rejects the collateral call naming it.
 """
 function parse_csa_terms(json)::CsaTerms
     root = "csa_terms"
@@ -189,7 +189,7 @@ end
 
 The eligible collateral schedule of one agreement version (EligibleCollateralSchedule,
 spec 32). The lines and the concentration limits are required lists (an empty list is
-[]); the FX haircut is optional and margin_call names it when absent.
+[]); the FX haircut is optional and collateral_call names it when absent.
 """
 function parse_schedule(json)::EligibleCollateralSchedule
     root = "eligible_collateral_schedule"
@@ -250,7 +250,7 @@ const PRICES_FIELDS = ("valuation_date", "prices")
     parse_prices(json)
 
 The prices of the securities at one valuation date, per 100 face, keyed by asset_ref:
-`(valuation_date, prices)`. A security without an entry is missing_price in margin_call.
+`(valuation_date, prices)`. A security without an entry is missing_price in collateral_call.
 """
 function parse_prices(json)
     root = "prices"
@@ -268,7 +268,7 @@ const FX_FIELDS = ("valuation_date", "base_currency", "rates")
 
 The FX rates at one valuation date, units of the base currency per one unit, keyed by
 currency: `(valuation_date, base_currency, rates)`. A currency without a rate is
-missing_fx_rate in margin_call; the base currency needs no rate.
+missing_fx_rate in collateral_call; the base currency needs no rate.
 """
 function parse_fx_rates(json)
     root = "fx_rates"
@@ -336,7 +336,7 @@ const AGREEMENT_FIELDS = ("agreement_ref", "netting_set_ref", "counterparty_ref"
 
 The identities of one collateral agreement (spec 32 CollateralAgreement):
 `(agreement_ref, netting_set_ref, counterparty, known_netting_sets)`. The JSON field is
-counterparty_ref (spec 32); the key is named counterparty, the keyword of margin_call.
+counterparty_ref (spec 32); the key is named counterparty, the keyword of collateral_call.
 """
 function parse_agreement(json)
     root = "agreement"

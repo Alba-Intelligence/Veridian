@@ -24,7 +24,7 @@ The exposure is computed exactly to 4 decimals and shown to the cent.
 - Threshold of the bank: USD 0.00. The bank posts only for its own exposure above this amount.
 - Independent amount of CP-1: USD 0.00. It is added to the exposure before the threshold is taken off.
 - Independent amount of the bank: USD 0.00. It is added to the bank's side of the exposure before its threshold is taken off.
-- Minimum transfer amount: USD 500,000.00. A call below this amount is not made.
+- Minimum transfer amount: USD 500,000.00. A collateral call below this amount is not made.
 - Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of USD 10,000.00.
 - Eligible collateral schedule: csa-demo. Valuation calendar: US_GOV.
 - Collateral interest rate: 0.043. It is not used in this calculation.

@@ -55,8 +55,14 @@ run tools/spec-index.sh to regenerate.
 - [specs/collateral/32b-variation-margin.allium](../specs/collateral/32b-variation-margin.allium)
   Scope: the variation margin (VM) check of one collateral agreement on one valuation date (D-139), in both directions (D-141): netting set exposure, credit support amount, collateral position (held less posted), minimum transfer amount, rounding unit, delivery or return, and who pays. Exactly as docs/design/collateral-scenarios.md section 4 and its golden cases (section 5).
   Models: none
-- [specs/collateral/32d-margin-call-rejections.allium](../specs/collateral/32d-margin-call-rejections.allium)
-  Scope: the rejections of the variation margin check of 32b: incomplete or invalid inputs. Part of 32b, split off by size (D-101); 32c is reserved for the margin call lifecycle.
+- [specs/collateral/32c-b-collateral-call-settlement.allium](../specs/collateral/32c-b-collateral-call-settlement.allium)
+  Scope: the collateral settlements of a collateral call (instructed, confirmed, failed, re-instructed), the collateral balance and its balance break, the end-of-day rule for unmatched confirmations, and the intake surface of the whole lifecycle. Continues 32c-collateral-call-lifecycle (the collateral call state machine), which it reads. Plan step 7; design note docs/design/collateral-call-lifecycle-design.md, sections B to C.
+  Models: models/collateral/collateral_call.qnt
+- [specs/collateral/32c-collateral-call-lifecycle.allium](../specs/collateral/32c-collateral-call-lifecycle.allium)
+  Scope: the lifecycle of a collateral call as the collateral system reports it: issued, agreed, disputed in part, resolved, cancelled, superseded; and the check difference of each reported collateral call against Veridian's computed collateral call (32b). Plan step 7; design note docs/design/collateral-call-lifecycle-design.md.
+  Models: models/collateral/collateral_call.qnt
+- [specs/collateral/32d-collateral-call-rejections.allium](../specs/collateral/32d-collateral-call-rejections.allium)
+  Scope: the rejections of the variation margin check of 32b: incomplete or invalid inputs. Part of 32b, split off by size (D-101); 32c is the collateral call lifecycle, written (32c, and 32c-b for settlement).
   Models: none
 - [specs/collateral/32e-collateral-pool-valuation.allium](../specs/collateral/32e-collateral-pool-valuation.allium)
   Scope: the value after haircut of one collateral pool of an agreement on a valuation date (scenarios section 4.1): the lines, haircuts, FX haircut, FX rate, concentration limit and the one rounding at the total. Used for both pools of D-141: collateral held by the bank and collateral posted by the bank, valued by the SAME rules and the same schedule (ASSUMED symmetric schedule, PROPOSED by the main agent pending the owner; the real CSA text decides; open question in 32). Part of 32b, split off by size (D-101); it uses only 32, so 32b and 32d use it without a circular use.
@@ -255,4 +261,4 @@ run tools/spec-index.sh to regenerate.
   Models: none
   Regulation ids: CRR.Art105(10), CRR.Art105(12), CRR.Art105(2), CRR.Art105(5), CRR.Art105(9), CRR.Art34(1)
 
-Specs: 66
+Specs: 68

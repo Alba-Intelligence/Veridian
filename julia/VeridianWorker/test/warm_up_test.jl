@@ -1,14 +1,75 @@
 # The warm-up the worker runs before `ready` (src/WarmUp.jl). Included by runtests.jl after
 # production_models_test.jl, which registers the production models.
 
-# First in this file, and before any collateral run in this process: the cases must run fast from the package
-# image alone, with no environment switch (D-143). The bound is generous; the measured time is printed.
+# In a fresh process, so that the cases run from the package image alone: this process has loaded Aqua and JET,
+# which invalidate compiled methods (the Arrow writers), and a worker loads neither. No environment switch (D-143).
+# The bound is generous; the measured time is printed.
 @testset "after precompile the collateral cases run in under 5 s, with no environment switch" begin
-    @test !W.warm_up_collateral_requested()
+    script = """
+    using VeridianWorker
+    const W = VeridianWorker
+    requested = W.warm_up_collateral_requested()
     t = @elapsed ran = W.warm_up_collateral(mktempdir(); log = IOBuffer())
+    ok = sort(ran) == sort([W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.VM_COLLATERAL_CALL])
+    print(requested, " ", ok, " ", t)
+    """
+    out = split(read(`$(Base.julia_cmd()) $WORKER_FLAGS --project=$PROJECT -e $script`, String))
+    requested, ran_all, t = parse(Bool, out[1]), parse(Bool, out[2]), parse(Float64, out[3])
     println("collateral cases in a process started from the package image: ", round(t; digits = 3), " s")
-    @test sort(ran) == sort([W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.COLLATERAL_VM_CALL])
+    @test !requested
+    @test ran_all
     @test t < 5
+end
+
+# The golden records (D-143 guard). The golden cases of VeridianCollateral (G-01 to G-42, table and inputs as
+# in its golden tests) give collateral calls. The raw record of each (result_record, the type the Arrow writer
+# compiles for) has a Julia type; a type the warm-up never produced is a shape that a first real job would compile
+# (tens of seconds), so the test lists the golden ids whose type is not among the warm-up's record types. The warm-up
+# records come from W.case_record (the same inputs, run directly: no Arrow compile in the test).
+module GoldenRecords
+
+    using Dates, Test
+    using VeridianCollateral
+
+    include(joinpath(pkgdir(VeridianCollateral), "test", "helpers.jl"))
+    include(joinpath(pkgdir(VeridianCollateral), "test", "golden_cases.jl"))
+
+    # The collateral call of a golden case, with the inputs of golden_tests.jl (run_golden there).
+    function run_golden(c::GoldenCase)
+        terms = usd_terms(; c.terms...)
+        inventory_held = CollateralInventory(holdings = c.holdings)
+        inventory_posted = c.posted_absent ? nothing : CollateralInventory(holdings = c.posted)
+        membership = NettingSetMembership(trade_ids = Set(["T-1"]))
+        schedule = demo_schedule(lines = c.lines === nothing ? demo_lines() : c.lines)
+        return collateral_call_margin(
+            c.exposure, terms, schedule, membership, inventory_held, c.prices, DEMO_FX, VALUATION_DATE;
+            inventory_posted = inventory_posted
+        )
+    end
+
+    "The Julia type of the raw record (result_record) of each golden case, by id."
+    function raw_types()::Dict{String, DataType}
+        return Dict{String, DataType}(c.id => typeof(VeridianCollateral.result_record(run_golden(c))) for c in GOLDEN_CASES)
+    end
+
+end # module GoldenRecords
+
+"The ids of the golden cases whose stored record type is not in `warmed`."
+golden_ids_not_warmed(types::Dict{String, DataType}, warmed::Set{DataType})::Vector{String} =
+    sort!([id for (id, t) in types if !(t in warmed)])
+
+@testset "every golden case's raw record type was produced by the collateral warm-up (D-143)" begin
+    # the warm-up cases run directly (no job, no Arrow): their outcomes and raw record types
+    warm = Dict(c.name => W.case_record(c) for c in W.COLLATERAL_WARM_UP_CASES)
+    for c in W.COLLATERAL_WARM_UP_CASES
+        c.vm && @test warm[c.name].outcome == c.outcome
+    end
+    warmed = Set{DataType}(typeof(r) for r in values(warm))
+    types = GoldenRecords.raw_types()
+    println("golden raw record types: ", length(Set(values(types))), "; warm-up record types: ", length(warmed))
+    @test golden_ids_not_warmed(types, warmed) == String[]   # a failure lists the golden ids
+    # negative control: with no warmed type every golden case is listed
+    @test golden_ids_not_warmed(types, Set{DataType}()) == sort!(collect(keys(types)))
 end
 
 @testset "warm-up runs every production model" begin
@@ -24,7 +85,7 @@ end
         @test sort(ran) == sort(
             [
                 W.IRS_PRICE_CHUNK, W.IRS_VALUE_CHUNK, W.IRS_CHARGE,
-                W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.COLLATERAL_VM_CALL,
+                W.COLLATERAL_WARM_UP_PV, W.COLLATERAL_EXPOSURE, W.VM_COLLATERAL_CALL,
             ]
         )
     end
@@ -34,7 +95,7 @@ end
 end
 
 @testset "a collateral model that fails in the warm-up stops the worker" begin
-    W.register_model!(W.COLLATERAL_VM_CALL, (job, inputs, prerequisites) -> throw(W.Rejection("collateral broken on purpose")))
+    W.register_model!(W.VM_COLLATERAL_CALL, (job, inputs, prerequisites) -> throw(W.Rejection("collateral broken on purpose")))
     try
         e = try
             withenv("VERIDIAN_WARM_UP_COLLATERAL" => "1") do
@@ -55,7 +116,7 @@ end
     saved = copy(cases)
     try
         empty!(cases)
-        push!(cases, W.CollateralCase("wrong_outcome", "post", "as_priced", "no_call"; changes = ["minimum_transfer_amount" => "0.00"]))
+        push!(cases, W.CollateralCase("wrong_outcome", "post", "as_priced", "no_collateral_call"; changes = ["minimum_transfer_amount" => "0.00"]))
         e = try
             mktempdir() do root
                 W.warm_up_collateral(root; log = IOBuffer())
@@ -64,7 +125,7 @@ end
         catch err
             err
         end
-        @test e isa W.WarmUpError && occursin("expected no_call", sprint(showerror, e))
+        @test e isa W.WarmUpError && occursin("expected no_collateral_call", sprint(showerror, e))
     finally
         empty!(cases)
         append!(cases, saved)

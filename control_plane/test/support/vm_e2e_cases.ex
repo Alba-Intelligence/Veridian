@@ -6,7 +6,7 @@ defmodule Veridian.Test.VmE2eCases do
 
   Built on `Veridian.Test.JuliaE2E` and `Veridian.Test.VmE2E` (the side's request, the bounded awaits, the
   prerequisites). The chunk nodes are priced as of 2026-12-15 always (the book's pricing date). The exposure
-  and margin call nodes take the as_of of the overrides (`:exposure_as_of`, `:vm_as_of`).
+  and collateral call nodes take the as_of of the overrides (`:exposure_as_of`, `:vm_as_of`).
 
   A post graph is `%{request, chunks, exposure, vm}`. A plan is `%{step, calc, kind, spec}` (chunks also carry
   `index`), where kind is `:created` (a new calculation node) or `:existing` (a memo hit).
@@ -24,7 +24,7 @@ defmodule Veridian.Test.VmE2eCases do
   @as_of ~U[2026-12-15 00:00:00.000000Z]
   @pv_chunk "irs:pv_chunk"
   @exposure_model "collateral:exposure"
-  @vm_model "collateral:vm_call"
+  @vm_model "collateral:vm_collateral_call"
   @trades 20
   @chunk_size 5
   @chunk_count 4
@@ -164,7 +164,7 @@ defmodule Veridian.Test.VmE2eCases do
     ]
   end
 
-  @doc "The inputs of the margin call node."
+  @doc "The inputs of the collateral call node."
   def vm_inputs(dir, o) do
     [
       named(dir, "csa_terms", o.csa),
@@ -227,17 +227,17 @@ defmodule Veridian.Test.VmE2eCases do
     plan(req.exposure, @exposure_model, exposure_inputs(dir, o), prereqs, o.exposure_as_of)
   end
 
-  @doc "The margin call plan, bound on the complete exposure plan."
+  @doc "The collateral call plan, bound on the complete exposure plan."
   def bind_vm(dir, req, o, exposure, result_dir) do
     plan(req.vm, @vm_model, vm_inputs(dir, o), vm_prereqs(exposure, result_dir), o.vm_as_of)
   end
 
-  @doc "The prerequisites of the margin call on `exposure` (complete)."
+  @doc "The prerequisites of the collateral call on `exposure` (complete)."
   def vm_prereqs(exposure, result_dir), do: [VmE2E.prereq("exposure", exposure.calc, result_dir)]
 
   @doc """
-  A margin call on its own: a request with one step and no prerequisite steps, bound on the complete
-  exposure plan `exposure`. Used where only the call's own inputs change (the exposure is a memo hit).
+  A collateral call on its own: a request with one step and no prerequisite steps, bound on the complete
+  exposure plan `exposure`. Used where only the collateral call's own inputs change (the exposure is a memo hit).
   """
   def bind_vm_alone(dir, o, exposure, result_dir) do
     vm = Ecto.UUID.generate()
@@ -246,7 +246,7 @@ defmodule Veridian.Test.VmE2eCases do
   end
 
   @doc """
-  One post graph: its chunks, then the exposure, then the margin call. Each stage is dispatched and marked done
+  One post graph: its chunks, then the exposure, then the collateral call. Each stage is dispatched and marked done
   before the next is bound (a memo hit is not dispatched). Returns `%{request, chunks, exposure, vm}`.
   """
   def post_graph(d, dir, result_dir, o) do

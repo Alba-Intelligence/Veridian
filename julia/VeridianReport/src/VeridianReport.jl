@@ -26,13 +26,13 @@ include("inputs.jl")
 include("chunks.jl")
 include("render.jl")
 include("submission.jl")
-include("margin_call_statement.jl")
+include("collateral_call_statement.jl")
 include("vm_demo.jl")
 
 export ReportInputs, build_report, build_report_from_chunks, render_report
 export DEMO_DENOMINATORS, demo_definition, format_usd
 export SubmissionHeader, SubmissionCell, submission_header, submission_cells, submission_checks,
     render_submission, cells_csv
-export render_margin_call_statement, vm_statement_single
+export render_collateral_call_statement, vm_statement_single
 
 end # module

@@ -130,7 +130,7 @@ charge job per GIRR delta charge measure, waiting for the netting job of its cur
 Each variation margin measure adds, after those stages: one `pv/<agreement_ref>/chunk-NNNN` job per
 chunk (model `irs:pv_chunk`, waiting for the curves of its currency, as the revaluation jobs do);
 one `exposure/<netting_set_ref>` job (model `collateral:exposure`) waiting for all of its pv jobs,
-named chunk_NNNN, and carrying its book view as a literal input; one `vm_call/<agreement_ref>` job (model `collateral:vm_call`) waiting for the
+named chunk_NNNN, and carrying its book view as a literal input; one `vm_collateral_call/<agreement_ref>` job (model `collateral:vm_collateral_call`) waiting for the
 exposure job. The durations are estimates given by the caller; the netting, charge, exposure and
 call durations are prototype defaults, not measured.
 """
@@ -176,8 +176,8 @@ function jobs_for(
         push!(jobs, ex)
         push!(
             jobs, Job(
-                "vm_call/$(m.agreement_ref)", call_seconds, [ex.id];
-                model = "collateral:vm_call", input_names = ["exposure" => ex.id]
+                "vm_collateral_call/$(m.agreement_ref)", call_seconds, [ex.id];
+                model = "collateral:vm_collateral_call", input_names = ["exposure" => ex.id]
             )
         )
     end

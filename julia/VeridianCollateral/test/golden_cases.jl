@@ -61,7 +61,7 @@ const UST_F_MATURITY = MAT_UST_1_5Y
 const GOLDEN_CASES = [
     # Below and at the MTA, rounding of delivery and return.
     gcase(
-        id = "G-01", exposure = "499999.99", outcome = :no_call,
+        id = "G-01", exposure = "499999.99", outcome = :no_collateral_call,
         pool_value = "0.00", difference = "499999.99"
     ),
     gcase(
@@ -87,19 +87,19 @@ const GOLDEN_CASES = [
         holdings = [cash_holding("USD-CASH", "USD", "2500000.00")],
         pool_value = "2500000.00", difference = "-2500000.00"
     ),
-    # Negative requirement: rejected only when a call would be made.
-    # D-141: the bank may post; the call is paid by the bank (was a rejection before D-141).
+    # Negative requirement: rejected only when a collateral call would be made.
+    # D-141: the bank may post; the collateral call is paid by the bank (was a rejection before D-141).
     gcase(
         id = "G-07", exposure = "-750000.00", outcome = :delivery, amount = "750000.00", payer = :bank,
         pool_value = "0.00", position = "0.00", credit_support = "-750000.00", difference = "-750000.00"
     ),
     gcase(
-        id = "G-08", exposure = "4200000.00", outcome = :no_call,
+        id = "G-08", exposure = "4200000.00", outcome = :no_collateral_call,
         holdings = [cash_holding("USD-CASH", "USD", "4200000.00")],
         pool_value = "4200000.00", difference = "0.00"
     ),
     gcase(
-        id = "G-09", exposure = "1000000.00", outcome = :no_call,
+        id = "G-09", exposure = "1000000.00", outcome = :no_collateral_call,
         holdings = [cash_holding("USD-CASH", "USD", "1499999.99")],
         pool_value = "1499999.99", difference = "-499999.99"
     ),
@@ -166,7 +166,7 @@ const GOLDEN_CASES = [
         pool_value = "1960000.00", difference = "501000.00"
     ),
     gcase(
-        id = "G-19", exposure = "2459999.99", outcome = :no_call,
+        id = "G-19", exposure = "2459999.99", outcome = :no_collateral_call,
         holdings = [security_holding("UST-F", "UST F", "US Treasury", "2000000.00", UST_F_MATURITY)],
         prices = Dict("UST-F" => dec("100.00")),
         pool_value = "1960000.00", difference = "499999.99"
@@ -213,15 +213,15 @@ const GOLDEN_CASES = [
     ),
     # PROPOSED (pending the owner, 32d open question): G-25 to G-27 are the main
     # agent's proposed rulings refining D-140 Q-01. Negative exposure below the MTA
-    # is no call; zero after rounding is no call; a rounding unit not above zero is
+    # is no collateral call; zero after rounding is no collateral call; a rounding unit not above zero is
     # rejected naming it.
-    # G-25: negative exposure below the MTA is no call (PROPOSED).
+    # G-25: negative exposure below the MTA is no collateral call (PROPOSED).
     gcase(
-        id = "G-25", exposure = "-100000.00", outcome = :no_call,
+        id = "G-25", exposure = "-100000.00", outcome = :no_collateral_call,
         pool_value = "0.00", credit_support = "-100000.00", difference = "-100000.00"
     ),
     gcase(
-        id = "G-26", exposure = "0.00", terms = (minimum_transfer_amount = dec("0.00"),), outcome = :no_call,
+        id = "G-26", exposure = "0.00", terms = (minimum_transfer_amount = dec("0.00"),), outcome = :no_collateral_call,
         holdings = [cash_holding("USD-CASH", "USD", "1234.00")],
         pool_value = "1234.00", difference = "-1234.00"
     ),
@@ -322,7 +322,7 @@ const GOLDEN_CASES = [
     ),
     # G-36: below the MTA on the bank side.
     gcase(
-        id = "G-36", exposure = "-2000000.00", outcome = :no_call,
+        id = "G-36", exposure = "-2000000.00", outcome = :no_collateral_call,
         posted = [cash_holding("USD-POSTED", "USD", "1600000.00")],
         pool_value = "0.00", posted_value = "1600000.00", position = "-1600000.00",
         credit_support = "-2000000.00", difference = "-400000.00"
@@ -358,7 +358,7 @@ const GOLDEN_CASES = [
     ),
     # G-41 (ACCEPTED, D-142): a security with no maturity date cannot be placed in a residual
     # maturity band, so it is ineligible_asset naming the asset; it is never valued and never a
-    # missing_input. With maturity 2029-12-15 it is valued: no call (see tests).
+    # missing_input. With maturity 2029-12-15 it is valued: no collateral call (see tests).
     gcase(
         id = "G-41", exposure = "1000000.00", outcome = :rejected,
         holdings = [security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", nothing)],

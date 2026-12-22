@@ -2,7 +2,7 @@ defmodule Veridian.Worker.VmDistributedTest do
   @moduledoc """
   The collateral demo of 20 trades run end to end for both sides of one netting set, on real Julia workers,
   a real Port transport, a real Dispatcher and the database: per side 4 chunk nodes (`irs:pv_chunk`), the
-  exposure node (`collateral:exposure`) and the margin call node (`collateral:vm_call`).
+  exposure node (`collateral:exposure`) and the collateral call node (`collateral:vm_collateral_call`).
 
   The statements are rendered from the stored records by `test/support/build_vm_statement.jl` and must equal
   the single-process statements of `VeridianReport.vm_statement_single` byte for byte. The helpers are in
@@ -23,7 +23,7 @@ defmodule Veridian.Worker.VmDistributedTest do
 
   @workers 4
   @exposure_model "collateral:exposure"
-  @vm_model "collateral:vm_call"
+  @vm_model "collateral:vm_collateral_call"
 
   setup do
     worker_dirs()
@@ -43,7 +43,7 @@ defmodule Veridian.Worker.VmDistributedTest do
   defp fmt(s), do: "#{Float.round(s, 2)} s"
 
   # Runs one side: its chunks (created on the first side, memo hits on the second), its exposure and its
-  # margin call, each awaited and marked done before the next is bound. Returns the plans.
+  # collateral call, each awaited and marked done before the next is bound. Returns the plans.
   defp run_side(d, dir, result_dir, side) do
     request = submit_side()
     chunks = bind_chunks(dir, request)
@@ -83,7 +83,7 @@ defmodule Veridian.Worker.VmDistributedTest do
     {:ok, [:ok]} = Dispatcher.enqueue(d, [{margin.calc, 0, margin.spec}])
     assert_receive {:settled, {calc2, :settled}}, long()
     assert calc2 == margin.calc
-    IO.puts("[vm_distributed] #{side}: vm_call job: #{fmt(elapsed_s(t2))}")
+    IO.puts("[vm_distributed] #{side}: vm_collateral_call job: #{fmt(elapsed_s(t2))}")
     assert db_calc_node(margin.calc).status == :complete
     assert {:ok, :ok} = CalcStore.step_done_bundle([margin.step])
 

@@ -14,7 +14,7 @@ using PrecompileTools: @setup_workload, @compile_workload
 using SHA: SHA
 using VeridianCanonical: SCHEME, result_id, Money, YearFraction
 using VeridianCollateral: VeridianCollateral, InputError, StorageBoundaryError, calendar_named, exposure_record,
-    margin_call, netting_set_exposure, parse_agreement, parse_csa_terms, parse_fx_rates, parse_inventory,
+    collateral_call, netting_set_exposure, parse_agreement, parse_csa_terms, parse_fx_rates, parse_inventory,
     parse_membership, parse_prices, parse_schedule, parse_trade_references, result_record
 using VeridianFRTB: GirrBucket, girr_delta_scenarios, TENORS
 using VeridianIRSBook: demo_book, demo_market, book_sensitivities, net_sensitivities

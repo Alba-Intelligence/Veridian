@@ -1,6 +1,6 @@
 # The JSON input parsers (src/inputs.jl) on the fixtures of the golden case G-04: a valid
 # input; a JSON number where a decimal is expected (refused, naming the field); an unknown
-# field (refused); a missing optional term (nothing, then named by margin_call); a missing
+# field (refused); a missing optional term (nothing, then named by collateral_call); a missing
 # required field (refused); and the round trip of G-04 through JSON. Field paths in an
 # InputError are dotted, with 0-based list indexes (lines[5] is the sixth line).
 
@@ -99,10 +99,10 @@ const AGREEMENT_JSON = """
     @test e.field == "csa_terms"
     @test input_error_of(() -> parse_csa_terms("{")) isa InputError
 
-    # A missing term is nothing, and margin_call names it (missing_term), never a default.
+    # A missing term is nothing, and collateral_call names it (missing_term), never a default.
     t2 = parse_csa_terms(json_with(CSA_JSON, "\"minimum_transfer_amount\": \"500000.00\",", ""))
     @test t2.minimum_transfer_amount === nothing
-    r = call_margin(
+    r = collateral_call_margin(
         dec("3456789.12"), t2, demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE
@@ -131,10 +131,10 @@ end
     @test e isa InputError
     @test e.field == "eligible_collateral_schedule.haircut_policy"
 
-    # A missing FX haircut is nothing, and margin_call names it.
+    # A missing FX haircut is nothing, and collateral_call names it.
     s2 = parse_schedule(json_with(SCHEDULE_JSON, "\"fx_haircut\": \"0.08\",", ""))
     @test s2.fx_haircut === nothing
-    r = call_margin(
+    r = collateral_call_margin(
         dec("3456789.12"), usd_terms(), s2, NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE
@@ -199,9 +199,9 @@ end
     @test e isa InputError
     @test e.field == "collateral_inventory.holdings[0].form"
 
-    # A security with no maturity date is nothing, and margin_call names the asset (ineligible_asset).
+    # A security with no maturity date is nothing, and collateral_call names the asset (ineligible_asset).
     no_maturity = parse_inventory("""{"holdings": [{"asset_ref": "UST-F", "description": "UST F", "asset_class": "US Treasury", "form": "security", "currency": "USD", "quantity": "2000000.00"}]}""")
-    r = call_margin(
+    r = collateral_call_margin(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         no_maturity, Dict("UST-F" => dec("100.00")), DEMO_FX, VALUATION_DATE
     )
@@ -234,9 +234,9 @@ end
     @test e isa InputError
     @test e.field == "prices.valuation_date"
 
-    # A missing price is nothing in the map: margin_call names the security (missing_price).
+    # A missing price is nothing in the map: collateral_call names the security (missing_price).
     no_price = parse_prices(PRICES_JSON).prices
-    r = call_margin(
+    r = collateral_call_margin(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [security_holding("UST-F", "UST F", "US Treasury", "2000000.00", MAT_UST_1_5Y)]),
         no_price, DEMO_FX, VALUATION_DATE
@@ -263,8 +263,8 @@ end
     @test e isa InputError
     @test e.field == "fx_rates.base_currency"
 
-    # CHF is missing on purpose (A-21): margin_call names the pair and the date (missing_fx_rate).
-    r = call_margin(
+    # CHF is missing on purpose (A-21): collateral_call names the pair and the date (missing_fx_rate).
+    r = collateral_call_margin(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "500000.00"), cash_holding("CHF-CASH", "CHF", "1000000.00")]),
         Dict{String, Decimal}(), f.rates, VALUATION_DATE
@@ -306,7 +306,7 @@ end
         {"trade_id": "T-2", "counterparty_ref": "CP-1"}]}"""
     )
     @test two[2].netting_set_ref === nothing
-    r = call_margin(
+    r = collateral_call_margin(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1", "T-2"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; trade_references = two
@@ -349,12 +349,12 @@ end
     @test e.field == "agreement.known_netting_sets"
 end
 
-@testset "round trip: G-04 inputs as JSON, parsed, through margin_call" begin
+@testset "round trip: G-04 inputs as JSON, parsed, through collateral_call" begin
     g = only(c for c in GOLDEN_CASES if c.id == "G-04")
     a = parse_agreement(AGREEMENT_JSON)
     p = parse_prices(PRICES_JSON)
     f = parse_fx_rates(FX_JSON)
-    r = margin_call(
+    r = collateral_call(
         dec("3456789.12"), parse_csa_terms(CSA_JSON), parse_schedule(SCHEDULE_JSON),
         parse_membership(MEMBERSHIP_JSON), parse_inventory(HELD_JSON),
         parse_inventory(POSTED_EMPTY_JSON; name = "collateral_inventory_posted"),

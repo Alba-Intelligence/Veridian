@@ -1,4 +1,4 @@
-# The margin call statement (TASK J9): the stored record of one variation margin check as Markdown, in
+# The collateral call statement (TASK J9): the stored record of one variation margin check as Markdown, in
 # plain English. Pure: the text is a function of the record, the exposure record, the facts, the title and
 # the input digests. No clock, no machine name, no Float64: every amount is the exact Rational that
 # VeridianCollateral.result_from_record gives back, rounded only for display (half to even, as the package).
@@ -129,10 +129,10 @@ function decision_sentence(r, facts, code::AbstractString)::String
         return "$who must return $(labelled(r.amount, code))."
     end
     d = r.difference
-    d == 0 && return "No margin call: the difference is zero."
+    d == 0 && return "No collateral call: the difference is zero."
     mta = facts.terms.minimum_transfer_amount
-    abs(d) < mta && return "No margin call: the difference $(labelled(abs(d), code)) is below the minimum transfer amount."
-    return "No margin call: the difference $(labelled(abs(d), code)) rounds to zero."
+    abs(d) < mta && return "No collateral call: the difference $(labelled(abs(d), code)) is below the minimum transfer amount."
+    return "No collateral call: the difference $(labelled(abs(d), code)) rounds to zero."
 end
 
 function credit_support_lines(r, code::AbstractString, cp::AbstractString)::Vector{String}
@@ -160,7 +160,7 @@ function terms_lines(t, code::AbstractString, cp::AbstractString)::Vector{String
         "- Threshold of the bank: $(term_text(t.csa_threshold_bank, code)). The bank posts only for its own exposure above this amount.",
         "- Independent amount of $cp: $(term_text(t.independent_amount_counterparty, code)). It is added to the exposure before the threshold is taken off.",
         "- Independent amount of the bank: $(term_text(t.independent_amount_bank, code)). It is added to the bank's side of the exposure before its threshold is taken off.",
-        "- Minimum transfer amount: $(term_text(t.minimum_transfer_amount, code)). A call below this amount is not made.",
+        "- Minimum transfer amount: $(term_text(t.minimum_transfer_amount, code)). A collateral call below this amount is not made.",
         "- Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of $(term_text(t.rounding_unit, code)).",
         "- Eligible collateral schedule: $(something_text(t.eligible_collateral_schedule)). Valuation calendar: $(something_text(t.valuation_calendar)).",
         "- Collateral interest rate: $(t.csa_collateral_rate === nothing ? "not set" : rate_text(t.csa_collateral_rate)). It is not used in this calculation.",
@@ -179,16 +179,16 @@ function exclusion_lines(r)::Vector{String}
 end
 
 """
-    render_margin_call_statement(record, exposure; title, inputs_digest, facts, heading_level = 1)::String
+    render_collateral_call_statement(record, exposure; title, inputs_digest, facts, heading_level = 1)::String
 
-The statement of one margin call. `record` is the stored record of the check (result_record), `exposure` the
+The statement of one collateral call. `record` is the stored record of the check (result_record), `exposure` the
 stored record of the netting set exposure (exposure_record). `facts` is a NamedTuple with `agreement_ref`,
 `counterparty`, `netting_set_ref`, `valuation_date` and `terms` (the CsaTerms the check used: the record does
 not hold them). `inputs_digest` lists the input files and parameters, each with its digest or value. `title`
 must contain "ASSUMED terms, not a real agreement". The title is a heading of `heading_level`, the sections
 one level below. The text holds no known_at, recorded_at, clock time or machine name.
 """
-function render_margin_call_statement(
+function render_collateral_call_statement(
         record::NamedTuple, exposure::NamedTuple; title::AbstractString,
         inputs_digest::Vector{Pair{String, String}}, facts::NamedTuple, heading_level::Int = 1
     )::String

@@ -127,7 +127,7 @@ rejection_record(i::RejectionItem)::NamedTuple = record_of(
 
 The stored record of one check (see the rules at the top of records.jl). Keys:
 - always: `outcome` (String), `rejections` (list, sorted as sorted_rejections; empty when none);
-- computed results (delivery, return, no_call): `trades` (Int64, the members not excluded),
+- computed results (delivery, return, no_collateral_call): `trades` (Int64, the members not excluded),
   `netting_set_exposure`, `credit_support_amount`, `collateral_position`, `difference` (Money),
   `pool_held`, `pool_posted` (records, see pool_record), `excluded_trades` (list, sorted by id);
 - `amount` (Money) and `payer` (String: counterparty or bank) for delivery and return only.

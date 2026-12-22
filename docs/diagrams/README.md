@@ -9,7 +9,7 @@ Edge labels are drawn only for the labelled specs (`07-julia-workers.allium`);
 elsewhere the edges are unlabelled. The initial state is "omitted" in the table
 where the creations of the entity do not all set the field to one declared state.
 
-Totals: 38 diagram file(s), 55 graph(s), 174 edge(s), 88 terminal state(s), 49 initial state(s) drawn.
+Totals: 40 diagram file(s), 57 graph(s), 187 edge(s), 92 terminal state(s), 50 initial state(s) drawn.
 
 | Diagram | Graph | States | Edges | Terminal | Labelled | Initial state |
 |---|---|---|---|---|---|---|
@@ -68,3 +68,5 @@ Totals: 38 diagram file(s), 55 graph(s), 174 edge(s), 88 terminal state(s), 49 i
 | [30b-limit-exceptions.md](30b-limit-exceptions.md) | LimitException.state | 4 | 4 | 2 | no | proposed |
 | [31-quant-sandbox.md](31-quant-sandbox.md) | SandboxModelVersion.state | 4 | 4 | 1 | no | building |
 | [31-quant-sandbox.md](31-quant-sandbox.md) | SandboxShare.state | 2 | 1 | 1 | no | active |
+| [32c-b-collateral-call-settlement.md](32c-b-collateral-call-settlement.md) | CollateralSettlement.status | 3 | 4 | 1 | no | omitted |
+| [32c-collateral-call-lifecycle.md](32c-collateral-call-lifecycle.md) | CollateralCall.status | 6 | 9 | 3 | no | issued |

@@ -1,6 +1,6 @@
 name = "VmReportEnv"
 
-# Environment of control_plane/test/support/build_vm_statement.jl: the margin call statement of the
+# Environment of control_plane/test/support/build_vm_statement.jl: the collateral call statement of the
 # collateral demo, rendered from the stored results of the distributed run (Veridian.Worker.VmDistributedTest).
 # Like irs_report_env, plus VeridianCollateral (the result decoder and the demo inputs of the
 # statement's facts). All packages are local paths under julia/ (relative to this file).

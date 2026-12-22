@@ -104,7 +104,7 @@ struct GirrDeltaChargeMeasure
 end
 
 """
-The variation margin of one netting set under one collateral agreement (spec 32b): the margin call
+The variation margin of one netting set under one collateral agreement (spec 32b): the collateral call
 on the present values of its trades. The agreement and the netting set are named by reference, the
 book view says whether the present values are taken as priced or mirrored. No default book view.
 """

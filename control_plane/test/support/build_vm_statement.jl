@@ -1,4 +1,4 @@
-# The margin call statement of the collateral demo, from the stored results of a distributed run, and the
+# The collateral call statement of the collateral demo, from the stored results of a distributed run, and the
 # single-process statement it must equal byte for byte. Run by Veridian.Worker.VmDistributedTest with the
 # environment in control_plane/test/support/vm_report_env (VeridianCollateral, VeridianReport, VeridianResults).
 #
@@ -6,9 +6,9 @@
 #       The reference: VeridianReport.vm_statement_single(SIDE; n = N), written to OUT.md.
 #
 #   julia --project=vm_report_env build_vm_statement.jl stored SIDE N OUT.md EXPOSURE_RESULT VM_RESULT
-#       Decodes the stored records of the collateral:exposure node (EXPOSURE_RESULT) and the collateral:vm_call
-#       node (VM_RESULT) with read_result, and renders the statement from them with render_margin_call_statement.
-#       It does NOT call margin_call or netting_set_exposure: the arithmetic ran in the workers. The facts and the
+#       Decodes the stored records of the collateral:exposure node (EXPOSURE_RESULT) and the collateral:vm_collateral_call
+#       node (VM_RESULT) with read_result, and renders the statement from them with render_collateral_call_statement.
+#       It does NOT call collateral_call or netting_set_exposure: the arithmetic ran in the workers. The facts and the
 #       input digests are the same functions the single-process statement uses (the demo fixtures of the side).
 #       Writes OUT.md and prints, one per line: OUTCOME, PAYER, EXPOSURE (units of 10^-4) and AMOUNT (units of 10^-4).
 #
@@ -18,7 +18,7 @@
 #       the netting set inputs). It parses them back with the package parsers and checks they equal demo_netting_set.
 #
 #   julia --project=vm_report_env build_vm_statement.jl record VM_RESULT
-#       Prints the stored margin call record read with read_result: OUTCOME, PAYER, TRADES, NETTING_SET_EXPOSURE,
+#       Prints the stored collateral call record read with read_result: OUTCOME, PAYER, TRADES, NETTING_SET_EXPOSURE,
 #       CREDIT_SUPPORT_AMOUNT (R), COLLATERAL_POSITION (B), DIFFERENCE (D), AMOUNT (units of 10^-4, or none), one
 #       EXCLUDED line per excluded trade (id, reasons) and one REJECTION
 #       line per rejection (reason, item, sub-reason or none).
@@ -89,8 +89,8 @@ function stored(side::Symbol, n::Int, out::AbstractString, exposure_path::Abstra
     exposure = read_result(read(exposure_path))
     record = read_result(read(vm_path))
     exposure isa NamedTuple || error("the exposure result is not a record: $(typeof(exposure))")
-    record isa NamedTuple || error("the vm_call result is not a record: $(typeof(record))")
-    text = VeridianReport.render_margin_call_statement(
+    record isa NamedTuple || error("the vm_collateral_call result is not a record: $(typeof(record))")
+    text = VeridianReport.render_collateral_call_statement(
         record, exposure; title = statement_title(side), inputs_digest = VeridianReport.vm_inputs_digest(side, statement_view(side), n),
         facts = statement_facts(side, n),
     )
@@ -107,7 +107,7 @@ end
 # A value that is absent is printed as "none"; a list prints one line per item.
 function record_summary(path::AbstractString)
     record = read_result(read(path))
-    record isa NamedTuple || error("the vm_call result is not a record: $(typeof(record))")
+    record isa NamedTuple || error("the vm_collateral_call result is not a record: $(typeof(record))")
     r = VeridianCollateral.result_from_record(record)
     println("OUTCOME\t", r.outcome)
     println("PAYER\t", r.payer === nothing ? "none" : r.payer)

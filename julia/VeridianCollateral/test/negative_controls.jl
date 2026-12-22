@@ -15,7 +15,7 @@ const round_half_even_to_minor_unit = VeridianCollateral.round_half_even_to_mino
 #   :b_held_plus_posted      B = V held + V posted (the posted side added, not netted)
 #   :ignore_posted           B = V held (the posted inventory ignored)
 #   :drop_*                  one CSA threshold or independent amount left out of R
-# Returns (outcome, amount, payer), as margin_call records them.
+# Returns (outcome, amount, payer), as collateral_call records them.
 function decide_mutant(
         mutation::Symbol, exposure::Decimal, terms::CsaTerms, value_held::Decimal, value_posted::Decimal
     )
@@ -43,12 +43,12 @@ function decide_mutant(
     else
         same_sign ? round_up_to_multiple(size, unit) : round_down_to_multiple(size, unit)
     end
-    no_call = if mutation == :mta_after_rounding
+    no_collateral_call = if mutation == :mta_after_rounding
         d == 0 || rounded < mta || rounded == 0
     else
         d == 0 || size < mta || rounded == 0
     end
-    no_call && return (:no_call, nothing, nothing)
+    no_collateral_call && return (:no_collateral_call, nothing, nothing)
     payer = d > 0 ? :counterparty : :bank
     return (same_sign ? :delivery : :return, rounded, payer)
 end
@@ -157,7 +157,7 @@ end
 end
 
 @testset "negative control: MTA tested after rounding fails golden cases" begin
-    # spec: 32b NoCallBelowMinimumTransferAmount (MTA on the net D, before rounding, Q-02)
+    # spec: 32b NoCollateralCallBelowMinimumTransferAmount (MTA on the net D, before rounding, Q-02)
     ids = golden_mismatches_decide(:mta_after_rounding)
     @test "G-01" in ids
 end
@@ -216,7 +216,7 @@ end
 
 @testset "negative controls on the grid: each wrong copy breaks a spec invariant" begin
     # spec: 32b DeliveryRoundsUp, ReturnRoundsDown, CollateralPositionFormula, TransferCoversRequirement,
-    #       NoCallBelowMinimumTransferAmount (the copies, not the rule as written, must break)
+    #       NoCollateralCallBelowMinimumTransferAmount (the copies, not the rule as written, must break)
     @test isempty(grid_mutant_violations(:none))
     for m in (:round_wrong_way, :mta_after_rounding, :b_held_plus_posted, :ignore_posted)
         @test !isempty(grid_mutant_violations(m))

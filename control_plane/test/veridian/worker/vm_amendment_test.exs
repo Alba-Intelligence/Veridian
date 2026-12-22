@@ -10,17 +10,17 @@ defmodule Veridian.Worker.VmAmendmentTest do
   The posted collateral is one USD cash holding P, chosen from the stored exposure E (post side, R = E since the
   thresholds are zero): P = |R| - 400000.00, in whole cents (P = 8330210.23). With no held collateral,
   B = -P and D = R - B = R + P = -400000.0025 (units of 10^-4: -4000000025). Then:
-    * at 2026-12-15 with version 1 (MTA 500000.00): |D| < MTA, so the stored outcome is no_call;
+    * at 2026-12-15 with version 1 (MTA 500000.00): |D| < MTA, so the stored outcome is no_collateral_call;
     * at 2027-01-20 with version 2 (MTA 250000.00): |D| >= MTA, same sign as R, so a delivery by the bank of
       400000.0025 rounded up to the rounding unit 10000.00: 410000.00 (amount units 4100000000).
 
   Asserted, from the stored records (build_vm_statement.jl record mode):
     * resolved at as_of 2026-12-15 with the known_at of today, version 1 still resolves (same content id), so the
-      graph bound again is all memo hits with the same margin call calc_id and the same stored no_call record;
+      graph bound again is all memo hits with the same collateral call calc_id and the same stored no_collateral_call record;
     * resolved at the old known_at (before version 2 was recorded), 2026-12-15 still gives version 1's content id,
-      and the replay of that call is the same no_call;
-    * at 2027-01-20 version 2 resolves; the margin call bound on it has a new calc_id, which differs from the
-      calc_id of the same call with version 1's bytes (so the terms alone change the call); its stored outcome is
+      and the replay of that collateral call is the same no_collateral_call;
+    * at 2027-01-20 version 2 resolves; the collateral call bound on it has a new calc_id, which differs from the
+      calc_id of the same collateral call with version 1's bytes (so the terms alone change the collateral call); its stored outcome is
       the delivery above;
     * at the old known_at, 2027-01-20 is unresolvable (no terms were known for that date then).
 
@@ -54,7 +54,7 @@ defmodule Veridian.Worker.VmAmendmentTest do
     worker_dirs()
   end
 
-  test "a CSA amendment effective 2027-01-15 leaves today's call; the old known_at replays version 1; from 2027-01-15 the call is new and a delivery",
+  test "a CSA amendment effective 2027-01-15 leaves today's collateral call; the old known_at replays version 1; from 2027-01-15 the collateral call is new and a delivery",
        %{dir: dir, result_dir: result_dir} do
     # 2027-01-20 is a Wednesday; Martin Luther King Jr. Day is 2027-01-18, so it is a US_GOV business day.
     assert Date.day_of_week(~D[2027-01-20]) == 3
@@ -104,7 +104,7 @@ defmodule Veridian.Worker.VmAmendmentTest do
     p_exact = p_cents * 100
     d_units = e_units + p_exact
 
-    # The graph as it was known at known_old: no_call (|D| = 400000.0025 < 500000.00).
+    # The graph as it was known at known_old: no_collateral_call (|D| = 400000.0025 < 500000.00).
     o = C.override(o_base, posted: posted)
     vm = C.bind_vm(dir, req, o, exposure, result_dir)
     assert vm.kind == :created
@@ -112,7 +112,7 @@ defmodule Veridian.Worker.VmAmendmentTest do
     first = %{chunks: chunks, exposure: exposure, vm: vm}
 
     rows = C.rows(["record", C.result_file(result_dir, vm)])
-    assert C.value(rows, "OUTCOME") == "no_call"
+    assert C.value(rows, "OUTCOME") == "no_collateral_call"
     assert C.value(rows, "CREDIT_SUPPORT_AMOUNT") == Integer.to_string(e_units)
     assert C.value(rows, "COLLATERAL_POSITION") == Integer.to_string(-p_exact)
     assert C.value(rows, "DIFFERENCE") == Integer.to_string(d_units)
@@ -121,7 +121,7 @@ defmodule Veridian.Worker.VmAmendmentTest do
     assert d_units == -4_000_000_025
 
     IO.puts(
-      "[vm_amendment] 2026-12-15, MTA 500000.00: R #{e_units}, B #{-p_exact}, D #{d_units}, no_call"
+      "[vm_amendment] 2026-12-15, MTA 500000.00: R #{e_units}, B #{-p_exact}, D #{d_units}, no_collateral_call"
     )
 
     # The amendment is recorded after that (effective 2027-01-15, open-ended).
@@ -143,14 +143,14 @@ defmodule Veridian.Worker.VmAmendmentTest do
     assert rerun.vm.calc == first.vm.calc
     assert no_work_items?(d)
 
-    # Replay: the old as_of with the old known_at still gives version 1's content id, and the same no_call.
+    # Replay: the old as_of with the old known_at still gives version 1's content id, and the same no_collateral_call.
     assert {:ok, replay} = Inputs.resolve(@key, @as_of, known_old)
     assert replay.content == C.content_of(v1)
     replay_rows = C.rows(["record", C.result_file(result_dir, rerun.vm)])
-    assert C.value(replay_rows, "OUTCOME") == "no_call"
+    assert C.value(replay_rows, "OUTCOME") == "no_collateral_call"
     assert C.value(replay_rows, "DIFFERENCE") == Integer.to_string(d_units)
 
-    # From 2027-01-15: version 2 resolves for 2027-01-20 (known_now); the call is a new calculation.
+    # From 2027-01-15: version 2 resolves for 2027-01-20 (known_now); the collateral call is a new calculation.
     assert {:ok, amended} = Inputs.resolve(@key, @amended_as_of, known_now)
     assert amended.content == C.content_of(v2)
     assert {:error, :unresolvable} = Inputs.resolve(@key, @amended_as_of, known_old)
@@ -168,10 +168,10 @@ defmodule Veridian.Worker.VmAmendmentTest do
     assert amended_vm.kind == :created
     refute amended_vm.calc == first.vm.calc
 
-    # The same call with version 1's bytes: only the terms differ, so the calc_id differs.
+    # The same collateral call with version 1's bytes: only the terms differ, so the calc_id differs.
     control_calc =
       C.calc_id(
-        "collateral:vm_call",
+        "collateral:vm_collateral_call",
         C.vm_inputs(dir, C.override(o27, csa: v1)),
         C.vm_prereqs(first.exposure, result_dir),
         @amended_as_of
@@ -183,7 +183,7 @@ defmodule Veridian.Worker.VmAmendmentTest do
     C.run(d, [amended_vm])
 
     IO.puts(
-      "[vm_amendment] 2027-01-20 call: #{Float.round((System.monotonic_time(:millisecond) - t0) / 1000, 2)} s"
+      "[vm_amendment] 2027-01-20 collateral call: #{Float.round((System.monotonic_time(:millisecond) - t0) / 1000, 2)} s"
     )
 
     assert db_calc_node(amended_vm.calc).status == :complete

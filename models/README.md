@@ -6,7 +6,7 @@ Rules for models and specs, authority and the traceability tags:
 traceability part.
 
 Layout (D-120): each model sits in a group directory that matches its spec
-chapters, `models/<group>/<stem>.qnt` (calculation, compute, config, risk); the
+chapters, `models/<group>/<stem>.qnt` (calculation, collateral, compute, config, risk); the
 stem is the file name without the directory and is unique. `entities.qnt` and
 this README stay at the root. Imports between models use the relative path
 (`from "../entities"` from a group directory).
@@ -312,6 +312,16 @@ to give a verdict fails the gate; there is no fallback to simulation. Recorded
   cap; `pnl_explain` failed to elaborate.
 
 TLC and `--inductive-invariant` are untried.
+
+## `collateral_call.qnt`: the collateral call lifecycle (specs 32c, 32c-b)
+
+`models/collateral/collateral_call.qnt` is authoritative for the transition system of
+a collateral call (issued, agreed, disputed, settlement instructed, confirmed, failed,
+re-instructed, superseded) and for the derived balance and balance break. Its
+helpers are in `collateral_call_defs.qnt`; its must-fail scenarios are in
+`collateral_call_scenarios.qnt`, which `veridian-spec-check` runs both ways (each
+must-fail case has to fail). The Allium contract is `specs/collateral/32c-collateral-call-lifecycle.allium`
+and `specs/collateral/32c-b-collateral-call-settlement.allium`.
 
 ## `release_gate.qnt`: the production release gate (specs 05, 21)
 

@@ -1,5 +1,5 @@
-# The margin call statement of the demo book in one process (TASK J9). It runs the arithmetic of the worker
-# models irs:pv_chunk, collateral:exposure and collateral:vm_call (VeridianWorker/src/PvChunk.jl and
+# The collateral call statement of the demo book in one process (TASK J9). It runs the arithmetic of the worker
+# models irs:pv_chunk, collateral:exposure and collateral:vm_collateral_call (VeridianWorker/src/PvChunk.jl and
 # CollateralModels.jl) on the same inputs: one Money per trade, Money(present_value(trade).amount, "USD"),
 # read back as the exact decimal units / 10^4; the mirror book (:receive) negates each present value. The
 # worker is not a dependency here. The result does not depend on the chunk size (the chunks only split the
@@ -43,7 +43,7 @@ end
 """
     vm_statement_single(side::Symbol; n = 1000, chunk_size = 50, heading_level = 1)::String
 
-The margin call statement of the demo book for `side`: :receive (book view "mirror", the bank receives
+The collateral call statement of the demo book for `side`: :receive (book view "mirror", the bank receives
 collateral, Book A) or :post (book view "as_priced", the bank posts, Book B). The statement is byte-stable.
 """
 function vm_statement_single(side::Symbol; n::Int = 1000, chunk_size::Int = 50, heading_level::Int = 1)::String
@@ -57,7 +57,7 @@ function vm_statement_single(side::Symbol; n::Int = 1000, chunk_size::Int = 50, 
         i.netting_set_ref, i.counterparty, i.known_netting_sets,
     )
     exposure = VeridianCollateral.exposure_record(e; base_currency = "USD")
-    result = VeridianCollateral.margin_call(
+    result = VeridianCollateral.collateral_call(
         e.exposure, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
         i.prices, i.fx_rates, i.valuation_date;
         agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
@@ -69,7 +69,7 @@ function vm_statement_single(side::Symbol; n::Int = 1000, chunk_size::Int = 50, 
         agreement_ref = i.agreement_ref, counterparty = i.counterparty, netting_set_ref = i.netting_set_ref,
         valuation_date = i.valuation_date, terms = i.terms,
     )
-    return render_margin_call_statement(
+    return render_collateral_call_statement(
         VeridianCollateral.result_record(result), exposure;
         title = VM_DEMO_TITLES[side] * " (" * STATEMENT_PHRASE * ")",
         inputs_digest = vm_inputs_digest(side, view, n), facts = facts, heading_level = heading_level,

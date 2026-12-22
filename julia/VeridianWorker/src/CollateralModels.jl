@@ -1,11 +1,11 @@
 # The production models of the variation margin check (TASK J6): `collateral:exposure`, the netting set
-# exposure of the irs:pv_chunk results, and `collateral:vm_call`, the margin call of spec 32b on that
+# exposure of the irs:pv_chunk results, and `collateral:vm_collateral_call`, the collateral call of spec 32b on that
 # exposure. Included by VeridianWorker.jl after PvChunk.jl; registered by register_production_models!
 # (ProductionModels.jl). The parsers, the arithmetic and the records are VeridianCollateral's.
 #
 # Inputs are files parsed by the strict parsers (inputs.jl). A malformed input, or a parser InputError,
 # is a Rejection naming the field path, never a stored result. A value that is not exact at the storage
-# boundary is a Rejection naming the field. A named rejection of the margin call (missing_term,
+# boundary is a Rejection naming the field. A named rejection of the collateral call (missing_term,
 # ineligible_asset, ...) is a normal stored result with outcome "rejected".
 #
 # collateral:exposure. Prerequisites: the irs:pv_chunk results, named chunk_<i> (the order does not matter).
@@ -14,10 +14,10 @@
 # Result: exposure_record: (trades, netting_set_exposure) or (missing_present_values). A missing present
 # value is a stored result that lists the trades, not a failure.
 #
-# collateral:vm_call. Prerequisite: the one collateral:exposure result. Inputs: csa_terms,
+# collateral:vm_collateral_call. Prerequisite: the one collateral:exposure result. Inputs: csa_terms,
 # eligible_collateral_schedule, collateral_inventory (held), collateral_inventory_posted, collateral_prices,
 # fx_rates, netting_set_membership, trade_references, agreement (JSON), valuation_date (YYYY-MM-DD, equal to
-# the date of the job's as_of). Result: result_record of the margin call.
+# the date of the job's as_of). Result: result_record of the collateral call.
 
 const CHUNK_NAME = r"\Achunk_[0-9]+\z"
 
@@ -99,7 +99,7 @@ end
 "The exposure of the one collateral:exposure prerequisite: a Decimal, or nothing when it lists missing present values."
 function exposure_of(prerequisites)
     length(prerequisites) == 1 ||
-        throw(Rejection("collateral:vm_call needs exactly one prerequisite, the collateral:exposure result, got $(length(prerequisites))"))
+        throw(Rejection("collateral:vm_collateral_call needs exactly one prerequisite, the collateral:exposure result, got $(length(prerequisites))"))
     name, value = only(prerequisites)
     (value isa NamedTuple && (haskey(value, :netting_set_exposure) || haskey(value, :missing_present_values))) ||
         throw(Rejection("prerequisite $name is not a collateral:exposure result"))
@@ -109,8 +109,8 @@ function exposure_of(prerequisites)
     return money_decimal(value.netting_set_exposure)
 end
 
-"`collateral:vm_call`: the variation margin check of spec 32b on the exposure prerequisite (see the header)."
-function collateral_vm_call(job, inputs, prerequisites)
+"`collateral:vm_collateral_call`: the variation margin check of spec 32b on the exposure prerequisite (see the header)."
+function vm_collateral_call(job, inputs, prerequisites)
     exposure = exposure_of(prerequisites)
     # The valuation date is the date of the job's as_of; the known_at and recorded_at of the result are the
     # job's as_of instant (the job carries no other clock), and are not stored (records.jl).
@@ -133,7 +133,7 @@ function collateral_vm_call(job, inputs, prerequisites)
         throw(Rejection("input fx_rates is dated $(fx.valuation_date), not the valuation_date $valuation"))
     terms.base_currency === nothing || fx.base_currency == terms.base_currency ||
         throw(Rejection("input fx_rates has base currency $(fx.base_currency), not the base currency of csa_terms"))
-    result = margin_call(
+    result = collateral_call(
         exposure, terms, schedule, membership, held, posted, prices.prices, fx.rates, valuation;
         agreement_ref = agreement.agreement_ref, known_at = as_of, recorded_at = as_of,
         business_day = calendar_named(terms.valuation_calendar), trade_references = refs,

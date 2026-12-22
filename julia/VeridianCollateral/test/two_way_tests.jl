@@ -22,7 +22,7 @@ grid_cases() = [
 # R of 32b step 1 with T = 0 and IA = 0 on both sides: R = E (the sign is the bank's side).
 spec_credit_support(e::Decimal)::Decimal = max(e, dec("0")) - max(-e, dec("0"))
 
-# The margin call of one grid input, through the code under test (USD cash, demo schedule).
+# The collateral call of one grid input, through the code under test (USD cash, demo schedule).
 function grid_margin(c)
     terms = usd_terms(minimum_transfer_amount = c.m, rounding_unit = c.u)
     held = CollateralInventory(
@@ -31,7 +31,7 @@ function grid_margin(c)
     )
     posted = c.p == 0 ? EMPTY_POSTED :
         CollateralInventory(holdings = [cash_holding("USD-POSTED", "USD", VeridianCollateral.format_amount(c.p))])
-    return call_margin(
+    return collateral_call_margin(
         c.e, terms, demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])), held,
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; inventory_posted = posted
     )
@@ -45,19 +45,19 @@ function transfer_violations(r::Decimal, b::Decimal, mta::Decimal, unit::Decimal
     d = r - b
     size = abs(d)
     same_sign = (d > 0 && r > 0) || (d < 0 && r < 0)
-    if outcome == :no_call
-        # NoCallBelowMinimumTransferAmount: no call only when D = 0, |D| < MTA, or a return that rounds to 0
-        (d == 0 || size < mta || (!same_sign && size < unit)) || push!(v, "NoCallBelowMinimumTransferAmount")
-        amount === nothing || push!(v, "CallAmountIsPositive")
+    if outcome == :no_collateral_call
+        # NoCollateralCallBelowMinimumTransferAmount: no collateral call only when D = 0, |D| < MTA, or a return that rounds to 0
+        (d == 0 || size < mta || (!same_sign && size < unit)) || push!(v, "NoCollateralCallBelowMinimumTransferAmount")
+        amount === nothing || push!(v, "CollateralCallAmountIsPositive")
         payer === nothing || push!(v, "PayerFollowsDifference")
         return v
     end
     if !(outcome in (:delivery, :return)) || amount === nothing
-        push!(v, "CallAmountIsPositive")
+        push!(v, "CollateralCallAmountIsPositive")
         return v
     end
-    amount > 0 || push!(v, "CallAmountIsPositive")
-    size >= mta || push!(v, "NoCallBelowMinimumTransferAmount")
+    amount > 0 || push!(v, "CollateralCallAmountIsPositive")
+    size >= mta || push!(v, "NoCollateralCallBelowMinimumTransferAmount")
     is_multiple_of(amount, unit) || push!(v, "AmountIsMultipleOfRoundingUnit")
     if outcome == :delivery
         (amount >= size && amount < size + unit) || push!(v, "DeliveryRoundsUp")
@@ -80,7 +80,7 @@ function transfer_violations(r::Decimal, b::Decimal, mta::Decimal, unit::Decimal
 end
 
 @testset "two-way rule on a grid: every spec invariant of 32b holds (D-141)" begin
-    # spec: 32b NoCallBelowMinimumTransferAmount, CallAmountIsPositive, AmountIsMultipleOfRoundingUnit,
+    # spec: 32b NoCollateralCallBelowMinimumTransferAmount, CollateralCallAmountIsPositive, AmountIsMultipleOfRoundingUnit,
     #       DeliveryRoundsUp, ReturnRoundsDown, DeliveryOrReturnBySign, PayerFollowsDifference,
     #       TransferCoversRequirement, CreditSupportAmountFormula, CollateralPositionFormula, DifferenceFormula
     failures = String[]
@@ -98,7 +98,7 @@ end
         end
     end
     @test isempty(failures)
-    for o in (:delivery, :return, :no_call)
+    for o in (:delivery, :return, :no_collateral_call)
         @test o in seen
     end
 end
@@ -139,9 +139,9 @@ end
 end
 
 @testset "a return that rounds below the MTA is still made (Q-03, D-142)" begin
-    # spec: 32b NoCallBelowMinimumTransferAmount (MTA tested on D before rounding, Q-03 confirmed by the owner).
-    # R = 1,000,000.00 > 0, B = 1,505,000.00, D = -505,000.00 = -|MTA|: |D| is not below the MTA, so the call is
-    # made; the return rounds DOWN to 500,000.00, which is below the MTA, and the call is still made at 500,000.00.
+    # spec: 32b NoCollateralCallBelowMinimumTransferAmount (MTA tested on D before rounding, Q-03 confirmed by the owner).
+    # R = 1,000,000.00 > 0, B = 1,505,000.00, D = -505,000.00 = -|MTA|: |D| is not below the MTA, so the collateral call is
+    # made; the return rounds DOWN to 500,000.00, which is below the MTA, and the collateral call is still made at 500,000.00.
     res = grid_margin((e = dec("1000000.00"), h = dec("1505000.00"), p = dec("0.00"), m = dec("505000.00"), u = dec("10000.00")))
     @test res.difference == dec("-505000.00")
     @test res.outcome == :return

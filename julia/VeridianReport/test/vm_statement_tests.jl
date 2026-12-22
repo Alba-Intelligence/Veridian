@@ -1,16 +1,16 @@
-# The margin call statement (margin_call_statement.jl) and the single-process demo (vm_demo.jl).
-# Included by runtests.jl. The cases are built from VeridianCollateral's margin_call on the demo inputs
+# The collateral call statement (collateral_call_statement.jl) and the single-process demo (vm_demo.jl).
+# Included by runtests.jl. The cases are built from VeridianCollateral's collateral_call on the demo inputs
 # (demo_inputs), with the exposures and inventories stated here; the statement reads only the stored records.
 
 import VeridianCollateral
-using VeridianCollateral: demo_inputs, margin_call, result_record, exposure_record, dec, Decimal,
+using VeridianCollateral: demo_inputs, collateral_call, result_record, exposure_record, dec, Decimal,
     CsaTerms, CollateralInventory, CollateralHolding, TradeReferences
 
 const VM_TITLE = "Test statement: ASSUMED terms, not a real agreement"
 const VM_DIGEST = ["agreement.json" => repeat("0", 64), "book_view" => "as_priced", "n" => "20"]
 const FIXTURES = joinpath(@__DIR__, "fixtures")
 
-# One margin call on the demo inputs of `side`, as the stored records and the facts of the statement.
+# One collateral call on the demo inputs of `side`, as the stored records and the facts of the statement.
 # `exposure` nothing means the exposure is missing (the record then lists the trades).
 function vm_case(
         side::Symbol; n::Integer = 20, exposure = nothing, held = nothing, posted = nothing,
@@ -19,7 +19,7 @@ function vm_case(
     i = demo_inputs(side; n)
     e = exposure === nothing ? nothing : dec(exposure)
     t = terms === nothing ? i.terms : terms
-    result = margin_call(
+    result = collateral_call(
         e, t, i.schedule, i.membership,
         held === nothing ? i.inventory_held : held,
         posted === nothing ? i.inventory_posted : posted,
@@ -48,7 +48,7 @@ function vm_case(
     return (record = result_record(result), exposure = erec, facts = facts)
 end
 
-vm_render(c; digest = VM_DIGEST) = render_margin_call_statement(
+vm_render(c; digest = VM_DIGEST) = render_collateral_call_statement(
     c.record, c.exposure; title = VM_TITLE, inputs_digest = digest, facts = c.facts,
 )
 
@@ -82,14 +82,14 @@ cash(quantity; currency = "USD", ref = "H1") = CollateralInventory(
     @test c.record.outcome == "return"
     @test occursin("CP-1 must return USD 50,000,000.00.", vm_render(c))
 
-    # No call: below the minimum transfer amount (500,000), tested before rounding.
+    # No collateral call: below the minimum transfer amount (500,000), tested before rounding.
     c = vm_case(:receive; exposure = "100000")
-    @test c.record.outcome == "no_call"
-    @test occursin("No margin call: the difference USD 100,000.00 is below the minimum transfer amount.", vm_render(c))
+    @test c.record.outcome == "no_collateral_call"
+    @test occursin("No collateral call: the difference USD 100,000.00 is below the minimum transfer amount.", vm_render(c))
 
-    # No call: the difference is zero.
+    # No collateral call: the difference is zero.
     c = vm_case(:receive; exposure = "0")
-    @test occursin("No margin call: the difference is zero.", vm_render(c))
+    @test occursin("No collateral call: the difference is zero.", vm_render(c))
 
     # Rejected: a base currency with no known minor unit, named with its sub-reason.
     t = demo_inputs(:receive).terms
@@ -159,7 +159,7 @@ end
 
 @testset "statement: a title without the ASSUMED phrase is refused" begin
     c = vm_case(:receive; exposure = "0")
-    @test_throws ArgumentError render_margin_call_statement(
+    @test_throws ArgumentError render_collateral_call_statement(
         c.record, c.exposure; title = "A real agreement", inputs_digest = VM_DIGEST, facts = c.facts,
     )
 end

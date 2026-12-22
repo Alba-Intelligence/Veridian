@@ -21,8 +21,8 @@
 --   sub-reason unknown_currency).
 -- Excludes: the rejections (32d); the pool valuation (32e); agreements,
 --   terms, schedules, inventories (32); issuing, agreeing, disputing and
---   settling a margin call (32c, models/collateral/margin_call.qnt, plan
---   step 7): Veridian records the margin calls it computes and issues none
+--   settling a collateral call (32c, models/collateral/collateral_call.qnt, plan
+--   step 7): Veridian records the collateral calls it computes and issues none
 --   (D-139 (1)); present values (09, instruments/); the graph nodes (02,
 --   plan step 6); the statement (plan step 9).
 -- Dependencies: 16, 32, 32e. Rejections: 32d.
@@ -40,14 +40,14 @@
 --      counterparty must cover the bank; R < 0: the bank must cover the
 --      counterparty.
 --   2. B = V_held - V_posted, each pool valued by 32e. D = R - B.
---   3. |D| < MTA, or D = 0: no call. MTA is tested on |D|, before rounding,
+--   3. |D| < MTA, or D = 0: no collateral call. MTA is tested on |D|, before rounding,
 --      the same in both directions (Q-02, Q-03).
 --   4. Delivery when D != 0, R != 0 and D has the sign of R: |D| rounded UP
 --      to the rounding unit. Otherwise a return: |D| rounded DOWN, even when
 --      that leaves a small balance (Q-04, G-12). Four cases: counterparty
 --      delivers (R > 0, D > 0); bank returns held excess (R >= 0, D < 0);
 --      bank delivers (R < 0, D < 0); counterparty returns over-posted
---      collateral (R <= 0, D > 0). An amount that rounds to 0 is no call.
+--      collateral (R <= 0, D > 0). An amount that rounds to 0 is no collateral call.
 --   5. Payer: D > 0 the counterparty transfers to the bank; D < 0 the bank
 --      transfers to the counterparty. One net transfer (ASSUMED netting of a
 --      return leg and a delivery leg, G-34; open question).
@@ -62,15 +62,15 @@
 --     independent amounts in R: G-11, G-28, G-29, G-37.
 --   CollateralPositionFormula: G-33 to G-36 (posted collateral), G-39
 --     (empty posted inventory is 0).
---   NoCallBelowMinimumTransferAmount: no call G-01, G-08, G-09, G-19, G-25,
---     G-26, G-36; calls at the edge G-02, G-16, G-18, G-23, G-24.
---   CallAmountIsPositive: G-26 (rounds to 0: no call).
+--   NoCollateralCallBelowMinimumTransferAmount: no collateral call G-01, G-08, G-09, G-19, G-25,
+--     G-26, G-36; collateral calls at the edge G-02, G-16, G-18, G-23, G-24.
+--   CollateralCallAmountIsPositive: G-26 (rounds to 0: no collateral call).
 --   DeliveryOrReturnBySign, DeliveryRoundsUp: counterparty G-02 to G-04,
 --     G-10, G-11, G-13, G-14, G-16, G-18, G-23, G-24, G-28 to G-31, G-39;
 --     bank G-07, G-32, G-34, G-35, G-37.
 --   ReturnRoundsDown: by the bank G-05, G-06, G-12, G-15, G-17; by the
 --     counterparty G-33.
---   PayerFollowsDifference, TransferCoversRequirement: every call above.
+--   PayerFollowsDifference, TransferCoversRequirement: every collateral call above.
 --   Pool valuation: 32e (G-40 there). Rejections (G-20 to G-22, G-27, G-38,
 --   G-41, G-42, S-06): 32d.
 --
@@ -85,8 +85,8 @@
 --   payer: the party that makes the transfer: counterparty or bank. NEW.
 --   delivery amount, return amount: a transfer that builds up collateral in
 --     the direction R requires; one that gives collateral back.
---   margin call: here the delivery or return amount computed, not a demand
---     sent to anyone (D-139 (1)). no call: no amount is due: |D| below the
+--   collateral call: here the delivery or return amount computed, not a demand
+--     sent to anyone (D-139 (1)). no collateral call: no amount is due: |D| below the
 --     MTA, D = 0, or an amount that rounds to 0. NEW.
 --   rejection item: the reason and the named item behind a rejection. NEW.
 
@@ -98,7 +98,7 @@ use "../data/16-trade-and-reference-data.allium" as ref
 -- Value Types and Enums
 ------------------------------------------------------------
 
-enum MarginCallOutcome { no_call | delivery | return | rejected }
+enum CollateralCallOutcome { no_collateral_call | delivery | return | rejected }
 
 enum TransferPayer { counterparty | bank }
 
@@ -172,7 +172,7 @@ entity VariationMarginResult {
     membership: agr/NettingSetMembership?
     inventory_held: agr/CollateralInventory?
     inventory_posted: agr/CollateralInventory?
-    outcome: MarginCallOutcome
+    outcome: CollateralCallOutcome
     netting_set_exposure: Decimal?
     credit_support_amount: Decimal?
     pool_held: pv/PoolValuation?
@@ -180,7 +180,7 @@ entity VariationMarginResult {
     collateral_position: Decimal?
     difference: Decimal?
     -- The delivery amount or the return amount, and who pays it; absent
-    -- unless a margin call.
+    -- unless a collateral call.
     amount: Decimal?
     payer: TransferPayer?
     -- A set: deterministic, no duplicates; shown sorted by reason, then item.
@@ -188,7 +188,7 @@ entity VariationMarginResult {
     excluded_trades: List<ref/ExcludedTrade>
     recorded_at: Timestamp
 
-    is_margin_call: outcome in {delivery, return}
+    is_collateral_call: outcome in {delivery, return}
 }
 
 ------------------------------------------------------------
@@ -223,7 +223,7 @@ rule ComputeVariationMargin {
     let size = if d < 0: 0 - d else: d
     let same_sign = (d > 0 and r > 0) or (d < 0 and r < 0)
     let rounded = if same_sign: round_up_to_multiple(size, terms.rounding_unit) else: round_down_to_multiple(size, terms.rounding_unit)
-    let is_no_call = d = 0 or size < terms.minimum_transfer_amount or rounded = 0
+    let is_no_collateral_call = d = 0 or size < terms.minimum_transfer_amount or rounded = 0
     ensures: VariationMarginResult.created(
         agreement: agreement,
         valuation_date: valuation_date,
@@ -233,15 +233,15 @@ rule ComputeVariationMargin {
         membership: membership,
         inventory_held: held,
         inventory_posted: posted,
-        outcome: if is_no_call: no_call else if same_sign: delivery else: return,
+        outcome: if is_no_collateral_call: no_collateral_call else if same_sign: delivery else: return,
         netting_set_exposure: e,
         credit_support_amount: r,
         pool_held: pool_held,
         pool_posted: pool_posted,
         collateral_position: b,
         difference: d,
-        amount: if is_no_call: null else: rounded,
-        payer: if is_no_call: null else if d > 0: counterparty else: bank,
+        amount: if is_no_collateral_call: null else: rounded,
+        payer: if is_no_collateral_call: null else if d > 0: counterparty else: bank,
         rejections: {},
         excluded_trades: excluded_trades_of(agreement.netting_set, valuation_date, known_at),
         recorded_at: now
@@ -283,38 +283,38 @@ invariant DeliveryOrReturnBySign {
             and (v.outcome = return implies not same_sign and v.difference != 0)
 }
 
--- Step 5: the payer follows the sign of D; no payer without a margin call.
+-- Step 5: the payer follows the sign of D; no payer without a collateral call.
 invariant PayerFollowsDifference {
     for v in VariationMarginResults:
-        (v.is_margin_call and v.difference > 0 implies v.payer = counterparty)
-            and (v.is_margin_call and v.difference < 0 implies v.payer = bank)
-            and (not v.is_margin_call implies v.payer = null)
+        (v.is_collateral_call and v.difference > 0 implies v.payer = counterparty)
+            and (v.is_collateral_call and v.difference < 0 implies v.payer = bank)
+            and (not v.is_collateral_call implies v.payer = null)
 }
 
--- Step 3: MTA on |D|, before rounding, both directions (Q-02, Q-03). No call
+-- Step 3: MTA on |D|, before rounding, both directions (Q-02, Q-03). No collateral call
 -- also when a return rounds to 0 (|D| below the rounding unit).
-invariant NoCallBelowMinimumTransferAmount {
+invariant NoCollateralCallBelowMinimumTransferAmount {
     for v in VariationMarginResults:
         let size = if v.difference < 0: 0 - v.difference else: v.difference
         let same_sign = (v.difference > 0 and v.credit_support_amount > 0)
             or (v.difference < 0 and v.credit_support_amount < 0)
-        (v.is_margin_call implies size >= v.terms.minimum_transfer_amount)
-            and (v.outcome = no_call implies
+        (v.is_collateral_call implies size >= v.terms.minimum_transfer_amount)
+            and (v.outcome = no_collateral_call implies
                 (v.difference = 0
                     or size < v.terms.minimum_transfer_amount
                     or (not same_sign and size < v.terms.rounding_unit)))
 }
 
--- An amount exists exactly on a margin call, and is above zero (G-26).
-invariant CallAmountIsPositive {
+-- An amount exists exactly on a collateral call, and is above zero (G-26).
+invariant CollateralCallAmountIsPositive {
     for v in VariationMarginResults:
-        (v.is_margin_call implies v.amount != null and v.amount > 0)
-            and (not v.is_margin_call implies v.amount = null)
+        (v.is_collateral_call implies v.amount != null and v.amount > 0)
+            and (not v.is_collateral_call implies v.amount = null)
 }
 
 invariant AmountIsMultipleOfRoundingUnit {
     for v in VariationMarginResults:
-        v.is_margin_call implies is_multiple_of(v.amount, v.terms.rounding_unit)
+        v.is_collateral_call implies is_multiple_of(v.amount, v.terms.rounding_unit)
 }
 
 -- Delivery: the smallest multiple of the unit at or above |D| (Q-04).
@@ -419,4 +419,4 @@ surface VariationMarginCheck {
 ------------------------------------------------------------
 
 open question "D-141 (PROPOSED): one net transfer. When the bank holds collateral and must also post (G-34: holds 4,000,000, R -1,500,000), this spec makes one delivery by the bank of 5,500,000 rounded up, netting the return of 4,000,000 and the posting of 1,500,000. A real CSA may split them into a return leg (rounded down) and a delivery leg (rounded up), each tested against the MTA. Does the owner want the legs split?"
-open question "An empty netting set (no included trade, for example every trade excluded or matured) has netting set exposure 0, so the check returns collateral or makes no call like any other zero exposure. Should an empty netting set have its own outcome (for example a notice that the agreement covers no trade) instead?"
+open question "An empty netting set (no included trade, for example every trade excluded or matured) has netting set exposure 0, so the check returns collateral or makes no collateral call like any other zero exposure. Should an empty netting set have its own outcome (for example a notice that the agreement covers no trade) instead?"

@@ -4,7 +4,7 @@ defmodule Veridian.Worker.VmTerminateTest do
   set of 20 trades (4 chunks of 5) is run on real Julia workers. Then trade T0007 is terminated: the
   `terminated_trades` input of chunk 1 (the chunk that holds it, (7 - 1) div 5) names it, and the netting set
   membership and trade references are stated without it. Bound again, exactly one chunk is created and the
-  other three are memo hits; the exposure and the margin call are new calculations.
+  other three are memo hits; the exposure and the collateral call are new calculations.
 
   Negative control: a terminated id that is not in the chunk it is given to fails that chunk with a rejection
   naming the id; the exposure is not bound and nothing downstream is computed.
@@ -31,7 +31,7 @@ defmodule Veridian.Worker.VmTerminateTest do
     worker_dirs()
   end
 
-  test "terminating T0007 recomputes its chunk, the exposure and the call; the exposure drops its present value",
+  test "terminating T0007 recomputes its chunk, the exposure and the collateral call; the exposure drops its present value",
        %{dir: dir, result_dir: result_dir} do
     assert @chunk_index == 1
     assert @terminated in C.trade_ids()

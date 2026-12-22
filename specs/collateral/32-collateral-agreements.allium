@@ -12,15 +12,15 @@
 --   an asset outside the schedule, a missing price or a missing FX rate is a
 --   named rejection, never a default.
 -- Excludes:
---   - The margin call calculation (credit support amount, pool value, delivery
+--   - The collateral call calculation (credit support amount, pool value, delivery
 --     and return amounts): 32b.
---   - The margin call lifecycle, disputes, collateral settlement and how
+--   - The collateral call lifecycle, disputes, collateral settlement and how
 --     settlement changes the collateral inventory: 32c and the Quint model
---     models/collateral/margin_call.qnt (plan step 7). Nothing here is a
+--     models/collateral/collateral_call.qnt (plan step 7). Nothing here is a
 --     protocol with concurrency or failure, so no model covers this file.
 --   - Initial margin, SA-CCR, CVA, collateral allocation, substitution as a
 --     workflow: later or out (collateral-management-plan.md section 1).
---   - Veridian issues no margin call and is never the system of record for an
+--   - Veridian issues no collateral call and is never the system of record for an
 --     agreement (D-042, D-139 (1)): terms come from the collateral system.
 -- Dependencies: 01, 01b, 10, 16. Used by 32b, 32d and 32e.
 --
@@ -49,12 +49,12 @@
 --     between the bank and a counterparty (ISDA Credit Support Annex).
 --   CSA terms: the variation margin terms of one agreement version (CsaTerms).
 --   CSA threshold: the netting set exposure (32b) below which no collateral
---     is called, one per party. Never the bare word "threshold".
+--     call is made, one per party. Never the bare word "threshold".
 --   minimum transfer amount (MTA): the smallest transfer the agreement allows.
 --   rounding unit: the unit to which a delivery or return amount is rounded
 --     (the direction is a rule of 32b, Q-04). Not D-015 rounding.
 --   independent amount: a fixed extra amount in a CSA, one per party.
---   base currency: the currency of the agreement's calls and of every value
+--   base currency: the currency of the agreement's collateral calls and of every value
 --     in them (A-02).
 --   CSA collateral rate: interest rate on cash collateral, an explicit input
 --     (A-11, D-139 (5)).
@@ -185,7 +185,7 @@ value EligibleCollateralSchedule {
 -- cash and the face amount for a security, in the asset's currency. form is
 -- required (never taken as cash by default). A security with no
 -- maturity_date cannot be placed in a residual maturity band, so it is not
--- eligible: no line covers it and the margin call is rejected as
+-- eligible: no line covers it and the collateral call is rejected as
 -- ineligible_asset naming the asset_ref (D-142, G-41).
 value CollateralHolding {
     asset_ref: String
@@ -232,11 +232,11 @@ contract CollateralReferenceData {
         -- CSA terms, the eligible collateral schedule, both collateral
         -- inventories and netting set membership are input series (01): each
         -- version has an effective period and a recorded time, nothing is
-        -- edited in place, and a call is computed from the versions in force
+        -- edited in place, and a collateral call is computed from the versions in force
         -- at its valuation date as known at its known_at. A CSA amendment is a
         -- succession (01 RecordSuccession, D-023), so one recorded today and
-        -- effective later leaves today's call unchanged, and a replay at an
-        -- earlier known_at gives the earlier call (story S-05, S-13).
+        -- effective later leaves today's collateral call unchanged, and a replay at an
+        -- earlier known_at gives the earlier collateral call (story S-05, S-13).
 
     @invariant CorrectionsKeepFourEyes
         -- Who changes a term, by the existing rules, not redefined here
@@ -248,7 +248,7 @@ contract CollateralReferenceData {
 
     @invariant CsaTermsNeverDefaulted
         -- A term that is absent from the version in force is missing: the
-        -- margin call that needs it is rejected naming the term (32b,
+        -- collateral call that needs it is rejected naming the term (32b,
         -- missing_term); a rounding unit not above zero, or a negative MTA,
         -- CSA threshold or independent amount, is rejected the same way
         -- (invalid_term). No term is ever taken as zero, from another
@@ -266,7 +266,7 @@ contract CollateralReferenceData {
         -- form, same currency, residual maturity at the valuation date inside
         -- the line's band. A security with no maturity date cannot be placed
         -- in a band, so no line covers it: it is not eligible (D-142, G-41).
-        -- An asset no line covers is ineligible: the call is rejected and the
+        -- An asset no line covers is ineligible: the collateral call is rejected and the
         -- asset is named (32d, ineligible_asset; G-20, G-41). It is
         -- never valued at zero and never left out silently (A-22).
 
@@ -278,7 +278,7 @@ contract CollateralReferenceData {
     @invariant PricesAndRatesNeverDefaulted
         -- A security without a price at the valuation date, or a foreign
         -- currency without an FX rate to the base currency at the valuation
-        -- date, rejects the margin call naming the security, or the currency
+        -- date, rejects the collateral call naming the security, or the currency
         -- pair and the date (32d, missing_price G-22, missing_fx_rate G-21).
         -- Never zero, never the previous day's value. The base currency needs
         -- no rate: its rate is 1 by definition (32e PoolLine, G-40).
@@ -326,8 +326,11 @@ entity CollateralAgreement {
     netting_set: NettingSet
     -- Versions carry CsaTerms.
     terms: data/InputSeries
-    -- Versions carry CollateralInventory. Changed by collateral settlement in
-    -- 32c; in slice 1 received inputs. Held: received by the bank. Posted:
+    -- Versions carry CollateralInventory. The received balance feed is
+    -- authoritative (D-144 G-2); Veridian never changes it. 32c records
+    -- settlement and confirmation events, and 32c-b keeps a derived balance
+    -- and raises a balance break (16 value_mismatch) when it differs from the
+    -- feed. Held: received by the bank. Posted:
     -- delivered by the bank, held by the counterparty (D-141).
     collateral_inventory: data/InputSeries
     collateral_inventory_posted: data/InputSeries

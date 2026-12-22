@@ -37,14 +37,14 @@ end
     @test_throws ArgumentError ExcludedTrade("T-1", Set([:made_up_reason]))
 end
 
-@testset "the result carries the excluded trades of a computed call (H2)" begin
+@testset "the result carries the excluded trades of a computed collateral call (H2)" begin
     # spec: 32b ExposureFromTheBanksSide (excluded trades are listed on the result)
     membership = NettingSetMembership(trade_ids = Set(["T-1", "T-3"]))
     refs = [
         TradeReferences(trade_id = "T-1", counterparty_ref = "CP-1", netting_set_ref = "NS-1"),
         TradeReferences(trade_id = "T-3", counterparty_ref = "CP-2", netting_set_ref = "NS-1"),
     ]
-    res = call_margin(
+    res = collateral_call_margin(
         dec("3600000.00"), usd_terms(), demo_schedule(), membership,
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "3000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; trade_references = refs

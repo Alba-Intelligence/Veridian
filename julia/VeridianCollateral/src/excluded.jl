@@ -12,7 +12,7 @@ netting set. Each candidate is tested:
   `known_netting_sets`, otherwise membership_disagreement;
 - names this set but is not in its membership: membership_disagreement;
 - counterparty not the netting set's: counterparty_disagreement.
-A candidate with no reference record is not listed here: margin_call names it as a
+A candidate with no reference record is not listed here: collateral_call names it as a
 missing input. Trades that pass are not listed. Sorted by trade id.
 """
 function excluded_trades(

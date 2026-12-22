@@ -84,6 +84,7 @@ Allium only.
 | 25 | scenario versions: draft, submit, approval by someone other than the author, run, retire, replace a scheduled version | `scenario_register.qnt` (D-068) |
 | 26 | P&L run against the prior day, residual and its review, restatement | `pnl_explain.qnt` (D-069) |
 | 23 | promotion of an ephemeral calculation node with its prerequisites, expiry, eviction | `ephemeral_tier.qnt` (D-066) |
+| 32c collateral-call-lifecycle, 32c-b collateral-call-settlement | collateral call lifecycle (issued, agreed, disputed, settlement instructed, confirmed, failed, re-instructed, superseded), confirmations that arrive before their instruction or out of order, derived balance and balance break | `collateral_call.qnt` (`models/collateral/`, with `collateral_call_defs.qnt` and `collateral_call_scenarios.qnt`) |
 
 The list is the intended scope, not a promise of order. A protocol is added by
 a decision entry when its model is written. Linear workflows (succession,

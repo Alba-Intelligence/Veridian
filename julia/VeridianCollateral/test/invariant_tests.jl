@@ -31,7 +31,7 @@ function random_holdings!(g::Lcg, tag::String, prices::Dict{String, Decimal})
     return holdings
 end
 
-# One random margin call: exposure, terms (thresholds and independent amounts on
+# One random collateral call: exposure, terms (thresholds and independent amounts on
 # both sides), holdings held and posted, prices and FX rates. The EUR rate is withheld
 # in one case in ten, so the rejections are exercised too.
 function random_inputs(g::Lcg)
@@ -55,7 +55,7 @@ end
 function run_random(g::Lcg)
     exposure, terms, holdings, posted, prices, fx = random_inputs(g)
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
-    res = call_margin(
+    res = collateral_call_margin(
         exposure, terms, demo_schedule(), membership, CollateralInventory(holdings = holdings),
         prices, fx, VALUATION_DATE; inventory_posted = CollateralInventory(holdings = posted)
     )
@@ -90,7 +90,7 @@ const SEED = UInt64(20261215)
         unit = terms.rounding_unit
         mta = terms.minimum_transfer_amount
 
-        # spec: 32b AmountIsMultipleOfRoundingUnit, CallAmountIsPositive
+        # spec: 32b AmountIsMultipleOfRoundingUnit, CollateralCallAmountIsPositive
         if res.outcome in (:delivery, :return)
             @test res.amount !== nothing && res.amount > 0
             @test is_multiple_of(res.amount, unit)
@@ -118,11 +118,11 @@ const SEED = UInt64(20261215)
             if res.outcome in (:delivery, :return)
                 @test res.payer == (d > 0 ? :counterparty : :bank)
             end
-            # spec: 32b NoCallBelowMinimumTransferAmount (MTA on the net D, before rounding)
+            # spec: 32b NoCollateralCallBelowMinimumTransferAmount (MTA on the net D, before rounding)
             if res.outcome in (:delivery, :return)
                 @test abs(d) >= mta
             end
-            if res.outcome == :no_call
+            if res.outcome == :no_collateral_call
                 @test d == 0 || abs(d) < mta || (!same_sign && abs(d) < unit)
             end
         end
@@ -153,7 +153,7 @@ const SEED = UInt64(20261215)
         end
     end
     # The generator reaches every outcome, so the loop is not vacuous.
-    for o in (:delivery, :return, :no_call, :rejected)
+    for o in (:delivery, :return, :no_collateral_call, :rejected)
         @test get(seen, o, 0) > 0
     end
 end

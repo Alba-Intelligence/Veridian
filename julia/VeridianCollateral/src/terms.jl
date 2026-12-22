@@ -4,9 +4,9 @@
 # built by dec: an Integer, a Rational or decimal text is exact, a Float64 is
 # refused with an ArgumentError (H3).
 
-# 32b MarginCallOutcome and 32d/32b RejectionReason. bank_would_post is retired (D-141):
-# the bank may post, so a call the bank must pay is computed, never rejected.
-const MARGIN_CALL_OUTCOMES = (:no_call, :delivery, :return, :rejected)
+# 32b CollateralCallOutcome and 32d/32b RejectionReason. bank_would_post is retired (D-141):
+# the bank may post, so a collateral call the bank must pay is computed, never rejected.
+const COLLATERAL_CALL_OUTCOMES = (:no_collateral_call, :delivery, :return, :rejected)
 const REJECTION_REASONS = (
     :missing_term, :invalid_term, :missing_input,
     :not_a_valuation_date, :ineligible_asset, :missing_price, :missing_fx_rate,

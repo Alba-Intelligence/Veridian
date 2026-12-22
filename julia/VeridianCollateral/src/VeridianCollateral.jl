@@ -5,7 +5,7 @@ The variation margin check of one collateral agreement on one valuation date
 (specs 32, 32b, 32d; docs/design/collateral-scenarios.md). Pure functions over exact
 decimals (`Decimal` = `Rational{BigInt}`, never Float64): the pool value after
 haircut, the credit support amount, the difference, the delivery or return amount,
-the excluded trades, and the named rejections. Veridian records the calls it
+the excluded trades, and the named rejections. Veridian records the collateral calls it
 computes; it issues none.
 """
 module VeridianCollateral
@@ -17,7 +17,7 @@ include("terms.jl")
 include("pool.jl")
 include("excluded.jl")
 include("exposure.jl")
-include("margin_call.jl")
+include("collateral_call.jl")
 include("records.jl")
 include("records_read.jl")
 include("inputs.jl")
@@ -33,7 +33,7 @@ export CollateralHolding, CollateralInventory, NettingSetMembership, RejectionIt
 export TradeReferences, ExcludedTrade, excluded_trades, validate_schedule, netting_set_exposure
 export PoolLine, PoolValuation, ConcentrationCheck, pool_valuation, eligible_line_for
 export is_complete, market_value, value_after_haircut, maturity_known
-export VariationMarginResult, margin_call, is_margin_call, sorted_rejections
+export VariationMarginResult, collateral_call, is_collateral_call, sorted_rejections
 export format_amount
 export StorageBoundaryError, result_record, result_from_record, exposure_record
 

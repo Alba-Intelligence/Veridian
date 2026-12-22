@@ -3,8 +3,8 @@ defmodule Veridian.Test.VmE2E do
   Helpers of `Veridian.Worker.VmDistributedTest`: the collateral demo of 20 trades run as calculation
   nodes on real Julia workers, for each side of the netting set (post: the bank posts collateral; receive:
   the bank receives it). Per side: 4 chunk nodes (`irs:pv_chunk`, 5 trades each), one exposure node
-  (`collateral:exposure`, prerequisites `chunk_0000`..`chunk_0003`) and one margin call node
-  (`collateral:vm_call`, prerequisite `exposure`). The chunk nodes are the same for both sides, so the
+  (`collateral:exposure`, prerequisites `chunk_0000`..`chunk_0003`) and one collateral call node
+  (`collateral:vm_collateral_call`, prerequisite `exposure`). The chunk nodes are the same for both sides, so the
   receive side's chunks are memo hits.
 
   The inputs are real files under the test's directory, with their content ids. Their bytes are the
@@ -39,7 +39,7 @@ defmodule Veridian.Test.VmE2E do
   @script Path.expand("build_vm_statement.jl", __DIR__)
   @env Path.expand("vm_report_env", __DIR__)
 
-  # The demo files of a side that are inputs of both nodes, and that only the margin call reads.
+  # The demo files of a side that are inputs of both nodes, and that only the collateral call reads.
   @demo_files [
     {"csa_terms", "csa_terms.json"},
     {"eligible_collateral_schedule", "schedule.json"},
@@ -95,7 +95,7 @@ defmodule Veridian.Test.VmE2E do
     ]
   end
 
-  @doc "The inputs of the margin call node of `side`."
+  @doc "The inputs of the collateral call node of `side`."
   def vm_inputs(dir, side) do
     Enum.map(@demo_files, fn {name, file} -> named(dir, side, name, demo(side, file)) end) ++
       [
@@ -160,7 +160,7 @@ defmodule Veridian.Test.VmE2E do
   end
 
   @doc """
-  One side's request: a step per chunk, the exposure step waiting on the chunks, the margin call step
+  One side's request: a step per chunk, the exposure step waiting on the chunks, the collateral call step
   waiting on the exposure. Returns `%{request: id, chunks: [{index, step}], exposure: step, vm: step}`.
   """
   def submit_side do

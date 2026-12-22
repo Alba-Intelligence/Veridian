@@ -97,7 +97,7 @@ contract ExplicitExclusions {
 
     @invariant NoNettingSetExcluded
         -- A trade is excluded from every calculation that needs a netting
-        -- set (netting set exposure and margin call, 32b) and listed with
+        -- set (netting set exposure and collateral call, 32b) and listed with
         -- one reason of the closed list NettingSetExclusion; it is never put
         -- in a default netting set. Calculations that need no netting set
         -- (FRTB, P&L) still use the trade. Story S-06 of
@@ -130,8 +130,8 @@ value TradeReferences {
 --     ("membership disagreement").
 enum NettingSetExclusion { no_netting_set | unresolved_netting_set | counterparty_disagreement | membership_disagreement }
 
--- One trade left out of a netting set, as listed on the run and on a margin
--- call result (32b): one row per trade, with every reason that applies.
+-- One trade left out of a netting set, as listed on the run and on a collateral call result
+-- (32b): one row per trade, with every reason that applies.
 value ExcludedTrade {
     trade_id: String
     reasons: Set<NettingSetExclusion>

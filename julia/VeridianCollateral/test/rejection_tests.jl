@@ -2,7 +2,7 @@
 # is defaulted, every problem is listed together, and a rejected result has no
 # amount and no payer. Tags name the 32d rule or invariant each test reproduces.
 
-# One margin call on the demo inputs, with any input replaced by a keyword. inventory
+# One collateral call on the demo inputs, with any input replaced by a keyword. inventory
 # is the held side, posted the posted side (nothing: an absent version; the default is
 # an empty version, a real zero).
 function vm(;
@@ -16,7 +16,7 @@ function vm(;
         valuation_date = VALUATION_DATE, business_day = us_gov_business_day,
         trade_references = demo_trade_refs()
     )
-    return call_margin(
+    return collateral_call_margin(
         exposure, terms, schedule, membership, inventory, prices, fx, valuation_date;
         inventory_posted = posted, business_day = business_day, trade_references = trade_references
     )
@@ -38,7 +38,7 @@ rejected_items(res) = Set(res.rejections)
 end
 
 @testset "bank_would_post is retired: no such reason (D-141)" begin
-    # spec: 32d (bank_would_post retired; the bank may post, the call is computed by 32b)
+    # spec: 32d (bank_would_post retired; the bank may post, the collateral call is computed by 32b)
     @test !(:bank_would_post in VeridianCollateral.REJECTION_REASONS)
     @test_throws ArgumentError RejectionItem(:bank_would_post, "R = -750000.00")
 end

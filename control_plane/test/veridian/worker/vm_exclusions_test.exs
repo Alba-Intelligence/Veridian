@@ -3,11 +3,11 @@ defmodule Veridian.Worker.VmExclusionsTest do
   Acceptance test 6 of the collateral plan (section 3): exclusions and rejections are listed, never defaulted.
 
     (a) A trade without a netting set: T0003's trade reference states no netting_set_ref (the field is optional
-        in the parser). The exposure node excludes it (reason no_netting_set); the margin call record lists it
+        in the parser). The exposure node excludes it (reason no_netting_set); the collateral call record lists it
         under excluded trades with that reason; 19 trades are counted; the statement says so.
-    (b) A CSA without minimum_transfer_amount: the margin call node SUCCEEDS with a stored result whose outcome
+    (b) A CSA without minimum_transfer_amount: the collateral call node SUCCEEDS with a stored result whose outcome
         is rejected, with the rejection missing_term naming minimum_transfer_amount. The record holds no amounts.
-    (c) A JSON number in an amount ("minimum_transfer_amount": 500000): the margin call node FAILS (a worker
+    (c) A JSON number in an amount ("minimum_transfer_amount": 500000): the collateral call node FAILS (a worker
         rejection) and the reason names the field path csa_terms.minimum_transfer_amount.
 
   The records are read by `build_vm_statement.jl` (modes `record` and `exposure`). Helpers:
@@ -47,7 +47,7 @@ defmodule Veridian.Worker.VmExclusionsTest do
       "[vm_exclusions] (a) rerun with the trade without a netting set: #{Float.round((System.monotonic_time(:millisecond) - t0) / 1000, 2)} s"
     )
 
-    # The chunks are memo hits; the exposure and the call are new.
+    # The chunks are memo hits; the exposure and the collateral call are new.
     assert Enum.all?(a.chunks, &(&1.kind == :existing))
     assert a.exposure.kind == :created
     assert a.vm.kind == :created

@@ -4,10 +4,10 @@
 # not in the fixtures (it comes from the pricer), so each side is called with a stand-in
 # exposure of the same size and the opposite sign.
 
-# margin_call on the exposure e with the inputs of one demo side.
-function demo_call(side::Symbol, e::Decimal)
+# collateral_call on the exposure e with the inputs of one demo side.
+function demo_collateral_call(side::Symbol, e::Decimal)
     i = demo_inputs(side)
-    return margin_call(
+    return collateral_call(
         e, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
         i.prices, i.fx_rates, i.valuation_date;
         agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
@@ -61,7 +61,7 @@ end
 
 @testset "S-15 the bank posts: a delivery by the bank" begin
     # The stand-in: the net PV of the demo book from the bank's side (section 2).
-    r = demo_call(:post, dec("-167765035.37"))
+    r = demo_collateral_call(:post, dec("-167765035.37"))
     @info "S-15 (post): E = -167765035.37, R = $(format_amount(r.credit_support_amount)), " *
         "B = $(format_amount(r.collateral_position)), D = $(format_amount(r.difference)), " *
         "amount = $(format_amount(r.amount)), payer = $(r.payer), outcome = $(r.outcome)"
@@ -75,7 +75,7 @@ end
 end
 
 @testset "S-14 the bank receives: a delivery by the counterparty" begin
-    r = demo_call(:receive, dec("167765035.37"))
+    r = demo_collateral_call(:receive, dec("167765035.37"))
     @info "S-14 (receive): E = +167765035.37, R = $(format_amount(r.credit_support_amount)), " *
         "B = $(format_amount(r.collateral_position)), D = $(format_amount(r.difference)), " *
         "amount = $(format_amount(r.amount)), payer = $(r.payer), outcome = $(r.outcome)"

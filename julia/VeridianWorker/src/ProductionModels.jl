@@ -1,5 +1,5 @@
 # The production models: `irs:price_chunk`, `irs:value_chunk`, `irs:pv_chunk` (src/PvChunk.jl) and `irs:charge` (the swap book of
-# VeridianIRSBook, its GIRR delta charge of VeridianFRTB), and `collateral:exposure` and `collateral:vm_call`
+# VeridianIRSBook, its GIRR delta charge of VeridianFRTB), and `collateral:exposure` and `collateral:vm_collateral_call`
 # (src/CollateralModels.jl, the variation margin of VeridianCollateral). Registered by bin/worker.jl
 # on every start, with or without VERIDIAN_TEST_MODELS.
 #
@@ -24,7 +24,7 @@ const IRS_CHARGE = production_model_code("irs:charge")
 const IRS_VALUE_CHUNK = production_model_code("irs:value_chunk")
 const IRS_PV_CHUNK = production_model_code("irs:pv_chunk")
 const COLLATERAL_EXPOSURE = production_model_code("collateral:exposure")
-const COLLATERAL_VM_CALL = production_model_code("collateral:vm_call")
+const VM_COLLATERAL_CALL = production_model_code("collateral:vm_collateral_call")
 
 "The text of input `name`."
 function input_text(inputs::AbstractDict{<:AbstractString, Vector{UInt8}}, name::AbstractString)
@@ -175,6 +175,6 @@ function register_production_models!()
     register_model!(IRS_VALUE_CHUNK, value_chunk)
     register_model!(IRS_PV_CHUNK, pv_chunk)
     register_model!(COLLATERAL_EXPOSURE, collateral_exposure)
-    register_model!(COLLATERAL_VM_CALL, collateral_vm_call)
+    register_model!(VM_COLLATERAL_CALL, vm_collateral_call)
     return nothing
 end

@@ -1,0 +1,390 @@
+-- allium: 3
+-- 32c-collateral-call-lifecycle.allium
+
+-- Scope: the lifecycle of a collateral call as the collateral system reports it: issued,
+--   agreed, disputed in part, resolved, cancelled, superseded; and the check
+--   difference of each reported collateral call against Veridian's computed collateral call (32b).
+--   Plan step 7; design note docs/design/collateral-call-lifecycle-design.md.
+-- Includes: the CollateralCall state machine, one recording rule and one exception rule
+--   per collateral call event (no event is dropped), the collateral call invariants, the open questions.
+-- Continued in 32c-b-collateral-call-settlement: collateral settlements, the collateral
+--   balance and its break, the end-of-day rule, the intake surface, the remaining
+--   invariants, and the deferred functions of both files.
+-- Excludes: the computed collateral call and its check (32b); rejections (32d); pool values
+--   (32e); terms, schedules, inventories (32); break ownership and escalation (16
+--   ReconciliationBreak, reused); the dispute resolution workflow and portfolio
+--   reconciliation (Allium only).
+-- Dependencies: 32 (agreements), 32b (computed result), 16 (ReconciliationBreak).
+--
+-- Authority: Veridian is an independent check. It records the collateral calls it computes
+--   and issues, agrees, disputes and settles none of them (D-139 (1)). The bank may
+--   receive and may post (D-141: the bank may post accepted; the two-way rule PROPOSED).
+--   Every event is an input from the collateral system
+--   adapter; Veridian emits none.
+--
+-- Model: models/collateral/collateral_call.qnt is authoritative for the transition system.
+--   This file and 32c-b state the contract. Tags: `-- model: collateral_call.<element>` in
+--   a rule or invariant; `// spec: <stem>#<Construct>` in the model, where the stem is
+--   32c-collateral-call-lifecycle or 32c-b-collateral-call-settlement. Checked by
+--   models/trace_check.sh.
+--
+-- ASSUMED (D-140 Q-07): the undisputed part of a disputed collateral call still moves; the real
+--   CSA text decides.
+-- DECISION STATUS (2026-12-22): no D-144 is written. Every D-144 G-n and R-n is a
+--   default pending the owner. R-1 to R-10 come from the model build (design section H).
+--
+-- Vocabulary (docs/design/vocabulary.md "Collateral management" unless NEW):
+--   collateral call: the collateral call as the collateral system reports it, keyed by its collateral call
+--     reference. Veridian's own figure is the computed collateral call of 32b.
+--   collateral call reference: the identifier that the back-office collateral management team's feed (D-144 G-2) gives a collateral call. NEW.
+--   issued, agreed, disputed, cancelled: sent; accepted in full; contested in part or
+--     in full; withdrawn by the source.
+--   superseded: a collateral call replaced by a newer reported collateral call of the same agreement, payer
+--     and valuation date (operations: "replaced collateral call"). Not cancelled.
+--   disputed amount, undisputed amount: the contested part; the rest still moves.
+--   agreed amount: the amount accepted for settlement.
+--   lifecycle exception: a recorded event that no rule can apply. Never dropped. NEW.
+--   check difference: reported collateral call amount less the 32b computed amount. NEW.
+--   payer: counterparty or bank (32b).
+
+use "./32b-variation-margin.allium" as vm
+use "./32-collateral-agreements.allium" as agr
+use "../data/10-data-ingestion-and-synthetic.allium" as ingest
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+-- check_result: the 32b result of the same agreement and valuation date (latest known_at).
+-- check_difference sits beside the collateral call; it is never netted into a status.
+entity CollateralCall {
+    collateral_call_ref: String
+    agreement: agr/CollateralAgreement
+    valuation_date: Timestamp
+    payer: vm/TransferPayer
+    amount: Decimal
+    disputed_amount: Decimal? when status = disputed | agreed | settled
+    agreed_amount: Decimal? when status = disputed | agreed | settled
+    check_result: vm/VariationMarginResult?
+    check_difference: Decimal?
+    payer_differs: Boolean
+    status: issued | disputed | agreed | settled | cancelled | superseded
+    recorded_at: Timestamp
+
+    transitions status {
+        issued -> agreed
+        issued -> disputed
+        issued -> cancelled
+        issued -> superseded
+        disputed -> agreed
+        disputed -> settled          -- PROPOSED R-5: resolution already fully settled
+        disputed -> cancelled
+        disputed -> superseded
+        agreed -> settled            -- 32c-b: the settled sum reaches the agreed amount
+        terminal: settled, cancelled, superseded
+    }
+}
+
+entity LifecycleException {
+    event: String
+    reference: String
+    kind: duplicate_open_collateral_call | event_not_applicable | conflicting_settlement_event | amount_above_agreed | unmatched_event
+    reason: String
+    recorded_at: Timestamp
+}
+
+------------------------------------------------------------
+-- Rules: a recording rule, then an exception rule, per external event
+------------------------------------------------------------
+
+-- D-144 G-4 and R-1: a new collateral call supersedes an open issued or disputed collateral call of the same
+-- key with no pending or settled settlement (32c-b). Otherwise both stay open and the
+-- exception rule records a duplicate_open_collateral_call.
+rule RecordCollateralCallIssued {
+    when: CollateralCallIssued(adapter, collateral_call_ref, agreement, valuation_date, payer, amount)
+    requires: not exists CollateralCall{collateral_call_ref: collateral_call_ref}
+    requires: amount > 0
+    requires: not blocks_supersede(agreement, payer, valuation_date)
+    let result = latest_result_of(agreement, valuation_date)
+    ensures: CollateralCall.created(collateral_call_ref: collateral_call_ref, agreement: agreement, valuation_date: valuation_date,
+        payer: payer, amount: amount, status: issued, check_result: result,
+        check_difference: check_difference_of(amount, result),
+        payer_differs: payer_differs_from(payer, result), recorded_at: now)
+    ensures: for c in CollateralCalls where c.agreement = agreement and c.payer = payer
+            and c.valuation_date = valuation_date and c.status in {issued, disputed}:
+        CollateralCallSuperseded(collateral_call: c)
+    -- model: collateral_call.hIssued
+}
+
+-- D-144 G-4 (both stay open): the new collateral call is created issued, does not supersede the blocking
+-- collateral call, and the duplicate is recorded as a duplicate_open_collateral_call exception (as the model's hIssued).
+rule RecordDuplicateOpenCollateralCall {
+    when: CollateralCallIssued(adapter, collateral_call_ref, agreement, valuation_date, payer, amount)
+    requires: not exists CollateralCall{collateral_call_ref: collateral_call_ref}
+    requires: amount > 0
+    requires: blocks_supersede(agreement, payer, valuation_date)
+    ensures: CollateralCall.created(collateral_call_ref: collateral_call_ref, agreement: agreement, valuation_date: valuation_date,
+        payer: payer, amount: amount, status: issued, check_result: latest_result_of(agreement, valuation_date),
+        check_difference: check_difference_of(amount, latest_result_of(agreement, valuation_date)),
+        payer_differs: payer_differs_from(payer, latest_result_of(agreement, valuation_date)), recorded_at: now)
+    ensures: LifecycleException.created(event: "CollateralCallIssued", reference: collateral_call_ref,
+        kind: duplicate_open_collateral_call,
+        reason: "an open collateral call of the same key is agreed or has a live settlement; both stay open",
+        recorded_at: now)
+    -- model: collateral_call.hIssued
+}
+
+rule RecordIssuedException {
+    when: CollateralCallIssued(adapter, collateral_call_ref, agreement, valuation_date, payer, amount)
+    requires: exists CollateralCall{collateral_call_ref: collateral_call_ref} or amount <= 0
+    ensures: LifecycleException.created(event: "CollateralCallIssued", reference: collateral_call_ref,
+        kind: event_not_applicable,
+        reason: if exists CollateralCall{collateral_call_ref: collateral_call_ref}: "collateral call reference already recorded"
+            else: "amount not positive",
+        recorded_at: now)
+    -- model: collateral_call.hIssued
+}
+
+-- Supersede, one rule per source status (the collateral call named by CollateralCallSuperseded).
+rule SupersedeIssuedCollateralCall {
+    when: CollateralCallSuperseded(collateral_call)
+    let issued = CollateralCall{collateral_call_ref: collateral_call.collateral_call_ref, status: issued}
+    requires: exists issued
+    ensures: issued.status = superseded
+    -- model: collateral_call.hIssued
+}
+
+rule SupersedeDisputedCollateralCall {
+    when: CollateralCallSuperseded(collateral_call)
+    let disputed = CollateralCall{collateral_call_ref: collateral_call.collateral_call_ref, status: disputed}
+    requires: exists disputed
+    ensures: disputed.status = superseded
+    -- model: collateral_call.hIssued
+}
+
+rule RecordCollateralCallAgreed {
+    when: CollateralCallAgreed(adapter, collateral_call_ref)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref, status: issued}
+    requires: exists collateral_call
+    requires: collateral_call.status = issued
+    ensures: collateral_call.status = agreed
+    ensures: collateral_call.agreed_amount = collateral_call.amount
+    -- model: collateral_call.hAgreed
+}
+
+rule RecordAgreedException {
+    when: CollateralCallAgreed(adapter, collateral_call_ref)
+    requires: not exists CollateralCall{collateral_call_ref: collateral_call_ref, status: issued}
+    ensures: LifecycleException.created(event: "CollateralCallAgreed", reference: collateral_call_ref,
+        kind: event_not_applicable, reason: "no issued collateral call with this reference", recorded_at: now)
+    -- model: collateral_call.hAgreed
+}
+
+-- The undisputed part still moves (Q-07). The collateral call keeps status disputed.
+rule RecordCollateralCallDisputed {
+    when: CollateralCallDisputed(adapter, collateral_call_ref, disputed_amount)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref, status: issued}
+    requires: exists collateral_call
+    requires: disputed_amount > 0 and disputed_amount <= collateral_call.amount
+    requires: collateral_call.status = issued
+    ensures: collateral_call.status = disputed
+    ensures: collateral_call.disputed_amount = disputed_amount
+    ensures: collateral_call.agreed_amount = collateral_call.amount - disputed_amount
+    -- model: collateral_call.hDisputed
+}
+
+rule RecordDisputedException {
+    when: CollateralCallDisputed(adapter, collateral_call_ref, disputed_amount)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref}
+    requires: not (exists collateral_call and collateral_call.status = issued and disputed_amount > 0 and disputed_amount <= collateral_call.amount)
+    ensures: LifecycleException.created(event: "CollateralCallDisputed", reference: collateral_call_ref,
+        kind: event_not_applicable,
+        reason: "no issued collateral call with this reference, or disputed amount outside 0 to the collateral call amount",
+        recorded_at: now)
+    -- model: collateral_call.hDisputed
+}
+
+-- D-144 G-8: the resolved amount is above zero, not above the collateral call, not below the
+-- settled sum. Two rules by outcome: agreed, or settled at once (PROPOSED R-5).
+rule RecordDisputeResolved {
+    when: DisputeResolved(adapter, collateral_call_ref, agreed_amount)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref, status: disputed}
+    requires: exists collateral_call
+    requires: agreed_amount > 0 and agreed_amount <= collateral_call.amount
+    requires: settled_sum(collateral_call) < agreed_amount
+    requires: collateral_call.status = disputed
+    ensures: collateral_call.status = agreed
+    ensures: collateral_call.agreed_amount = agreed_amount
+    -- model: collateral_call.hResolved
+}
+
+rule RecordDisputeResolvedSettled {
+    when: DisputeResolved(adapter, collateral_call_ref, agreed_amount)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref, status: disputed}
+    requires: exists collateral_call
+    requires: agreed_amount > 0 and agreed_amount <= collateral_call.amount
+    requires: settled_sum(collateral_call) = agreed_amount
+    requires: collateral_call.status = disputed
+    ensures: collateral_call.status = settled
+    ensures: collateral_call.agreed_amount = agreed_amount
+    -- model: collateral_call.hResolved
+}
+
+-- The collateral call settles once it is agreed and its settled sum equals the agreed amount. The event
+-- CollateralCallSettlementChecked is raised by the settlement rules of 32c-b (instruction and
+-- confirmation); the rule stays here because it changes the status of CollateralCall (the status
+-- check of Allium sees only the rules of one file).
+rule SettleFullySettledCollateralCall {
+    when: CollateralCallSettlementChecked(adapter, collateral_call)
+    let agreed = CollateralCall{collateral_call_ref: collateral_call.collateral_call_ref, status: agreed}
+    requires: exists agreed and agreed.status = agreed
+    requires: settled_sum(agreed) = agreed.agreed_amount and agreed.agreed_amount > 0
+    ensures: agreed.status = settled
+    -- model: collateral_call.hInstructed, collateral_call.hConfirmed
+}
+
+rule RecordDisputeResolvedException {
+    when: DisputeResolved(adapter, collateral_call_ref, agreed_amount)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref, status: disputed}
+    requires: not (exists collateral_call and agreed_amount > 0 and agreed_amount <= collateral_call.amount and settled_sum(collateral_call) <= agreed_amount)
+    ensures: LifecycleException.created(event: "DisputeResolved", reference: collateral_call_ref,
+        kind: amount_above_agreed,
+        reason: "no disputed collateral call, or resolved amount outside the settled sum to the collateral call amount",
+        recorded_at: now)
+    -- model: collateral_call.hResolved
+}
+
+-- Withdrawn by the back-office collateral management team's feed (D-144 G-2); only with no pending or settled transfer (32c-b).
+rule RecordCollateralCallCancelled {
+    when: CollateralCallCancelled(adapter, collateral_call_ref)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref}
+    requires: exists collateral_call and collateral_call.status in {issued, disputed}
+    requires: no_live_settlement(collateral_call)
+    ensures: collateral_call.status = cancelled
+    -- model: collateral_call.hCancelled
+}
+
+rule RecordCollateralCallCancelledException {
+    when: CollateralCallCancelled(adapter, collateral_call_ref)
+    let collateral_call = CollateralCall{collateral_call_ref: collateral_call_ref}
+    requires: not (exists collateral_call and collateral_call.status in {issued, disputed} and no_live_settlement(collateral_call))
+    ensures: LifecycleException.created(event: "CollateralCallCancelled", reference: collateral_call_ref,
+        kind: event_not_applicable,
+        reason: "collateral call is not issued or disputed, or a pending or settled transfer exists",
+        recorded_at: now)
+    -- model: collateral_call.hCancelled
+}
+
+------------------------------------------------------------
+-- Invariants of the collateral calls (design section C). "model:" names the Quint val.
+------------------------------------------------------------
+
+invariant OneOpenCollateralCallPerKey {
+    -- model: collateral_call.oneOpenCollateralCallPerKey
+    -- Two open collateral calls of one key are allowed only with a duplicate_open_collateral_call exception recorded
+    -- for that key (RecordDuplicateOpenCollateralCall, D-144 G-4).
+    for c in CollateralCalls:
+        for d in CollateralCalls:
+            (c != d and c.status in {issued, disputed, agreed} and d.status in {issued, disputed, agreed}
+                and c.agreement = d.agreement and c.payer = d.payer and c.valuation_date = d.valuation_date)
+            implies duplicate_recorded(c.agreement, c.payer, c.valuation_date)
+}
+
+invariant CollateralCallSettledExactly {
+    -- model: collateral_call.collateralCallSettledExactly
+    -- As collateral_call.qnt collateralCallExact: settled only with a positive agreed amount whose settled
+    -- sum equals it; agreed never holds with the sum already equal. A disputed collateral call may
+    -- have its undisputed part settled and stays disputed.
+    for c in CollateralCalls:
+        (c.status = settled implies c.agreed_amount > 0 and settled_sum(c) = c.agreed_amount)
+        and (c.status = agreed implies settled_sum(c) != c.agreed_amount)
+}
+
+invariant SupersededLeavesNoTransfer {
+    -- model: collateral_call.supersededLeavesNoTransfer
+    for c in CollateralCalls:
+        (c.status = superseded or c.status = cancelled) implies no_live_settlement(c)
+}
+
+invariant UndisputedAmountMoves {
+    -- model: collateral_call.undisputedAmountMoves
+    for c in CollateralCalls:
+        c.status = disputed implies settled_sum(c) <= c.amount - c.disputed_amount
+}
+
+invariant StatusTransitionsAllowed {
+    -- model: collateral_call.statusTransitionsAllowed
+    -- Definitional here: the real check is the Quint val statusTransitionsAllowed of the same
+    -- name (do not rename). This line is not run by allium check as a check of the model.
+    -- The edges are the transitions blocks; the model checks each change against the same
+    -- edges (collateral_call_defs.qnt collateralCallEdgeOk, settEdgeOk).
+    for c in CollateralCalls:
+        c.status in {issued, disputed, agreed, settled, cancelled, superseded}
+}
+
+invariant CheckDifferenceShown {
+    -- Allium only (no interleaving). The reported amount less the 32b computed amount (0
+    -- for a computed no collateral call) is shown, and a payer difference is listed.
+    for c in CollateralCalls:
+        c.check_result != null implies
+            c.check_difference = c.amount - (if c.check_result.amount = null: 0 else: c.check_result.amount)
+            and (c.check_result.payer != null and c.check_result.payer != c.payer implies c.payer_differs)
+}
+
+invariant ExceptionsNamed {
+    -- Allium only. Every lifecycle exception names its event, reference and reason.
+    for e in LifecycleExceptions:
+        e.event != "" and e.reference != "" and e.reason != ""
+}
+
+------------------------------------------------------------
+-- Surface
+------------------------------------------------------------
+
+-- Refusal of an event the adapter is not permitted to send (data/permitted, "collateral.lifecycle.record",
+-- for the agreement's counterparty) is access control, not a lifecycle exception. The settlement events
+-- and the balance are in 32c-b-collateral-call-settlement, which has the same surface.
+-- The control plane raises CollateralCallSettlementChecked for an agreed collateral call after each
+-- instruction or confirmation recorded by 32c-b (the rules of 32c-b emit it too).
+surface CollateralCallSettlementWatch {
+    facing adapter: ingest/SourceAdapter
+    context collateral_call: CollateralCall where status = agreed
+
+    provides:
+        CollateralCallSettlementChecked(adapter, collateral_call)
+}
+
+surface CollateralCallIntake {
+    facing adapter: ingest/SourceAdapter
+
+    provides:
+        CollateralCallIssued(adapter, collateral_call_ref, agreement, valuation_date, payer, amount)
+        CollateralCallAgreed(adapter, collateral_call_ref)
+        CollateralCallDisputed(adapter, collateral_call_ref, disputed_amount)
+        DisputeResolved(adapter, collateral_call_ref, agreed_amount)
+        CollateralCallCancelled(adapter, collateral_call_ref)
+}
+
+------------------------------------------------------------
+-- Open Questions (each with its PROPOSED default; the owner decides)
+------------------------------------------------------------
+
+open question "DECIDED D-144 G-1 (lifecycle record): the collateral call as the collateral system reports it, keyed by its collateral call reference, linked to Veridian's computed result (32b) by agreement and valuation date (latest known_at); the amount difference is shown and the payer is compared (payer_differs), not a status. Consequence: a lifecycle feed from the back-office collateral management team is needed (the feed-kind question of 32); until then fixtures only."
+
+open question "DECIDED D-144 G-2 (balance): the balance feed from the back-office collateral management team is authoritative (D-042); Veridian keeps a derived balance and raises a balance break when they differ. Also open: which reconciliation holds the balance break and who owns it (16 has no collateral reconciliation); default: one per agreement and date, owned by the agreement's data owner (32c-b)."
+
+open question "DECIDED D-144 G-3 (in transit): the balance counts settled collateral only: pending settlements are not in it and are listed beside it (the next check), not netted. Consequence: the next computed collateral call can repeat a pending amount; the statement shows it."
+
+open question "DECIDED D-144 G-4 (supersede): a new collateral call of the same agreement, payer and valuation date supersedes an open issued or disputed collateral call with no pending or settled settlement (R-1); otherwise both stay open and a duplicate_open_collateral_call exception is recorded."
+
+open question "DECIDED D-144 G-5 (other dates): a collateral call for a later valuation date while an earlier one is open is independent; no automatic supersede."
+
+open question "DECIDED D-144 G-6 (confirmation source, early arrival): the collateral system feed carries confirmations (Veridian reads no custodian or payment system, D-047). A confirmation before its instruction is parked (32c-b); without one by the end of its valuation day it is an unmatched_event. PROPOSED choice: the SettlementConfirmed event carries its agreement, so a parked row has one for the end-of-day rule (scoped by agreement); an instruction applies only parked rows that are not unmatched."
+
+open question "DECIDED D-144 G-7 (no reversal): a failure after a confirmation, or a second different confirmation, is a conflicting_settlement_event; nothing is reversed. A reversal needs its own event, not in slice 1."
+
+open question "DECIDED D-144 G-8 (resolved amount bounds): above zero, not above the collateral call amount, not below the settled sum; outside, amount_above_agreed. A resolution above the collateral call needs a new collateral call."
+
+open question "DECIDED D-144 G-9 (retry): a failed transfer is re-instructed on the same record with the attempt counted; one settlement reference per transfer."
+
+open question "DECIDED D-144 G-10 (two legs): the 32b net transfer stays one transfer (32b open question, 32b line 421). The key includes the payer, so split legs need no change here."

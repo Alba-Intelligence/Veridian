@@ -1,9 +1,9 @@
 -- allium: 3
--- 32d-margin-call-rejections.allium
+-- 32d-collateral-call-rejections.allium
 
 -- Scope: the rejections of the variation margin check of 32b: incomplete or
---   invalid inputs. Part of 32b, split off by size (D-101); 32c is reserved
---   for the margin call lifecycle.
+--   invalid inputs. Part of 32b, split off by size (D-101); 32c is the collateral call
+--   lifecycle, written (32c, and 32c-b for settlement).
 -- Includes: the rule RejectIncompleteInputs, the formal list of every term
 --   and input the rules of 32b read, and the invariants that every rejection
 --   names its item.
@@ -12,8 +12,7 @@
 -- Dependencies: 32, 32b, 32e.
 --
 -- ASSUMED (D-139, D-140): as in 32b. No value of a term is in this file.
---   G-20 to G-22 follow D-140. The bank may post (D-141, owner): a margin
---   call the bank must pay is computed by 32b, never rejected; the former
+--   G-20 to G-22 follow D-140. The bank may post (D-141, owner): a collateral call the bank must pay is computed by 32b, never rejected; the former
 --   reason bank_would_post and its rule are retired. ACCEPTED by the owner
 --   (D-142): a security with no maturity date is ineligible_asset (G-41); an
 --   unknown currency is invalid_term with sub-reason unknown_currency
@@ -82,7 +81,7 @@ use "./32e-collateral-pool-valuation.allium" as pv
 -- Contracts
 ------------------------------------------------------------
 
-contract MarginCallRejections {
+contract CollateralCallRejections {
     -- One item per absent or invalid term and per incomplete schedule line
     -- or concentration group (item names above). A set: deterministic, no
     -- duplicates.
@@ -314,4 +313,4 @@ invariant ScheduleItemsNamed {
 -- Open Questions
 ------------------------------------------------------------
 
-open question "PENDING owner confirmation of the main agent's proposed rulings under D-141: an amount that rounds to 0 is no call (G-26); a rounding unit missing or not above zero is rejected naming it (G-27); an absent posted inventory is a missing_input rejection while an empty one is zero (G-38, G-39); a base-currency line needs no FX rate (G-40). Already decided by the owner: D-140 (Q-01 to Q-09), D-141 (the bank may post), D-142 (G-41 ineligible, G-42 unknown currency, Q-03, the S-14 mirror book)."
+open question "PENDING owner confirmation of the main agent's proposed rulings under D-141: an amount that rounds to 0 is no collateral call (G-26); a rounding unit missing or not above zero is rejected naming it (G-27); an absent posted inventory is a missing_input rejection while an empty one is zero (G-38, G-39); a base-currency line needs no FX rate (G-40). Already decided by the owner: D-140 (Q-01 to Q-09), D-141 (the bank may post), D-142 (G-41 ineligible, G-42 unknown currency, Q-03, the S-14 mirror book)."

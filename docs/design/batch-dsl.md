@@ -30,7 +30,7 @@ MAR21.19 (default 1 bp, D-130) at the ten MAR21.8 tenors; `GirrDeltaChargeMeasur
 charge of spec 11b. Each measure expands into jobs; the shocked curves are computed once and
 shared by every position (spec 02e).
 
-`VariationMarginMeasure` is the margin call of one netting set under one collateral agreement.
+`VariationMarginMeasure` is the collateral call of one netting set under one collateral agreement.
 It names the agreement, the netting set, the currency and the book view (`"as_priced"` or
 `"mirror"`; there is no default). Any other book view is refused when the definition is built.
 Two margin measures may not share an agreement or a netting set. For each margin measure the
@@ -41,9 +41,9 @@ plan adds three kinds of job, after the IRS stages:
 - `exposure/<netting_set_ref>`: the netting set's exposure. It waits for every pv chunk job and
   names each one `chunk_NNNN` (model `collateral:exposure`). It also carries the measure's book
   view as a literal input, so a job knows whether its present values are as priced or mirrored.
-  The pv and margin call jobs carry no literal input.
-- `vm_call/<agreement_ref>`: the margin call. It waits for the exposure job (model
-  `collateral:vm_call`).
+  The pv and collateral call jobs carry no literal input.
+- `vm_collateral_call/<agreement_ref>`: the collateral call. It waits for the exposure job (model
+  `collateral:vm_collateral_call`).
 
 Chunk numbers start at 0. The book view is part of the definition hash, and it reaches the job
 list as a literal input of the exposure job. It is not part of the job ids, which depend only on

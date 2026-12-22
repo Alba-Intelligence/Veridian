@@ -3,7 +3,7 @@
 #
 # Order: the gates first (every term, version, input and pool line must be present
 # and complete; each problem is listed by name), then the arithmetic. The bank may
-# post (D-141): a call the bank must pay is computed, never rejected.
+# post (D-141): a collateral call the bank must pay is computed, never rejected.
 
 # The recorded result of one check (32b VariationMarginResult). Fields are nothing
 # where the check did not reach them; a rejected result has no amount and no payer.
@@ -32,7 +32,7 @@
     excluded_trades::Vector{ExcludedTrade} = ExcludedTrade[]
 end
 
-is_margin_call(result::VariationMarginResult)::Bool = result.outcome in (:delivery, :return)
+is_collateral_call(result::VariationMarginResult)::Bool = result.outcome in (:delivery, :return)
 
 "The rejections in a fixed order: by reason, then item (32b, the shown order)."
 sorted_rejections(result::VariationMarginResult) =
@@ -134,7 +134,7 @@ function pool_rejections(
 end
 
 """
-    margin_call(exposure, terms, schedule, membership, inventory_held, inventory_posted,
+    collateral_call(exposure, terms, schedule, membership, inventory_held, inventory_posted,
                 prices, fx_rates, valuation_date; agreement_ref, known_at, recorded_at,
                 business_day, trade_references, netting_set_ref, counterparty, known_netting_sets)
 
@@ -151,11 +151,11 @@ symmetric, 32e). Required keywords, with no default:
 
 The arithmetic (32b steps 1 to 5): R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b);
 B = V held - V posted; D = R - B. A delivery when D and R have the same sign (|D| rounded
-UP to the unit), otherwise a return (|D| rounded DOWN). No call when D = 0, when |D| is
+UP to the unit), otherwise a return (|D| rounded DOWN). No collateral call when D = 0, when |D| is
 below the MTA (tested before rounding, both directions, Q-02, Q-03), or when the rounded
 amount is 0. The payer is the counterparty when D > 0, the bank when D < 0.
 """
-function margin_call(
+function collateral_call(
         exposure::Union{Nothing, Decimal}, terms::Union{Nothing, CsaTerms},
         schedule::Union{Nothing, EligibleCollateralSchedule}, membership::Union{Nothing, NettingSetMembership},
         inventory_held::Union{Nothing, CollateralInventory}, inventory_posted::Union{Nothing, CollateralInventory},
@@ -228,7 +228,7 @@ function margin_call(
     mta = t.minimum_transfer_amount::Decimal
     same_sign = (d > 0 && r > 0) || (d < 0 && r < 0)
     rounded = same_sign ? round_up_to_multiple(size, unit) : round_down_to_multiple(size, unit)
-    no_call = d == 0 || size < mta || rounded == 0
+    no_collateral_call = d == 0 || size < mta || rounded == 0
     excluded = excluded_trades(membership, trade_references, netting_set_ref, counterparty, known_netting_sets)
 
     base_result = (
@@ -239,8 +239,8 @@ function margin_call(
         pool_posted = pool_posted, collateral_position = b, difference = d,
         excluded_trades = excluded,
     )
-    if no_call
-        return VariationMarginResult(; base_result..., outcome = :no_call)
+    if no_collateral_call
+        return VariationMarginResult(; base_result..., outcome = :no_collateral_call)
     end
     return VariationMarginResult(
         ; base_result..., outcome = same_sign ? :delivery : :return,

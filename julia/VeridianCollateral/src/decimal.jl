@@ -27,7 +27,7 @@ end
 dec(x::AbstractFloat) = throw(ArgumentError("money and rates are exact decimals, a Float64 is refused: $x"))
 
 # Places after the decimal point of the minor unit of each currency the package
-# knows (A-23). A currency not in this table is a named rejection in margin_call
+# knows (A-23). A currency not in this table is a named rejection in collateral_call
 # (invalid_term), never a guess. The table is short by design: extend it with the
 # ISO 4217 entry, not with a default.
 const MINOR_UNIT_DIGITS = Dict(

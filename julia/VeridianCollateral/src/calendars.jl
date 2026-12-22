@@ -1,6 +1,6 @@
 # The valuation calendars that the CSA terms can name (valuation_calendar, spec 32). Only the demo
 # calendar exists: "US_GOV" (demo.jl, A-14). A name that is not known, or an absent name, is nothing,
-# and margin_call rejects the call by name (missing_input "valuation_calendar"). No calendar is
+# and collateral_call rejects the collateral call by name (missing_input "valuation_calendar"). No calendar is
 # invented, and no default is taken.
 
 """

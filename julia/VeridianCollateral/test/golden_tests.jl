@@ -6,15 +6,15 @@
 # owner); G-28 to G-31 are ASSUMED additions of this audit.
 
 const GOLDEN_RULE = Dict(
-    "G-01" => "32b NoCallBelowMinimumTransferAmount",
-    "G-02" => "32b DeliveryRoundsUp, NoCallBelowMinimumTransferAmount (edge)",
+    "G-01" => "32b NoCollateralCallBelowMinimumTransferAmount",
+    "G-02" => "32b DeliveryRoundsUp, NoCollateralCallBelowMinimumTransferAmount (edge)",
     "G-03" => "32b DeliveryRoundsUp",
     "G-04" => "32b DeliveryRoundsUp, PoolValueFormula",
     "G-05" => "32b ReturnRoundsDown",
     "G-06" => "32b ReturnRoundsDown, PoolValueFormula",
     "G-07" => "32b DeliveryOrReturnBySign, PayerFollowsDifference (D-141: the bank posts)",
-    "G-08" => "32b NoCallBelowMinimumTransferAmount (D = 0)",
-    "G-09" => "32b NoCallBelowMinimumTransferAmount (return below MTA)",
+    "G-08" => "32b NoCollateralCallBelowMinimumTransferAmount (D = 0)",
+    "G-09" => "32b NoCollateralCallBelowMinimumTransferAmount (return below MTA)",
     "G-10" => "32b DeliveryRoundsUp (large exposure)",
     "G-11" => "32b CreditSupportAmountFormula (CSA threshold), DeliveryRoundsUp",
     "G-12" => "32b ReturnRoundsDown (full return, remainder held)",
@@ -24,14 +24,14 @@ const GOLDEN_RULE = Dict(
     "G-16" => "32b FxHaircutOnlyOnForeignCash, DeliveryRoundsUp",
     "G-17" => "32b FxHaircutOnlyOnForeignCash, ReturnRoundsDown (four assets)",
     "G-18" => "32b PoolLine.value_after_haircut, DeliveryRoundsUp",
-    "G-19" => "32b NoCallBelowMinimumTransferAmount (haircut, just below MTA)",
+    "G-19" => "32b NoCollateralCallBelowMinimumTransferAmount (haircut, just below MTA)",
     "G-20" => "32d RejectIncompleteInputs, LineRejectionsNameTheAsset (ineligible)",
     "G-21" => "32d LineRejectionsNameTheAsset (missing FX rate)",
     "G-22" => "32d LineRejectionsNameTheAsset (missing price)",
     "G-23" => "32e PoolValueRoundedOnce (half-even), DeliveryRoundsUp",
     "G-24" => "32e ConcentrationLimitApplied (excess listed), DeliveryRoundsUp",
-    "G-25" => "PROPOSED: 32b NoCallBelowMinimumTransferAmount (negative R below the MTA)",
-    "G-26" => "PROPOSED: 32b CallAmountIsPositive (return rounds to 0)",
+    "G-25" => "PROPOSED: 32b NoCollateralCallBelowMinimumTransferAmount (negative R below the MTA)",
+    "G-26" => "PROPOSED: 32b CollateralCallAmountIsPositive (return rounds to 0)",
     "G-27a" => "PROPOSED: 32d InputRejectionsNameEveryTerm (rounding unit missing)",
     "G-27b" => "PROPOSED: 32d InputRejectionsNameEveryTerm (rounding unit not above zero)",
     "G-28" => "ASSUMED: 32b CreditSupportAmountFormula (all four CSA amounts nonzero, both sides)",
@@ -42,7 +42,7 @@ const GOLDEN_RULE = Dict(
     "G-33" => "PROPOSED: 32b ReturnRoundsDown, CollateralPositionFormula (counterparty returns)",
     "G-34" => "PROPOSED: 32b DeliveryOrReturnBySign (one net transfer)",
     "G-35" => "PROPOSED: 32e SameRulesBothSides (both pools, foreign cash on the posted side)",
-    "G-36" => "PROPOSED: 32b NoCallBelowMinimumTransferAmount (bank side, D below MTA)",
+    "G-36" => "PROPOSED: 32b NoCollateralCallBelowMinimumTransferAmount (bank side, D below MTA)",
     "G-37" => "PROPOSED: 32b CreditSupportAmountFormula (bank threshold and IA with R < 0)",
     "G-38" => "PROPOSED: 32d AbsentInventoryNeverZero (absent posted inventory)",
     "G-39" => "PROPOSED: 32b CollateralPositionFormula (empty posted inventory is 0)",
@@ -63,7 +63,7 @@ function run_golden(c::GoldenCase)
     inventory_posted = c.posted_absent ? nothing : CollateralInventory(holdings = c.posted)
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
     schedule = demo_schedule(lines = c.lines === nothing ? demo_lines() : c.lines)
-    return call_margin(
+    return collateral_call_margin(
         c.exposure, terms, schedule, membership, inventory_held, c.prices, DEMO_FX, VALUATION_DATE;
         inventory_posted = inventory_posted
     )
@@ -76,7 +76,7 @@ end
             res = run_golden(c)
             @test res.outcome == c.outcome
             @test res.amount == c.amount
-            # the payer is given by the note for some cases; a call has one, a no call or rejection none
+            # the payer is given by the note for some cases; a collateral call has one, a no collateral call or rejection none
             c.payer !== nothing && @test res.payer == c.payer
             if c.outcome in (:delivery, :return)
                 @test res.payer in (:counterparty, :bank)
@@ -134,8 +134,8 @@ end
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
     schedule = demo_schedule()
     inventory = CollateralInventory(holdings = c.holdings)
-    no_usd = call_margin(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
-    with_usd = call_margin(
+    no_usd = collateral_call_margin(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
+    with_usd = collateral_call_margin(
         c.exposure, terms, schedule, membership, inventory, c.prices,
         merge(DEMO_FX, Dict("USD" => dec("1.2000"))), VALUATION_DATE
     )
@@ -148,14 +148,14 @@ end
     @test isempty(no_usd.rejections)
 end
 
-@testset "golden case G-41: the maturity date, once given, values the security (no call)" begin
+@testset "golden case G-41: the maturity date, once given, values the security (no collateral call)" begin
     # spec: 32d LineRejectionsNameTheAsset, 32e PoolLine.maturity_known; G-41 (with maturity 2029-12-15)
     holding = security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", MAT_UST_1_5Y)
-    res = call_margin(
+    res = collateral_call_margin(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [holding]), Dict("UST-NOMAT" => dec("99.00")), DEMO_FX, VALUATION_DATE
     )
-    @test res.outcome == :no_call
+    @test res.outcome == :no_collateral_call
     @test res.pool_held.pool_value == dec("970200.00")
     @test res.difference == dec("29800.00")
     @test isempty(res.rejections)

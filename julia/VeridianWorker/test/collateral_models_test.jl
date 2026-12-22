@@ -1,4 +1,4 @@
-# The collateral models collateral:exposure and collateral:vm_call (src/CollateralModels.jl, TASK J6).
+# The collateral models collateral:exposure and collateral:vm_collateral_call (src/CollateralModels.jl, TASK J6).
 # Included by runtests.jl last, after pv_chunk_test.jl, whose helpers (chunk_inputs, with_inputs,
 # model_job, codec_round_trip, rejection_reason, text_bytes) and constants (IRS_MARKET, BOOK_AS_OF)
 # it uses. The reference values are computed here from VeridianCollateral and the pricer directly.
@@ -12,7 +12,7 @@ using VeridianInstruments: present_value
 using VeridianResults: VeridianResults
 
 const EXPOSURE = W.production_model_code("collateral:exposure")
-const VM_CALL = W.production_model_code("collateral:vm_call")
+const VM_COLLATERAL_CALL = W.production_model_code("collateral:vm_collateral_call")
 const COLL_N = 20
 const COLL_SIZE = 5
 const COLL_JOB_AS_OF = "2026-12-15T00:00:00.000000Z"
@@ -55,7 +55,7 @@ function exposure_inputs(side::AbstractString, book_view::AbstractString; n::Int
     return inputs
 end
 
-"The inputs of collateral:vm_call for the demo side `side`, valued on `valuation_date`."
+"The inputs of collateral:vm_collateral_call for the demo side `side`, valued on `valuation_date`."
 function vm_inputs(side::AbstractString; n::Integer = COLL_N, valuation_date::AbstractString = "2026-12-15")
     inputs = netting_inputs(n)
     inputs["agreement"] = demo_bytes(side, "agreement.json")
@@ -80,7 +80,7 @@ function pv_prerequisites(n::Integer = COLL_N, size::Integer = COLL_SIZE)
     return out
 end
 
-"The exposure prerequisite of collateral:vm_call: the collateral:exposure result of `side`."
+"The exposure prerequisite of collateral:vm_collateral_call: the collateral:exposure result of `side`."
 function exposure_prerequisite(side::AbstractString, view::AbstractString)
     value = codec_round_trip(
         W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs(side, view), pv_prerequisites())
@@ -99,8 +99,8 @@ end
 
 @testset "the collateral models are registered" begin
     @test EXPOSURE in W.registered_models()
-    @test VM_CALL in W.registered_models()
-    @test EXPOSURE != VM_CALL
+    @test VM_COLLATERAL_CALL in W.registered_models()
+    @test EXPOSURE != VM_COLLATERAL_CALL
 end
 
 # (1) collateral:exposure -----------------------------------------------------------------
@@ -163,15 +163,15 @@ end
     @test reason !== nothing && occursin("other", reason)
 end
 
-# (2) collateral:vm_call ------------------------------------------------------------------
+# (2) collateral:vm_collateral_call ------------------------------------------------------------------
 
-@testset "the vm call equals margin_call directly: the post side delivers by the bank, the receive side by the counterparty (2)" begin
+@testset "the vm collateral call equals collateral_call directly: the post side delivers by the bank, the receive side by the counterparty (2)" begin
     for (side, view, payer) in (("post", "as_priced", "bank"), ("receive", "mirror", "counterparty"))
         i = VeridianCollateral.demo_inputs(Symbol(side); n = COLL_N)
         pvs = priced_pvs(COLL_N)
         view == "mirror" && (pvs = Dict(id => -v for (id, v) in pvs))
         e = VeridianCollateral.netting_set_exposure(pvs, i.membership, i.trade_references, i.netting_set_ref, i.counterparty, i.known_netting_sets)
-        ref = VeridianCollateral.margin_call(
+        ref = VeridianCollateral.collateral_call(
             e.exposure, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
             i.prices, i.fx_rates, i.valuation_date;
             agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
@@ -181,7 +181,7 @@ end
         )
         expected = VeridianCollateral.result_record(ref)
         out = codec_round_trip(
-            W.collateral_vm_call(coll_job(VM_CALL), vm_inputs(side), exposure_prerequisite(side, view))
+            W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs(side), exposure_prerequisite(side, view))
         )
         @test out.outcome == "delivery" && expected.outcome == "delivery"
         @test out.payer == payer == String(ref.payer)
@@ -194,11 +194,11 @@ end
     pre = exposure_prerequisite("post", "as_priced")
     inputs = vm_inputs("post")
     inputs["csa_terms"] = changed_terms("post", "minimum_transfer_amount" => nothing)
-    out = codec_round_trip(W.collateral_vm_call(coll_job(VM_CALL), inputs, pre))
+    out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), inputs, pre))
     @test out.outcome == "rejected"
     @test any(r -> r.reason == "missing_term" && r.item == "minimum_transfer_amount", out.rejections)
     @test !haskey(out, :amount)
-    ok = codec_round_trip(W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), pre))
+    ok = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), pre))
     @test ok.outcome == "delivery"   # negative control
 end
 
@@ -206,7 +206,7 @@ end
     pre = exposure_prerequisite("post", "as_priced")
     inputs = vm_inputs("post")
     inputs["csa_terms"] = changed_terms("post", "valuation_calendar" => "NOWHERE")
-    out = codec_round_trip(W.collateral_vm_call(coll_job(VM_CALL), inputs, pre))
+    out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), inputs, pre))
     @test out.outcome == "rejected"
     @test any(r -> r.reason == "missing_input" && r.item == "valuation_calendar", out.rejections)
     @test VeridianCollateral.calendar_named("US_GOV")(Date(2026, 12, 25)) == false
@@ -220,17 +220,17 @@ end
     inputs["csa_terms"] = text_bytes(
         replace(String(copy(inputs["csa_terms"])), "\"minimum_transfer_amount\": \"500000.00\"" => "\"minimum_transfer_amount\": 500000")
     )
-    reason = rejection_reason(() -> W.collateral_vm_call(coll_job(VM_CALL), inputs, pre))
+    reason = rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), inputs, pre))
     @test reason !== nothing && occursin("csa_terms.minimum_transfer_amount", reason)
-    @test rejection_reason(() -> W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), pre)) === nothing
+    @test rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), pre)) === nothing
 end
 
 @testset "valuation_date must equal the date of the job's as_of (2)" begin
     pre = exposure_prerequisite("post", "as_priced")
     early = vm_inputs("post"; valuation_date = "2026-12-14")
-    reason = rejection_reason(() -> W.collateral_vm_call(coll_job(VM_CALL), early, pre))
+    reason = rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), early, pre))
     @test reason !== nothing && occursin("valuation_date", reason)
-    @test rejection_reason(() -> W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), pre)) === nothing
+    @test rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), pre)) === nothing
 end
 
 @testset "a missing exposure is a stored rejection naming it; a wrong prerequisite is a Rejection (2)" begin
@@ -241,10 +241,10 @@ end
             W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs("post", "as_priced"), partial)
         )
     )
-    out = codec_round_trip(W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), missing_pvs))
+    out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), missing_pvs))
     @test out.outcome == "rejected"
     @test any(r -> r.reason == "missing_input" && r.item == "netting_set_exposure", out.rejections)
-    @test rejection_reason(() -> W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), pv_prerequisites())) !== nothing
+    @test rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), pv_prerequisites())) !== nothing
 end
 
 # (3) the codec, (4) rerun determinism -------------------------------------------------------
@@ -255,8 +255,8 @@ end
     delete!(partial, "chunk_0")
     missing = codec_round_trip(W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs("post", "as_priced"), partial))
     @test haskey(missing, :missing_present_values)
-    call = W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("post"), exposure_prerequisite("post", "as_priced"))
-    for value in (exposure, missing, call)
+    collateral_call = W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), exposure_prerequisite("post", "as_priced"))
+    for value in (exposure, missing, collateral_call)
         io = IOBuffer()
         VeridianResults.write_result(io, value)
         back = VeridianResults.read_result(take!(io))
@@ -271,8 +271,8 @@ end
         b = W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs("receive", "mirror"), pv_prerequisites())
         @test result_id(a) == result_id(b)
         p = exposure_prerequisite("receive", "mirror")
-        c = W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("receive"), p)
-        d = W.collateral_vm_call(coll_job(VM_CALL), vm_inputs("receive"), exposure_prerequisite("receive", "mirror"))
+        c = W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("receive"), p)
+        d = W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("receive"), exposure_prerequisite("receive", "mirror"))
         @test result_id(c) == result_id(d)
     end
 end

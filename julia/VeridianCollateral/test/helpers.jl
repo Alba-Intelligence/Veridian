@@ -115,7 +115,7 @@ const MAT_IG = Date(2031, 12, 15)        # 5 y, the IG band has no upper end
 const US_GOV_HOLIDAYS = Set([Date(2026, 12, 25), Date(2027, 1, 1)])
 us_gov_business_day(d::Date)::Bool = dayofweek(d) <= 5 && !(d in US_GOV_HOLIDAYS)
 
-# The identities of the demo agreement, passed to margin_call (ASSUMED values).
+# The identities of the demo agreement, passed to collateral_call (ASSUMED values).
 const AGREEMENT_REF = "CSA-CP1-NS1"
 const NETTING_SET_REF = "NS-1"
 const COUNTERPARTY = "CP-1"
@@ -129,16 +129,16 @@ demo_trade_refs() = [TradeReferences(trade_id = "T-1", counterparty_ref = COUNTE
 # An empty posted inventory (a present version with no holdings: a real zero).
 const EMPTY_POSTED = CollateralInventory(holdings = CollateralHolding[])
 
-# margin_call with the demo identities and calendar; any keyword replaces one of them.
+# collateral_call with the demo identities and calendar; any keyword replaces one of them.
 # inventory_held is positional; inventory_posted defaults to an empty version, and
 # nothing passed for either models an absent version.
-function call_margin(
+function collateral_call_margin(
         exposure, terms, schedule, membership, inventory_held, prices, fx, valuation_date::Date;
         inventory_posted = EMPTY_POSTED,
         business_day = us_gov_business_day, trade_references = demo_trade_refs(),
         netting_set_ref = NETTING_SET_REF, counterparty = COUNTERPARTY, known_netting_sets = KNOWN_NETTING_SETS
     )
-    return margin_call(
+    return collateral_call(
         exposure, terms, schedule, membership, inventory_held, inventory_posted, prices, fx, valuation_date;
         agreement_ref = AGREEMENT_REF, known_at = KNOWN_AT, recorded_at = RECORDED_AT,
         business_day = business_day, trade_references = trade_references,

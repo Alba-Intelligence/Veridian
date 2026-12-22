@@ -61,7 +61,7 @@ in {
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
-    
+      
     # The Julia worker the :julia tests launch (same offline instantiation as
     # veridian-julia-test). Offline: a package missing from the depot is an
     # error, never a download (downloads need the user's approval).
@@ -126,7 +126,7 @@ in {
     cd "$DEVENV_ROOT/julia/VeridianReport"
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     nice -n 10 julia --project=test test/runtests.jl
-      
+    
     # The committed example deliverables must be what the demonstration produces now.
     cd "$DEVENV_ROOT"
     example_tmp="$(mktemp -d)"
@@ -137,7 +137,7 @@ in {
         exit 1
       }
     done
-    # The margin call statements of the demonstration book (TASK J9).
+    # The collateral call statements of the demonstration book (TASK J9).
     veridian-demo-vm 1000 "$example_tmp/vm-demo-statement.md" >&2
     cmp "$example_tmp/vm-demo-statement.md" "docs/examples/vm-demo-statement.md" || {
       echo "docs/examples/vm-demo-statement.md is stale: run veridian-demo-vm 1000 docs/examples/vm-demo-statement.md" >&2
@@ -169,7 +169,7 @@ in {
     julia --project=julia/VeridianReport/test julia/VeridianReport/bin/demo.jl "$@"
   '';
 
-  # The margin call statements of the demonstration book, both sides (TASK J9, S-14 and S-15):
+  # The collateral call statements of the demonstration book, both sides (TASK J9, S-14 and S-15):
   # `veridian-demo-vm [n_positions] [output.md]`; prints the document when no file is given.
   scripts.veridian-demo-vm.exec = ''
     set -eu
@@ -448,7 +448,7 @@ in {
     for setting in fsync synchronous_commit full_page_writes; do
       psql -qX -d postgres -c "ALTER SYSTEM SET $setting = on"
     done
-      
+    
     psql -qX -d postgres -c 'SELECT pg_reload_conf()' > /dev/null
     ${freshDb}
     mix run bench/calc_store_bench_durable.exs

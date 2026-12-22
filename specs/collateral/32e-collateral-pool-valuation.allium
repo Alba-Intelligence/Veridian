@@ -10,7 +10,7 @@
 --   real CSA text decides; open question in 32).
 --   Part of 32b, split off by size (D-101); it uses only 32, so 32b and 32d
 --   use it without a circular use.
--- Excludes: the margin call (32b), the rejections (32d), the schedule and the
+-- Excludes: the collateral call (32b), the rejections (32d), the schedule and the
 --   inventories as data (32).
 -- Dependencies: 32. Used by 32b, 32d.
 --
@@ -53,7 +53,7 @@ use "./32-collateral-agreements.allium" as agr
 -- concentration group come from the one eligible collateral line covering
 -- it (32), never a default; eligible_line is absent when no line covers it.
 -- A security with no maturity date cannot be placed in a residual maturity
--- band, so it is not eligible: its eligible_line is absent and the call is
+-- band, so it is not eligible: its eligible_line is absent and the collateral call is
 -- rejected as ineligible_asset (D-142, G-41). price is per 100 face, absent
 -- for cash. FX haircut 0 in the base currency.
 -- Base currency: for a line in the pool's base currency the FX rate is NOT

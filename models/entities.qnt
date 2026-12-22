@@ -35,6 +35,8 @@
 // universe: REQS ReqId
 // universe: RELEASES ReleaseId
 // universe: USERS UserId
+// universe: COLLATERAL_CALLS CollateralCallId
+// universe: SETTLEMENTS CollateralSettlementId
 // (USERS and RELEASES are instance constants: each instance sets its own sets.)
 
 module entities {
@@ -46,6 +48,8 @@ module entities {
   type ReqId = int
   type ReleaseId = int
   type VersionId = int
+  type CollateralCallId = int
+  type CollateralSettlementId = int
   type WorkerId = str
   type UserId = str
 
@@ -65,6 +69,8 @@ module entities {
   pure val NO_ALLOC: AllocId = -1      // a host not yet placed in an allocation
   pure val NO_WORK_ITEM: WorkItemId = -1    // a host record that names no work item
   pure val NO_WORKER: WorkerId = ""
+  pure val NO_COLLATERAL_CALL: CollateralCallId = -1    // no collateral call (a settlement not yet instructed; a named negative id, D-121)
+  pure val NO_SETTLEMENT: CollateralSettlementId = -1    // an event that names no settlement
 
   // The dense universe of the ids 0 to count - 1. Every builder below is this.
   pure def idsOf(count: int): Set[int] = 0.to(lastOf(count))
@@ -77,6 +83,8 @@ module entities {
   pure def reqsOf(count: int): Set[ReqId] = idsOf(count)
   pure def releasesOf(count: int): Set[ReleaseId] = idsOf(count)
   pure def versionsOf(count: int): Set[VersionId] = idsOf(count)
+  pure def collateralCallsOf(count: int): Set[CollateralCallId] = idsOf(count)
+  pure def settlementsOf(count: int): Set[CollateralSettlementId] = idsOf(count)
 
   // String universe: literal lists.
   pure def workersOf: Set[WorkerId] = Set("w1", "w2")

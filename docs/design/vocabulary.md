@@ -66,34 +66,44 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | variation margin (VM) | finance | Collateral that covers the current mark-to-market of a netting set. |
 | initial margin (IM) | finance | Collateral that covers potential future exposure over a close-out period. Later slice. |
 | independent amount | finance [?] | A fixed extra amount in a CSA, separate from VM. [? overlap with IM] |
-| **CSA threshold** | finance, legal | The exposure below which no collateral is called. Always write "CSA threshold", never bare "threshold" in specs. Spec 13's alert kind "threshold" is a different concept. |
+| **CSA threshold** | finance, legal | The exposure below which no collateral call is made. Always write "CSA threshold", never bare "threshold" in specs. Spec 13's alert kind "threshold" is a different concept. |
 | minimum transfer amount (MTA) | finance | The smallest transfer the agreement allows. ASSUMED 500,000 USD in the scenarios. Tested on the absolute value of the net difference D, before rounding, the same in both directions (D-140, Q-02, Q-03). |
 | **rounding unit** | finance [?] | The unit to which a delivery or return amount is rounded (also written CSA rounding in the CSA text [?]). Direction is a rule of 32b: delivery rounds up, return rounds down. Not the D-015 rounding of results (half-even). |
 | credit support amount | finance [?] | R in 32b: the signed collateral the agreement requires at a valuation date. R above 0: the counterparty must cover the bank (the bank should hold collateral). R below 0: the bank must cover the counterparty (the bank should post). R = max(0, E + IA_c - T_c) - max(0, -E + IA_b - T_b) (D-141). |
 | delivery amount | finance [?] | A transfer that builds up collateral in the direction R requires: D and R have the same sign. Made by the counterparty when both are positive, by the bank when both are negative. Rounded up. ASSUMED (D-141, PROPOSED). |
 | return amount | finance [?] | A transfer that gives collateral back: D and R do not have the same sign, or R = 0. Made by the bank when D is negative, by the counterparty when D is positive. Rounded down. ASSUMED (D-141, PROPOSED). |
-| **margin call** | finance, operations | A demand for a delivery or return amount on a valuation date, made by the counterparty or the bank (D-141). In 32b it is the computed amount only; Veridian sends no demand (D-139). Always write "margin call"; "call" alone is a function call. |
+| **collateral call** | finance, operations | A demand for a delivery or return amount on a valuation date, made by the counterparty or the bank (D-141). In 32b it is the computed amount only; Veridian sends no demand (D-139). Always write "collateral call"; "call" alone is a function call or a call option, so it never names the demand (D-145; formerly named "margin call"). In the lifecycle model (32c) it is the call as the collateral system reports it; Veridian's figure is the computed collateral call of 32b. |
 | **margin** | finance | Collateral exchanged under a CSA. Use only for collateral; spec 07 `walltime_drain_margin` is a time margin. |
 | **credit exposure** | finance | The amount lost if the counterparty defaults now, before collateral. Always qualify. Specs 19d and 22 use "risk exposure amount" for it. |
-| valuation date | finance | The date on which exposure and collateral are valued for a call. ASSUMED every USD business day in the scenarios. |
+| valuation date | finance | The date on which exposure and collateral are valued for a collateral call. ASSUMED every USD business day in the scenarios. |
 | eligible collateral | finance, legal | An asset the agreement accepts as collateral. |
 | eligible collateral schedule | finance, legal | The list of eligible assets with their haircuts. ASSUMED in the scenarios until the agreement is read. |
 | haircut | finance | The percentage cut from an asset's market value before it counts as collateral. ASSUMED by asset type in the scenarios. |
 | FX haircut | finance | An extra cut on cash not in the agreement's base currency. ASSUMED 8%, added to the asset haircut [?]. |
 | concentration limit | finance | A cap on the share of pool value one asset group may count. Excess counts zero and is listed. ASSUMED 25% for IG corporate bonds. |
 | pool value | finance, operations | The total value of a collateral pool after haircuts, rounded once at the total (scenarios section 4.1). |
-| collateral balance | finance, operations | The cash held under one agreement, in one currency. |
+| collateral balance | finance, operations | The cash held under one agreement, in one currency. Extended in 32c and 32b: signed, held positive and posted negative; base-currency cash has haircut 0. |
 | collateral inventory | operations | The assets of one side of an agreement, by asset (cash per currency, securities by face amount). An agreement has two: collateral held and collateral posted. |
 | collateral held | finance, operations | The collateral the bank has received from the counterparty under one agreement (series `collateral_inventory`). |
 | collateral posted | finance, operations | The collateral the bank has delivered to the counterparty, held by the counterparty (series `collateral_inventory_posted`, D-141). |
 | `collateral_inventory_posted` | operations | The input series of an agreement's posted collateral, and the item name of the rejection when its version is absent (`missing_input`). |
 | collateral position | finance | B in 32b: pool value of the collateral held minus pool value of the collateral posted. Signed. Both pools are valued by the same rules and the same schedule (ASSUMED, D-141). |
-| payer (`TransferPayer`) | finance, operations | The party that makes a margin call transfer: `counterparty` when D is above 0, `bank` when D is below 0. Absent when there is no call or a rejection (D-141). |
-| **collateral allocation** | finance, operations | The choice of which assets go to which margin call. Never the bare word "allocation" for collateral. Not built. |
-| **collateral settlement** | finance, operations | The confirmed transfer of collateral. Models use "settled" for protocol completion; collateral files write "collateral settlement". |
-| substitution | operations | Swapping one posted asset for another. Out of the first slice; the scenarios only check that the pool still covers the call. |
-| dispute | finance, operations | A disagreement over a margin call amount. |
-| **valuation agent** [?] | finance, legal | The party that computes the margin call. Use the full term. Spec group "valuation" (09, 17, 18) is a different thing. |
+| payer (`TransferPayer`) | finance, operations | The party that makes a collateral call transfer: `counterparty` when D is above 0, `bank` when D is below 0. Absent when there is no collateral call or a rejection (D-141). |
+| **collateral allocation** | finance, operations | The choice of which assets go to which collateral call. Never the bare word "allocation" for collateral. Not built. |
+| **collateral settlement** | finance, operations | The confirmed transfer of collateral. Models use "settled" for protocol completion; collateral files write "collateral settlement". In 32c, status `settled` means the transfer is confirmed, not protocol completion. |
+| substitution | operations | Swapping one posted asset for another. Out of the first slice; the scenarios only check that the pool still covers the collateral call. |
+| dispute | finance, operations | A disagreement over a collateral call amount. |
+| **collateral call reference** | operations | The collateral system's identifier of a collateral call. The key of its lifecycle record. Formerly "call reference" (D-145). |
+| issued, agreed, disputed, cancelled | collateral operations | The status of a collateral call: sent; accepted in full; contested in part or in full; withdrawn by the source. Veridian's own computed collateral call is never issued or agreed. |
+| **disputed amount**, **undisputed amount** | finance, operations | The contested part of a collateral call, and the rest, which still moves (D-140 Q-07, assumption). |
+| **agreed amount** | operations | The amount the parties accept for settlement: the full amount on agreement, the undisputed amount on a dispute, the resolved amount after a dispute is resolved. |
+| pending, failed, re-instructed | settlement operations | The status of a collateral settlement: instructed and awaiting confirmation; reported as failed; instructed again after a failure. |
+| **confirmation reference** | operations | The source's identifier of one settlement confirmation. The idempotency key of that confirmation. |
+| **parked confirmation** | operations | A confirmation received before its instruction, held until the instruction arrives. |
+| **derived balance** | operations | The opening balance plus the signed sum of settled collateral settlements up to a date. Veridian's figure, compared with the reported collateral balance. |
+| **balance break** | operations | A reconciliation break (spec 16, kind `value_mismatch`) between the reported and the derived collateral balance. Not a separate entity. |
+| **lifecycle exception** | operations | A recorded lifecycle event that no rule can apply, for example a duplicate open collateral call, an event for a terminal collateral call, a conflicting settlement event, or an amount above the agreed amount. Recorded, never dropped. |
+| **valuation agent** [?] | finance, legal | The party that computes the collateral call. Use the full term. Spec group "valuation" (09, 17, 18) is a different thing. |
 | SA-CCR | regulatory | Standardised approach for counterparty credit risk. Later slice. |
 | CVA | regulatory | Credit valuation adjustment risk capital. Later slice. |
 | bank | finance, legal | The party whose side Veridian takes in an agreement. The other party is the counterparty. |
@@ -109,11 +119,11 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | pool value before the limit | finance | The exact sum of the assets' values after haircut, before the concentration limit and before rounding. |
 | concentration excess | finance | A concentration group's value above its cap. It counts zero and is listed. |
 | difference | finance | D = R - B (credit support amount minus collateral position, D-141). Positive: collateral moves to the bank, paid by the counterparty. Negative: collateral moves to the counterparty, paid by the bank. The absolute value of D is compared with the minimum transfer amount, before rounding. |
-| no call | finance, operations | No amount is due: the absolute value of D is below the minimum transfer amount, D = 0, or an amount that rounds to 0. Never a margin call of 0. |
+| no collateral call | finance, operations | No amount is due: the absolute value of D is below the minimum transfer amount, D = 0, or an amount that rounds to 0. Never a collateral call of 0. |
 | rejection item | operations | The reason and the named item (term, asset, security, currency pair and date) behind a rejection. |
 | collateral form | finance | How a line's market value is read: `cash` (the cash amount) or `security` (face x price / 100). Stated by each holding and by each eligible collateral line; never taken as cash by default. |
 | invalid term | operations | A term that is present but unusable: a rounding unit not above 0, a negative MTA, CSA threshold or independent amount, or a currency with no known minor unit. Rejected by name, never replaced by a default. |
-| excluded trade | operations | A trade left out of a netting set calculation, with every reason that applies (a set of reasons, one row per trade). Listed on the run and on the margin call result. Never put in a default netting set. |
+| excluded trade | operations | A trade left out of a netting set calculation, with every reason that applies (a set of reasons, one row per trade). Listed on the run and on the collateral call result. Never put in a default netting set. |
 | `no_netting_set` | operations | Exclusion reason: the trade's netting set reference is absent. |
 | `unresolved_netting_set` | operations | Exclusion reason: the netting set reference names no netting set at the as-of date. Also an unresolved reference break. |
 | `counterparty_disagreement` | operations | Exclusion reason: the trade's counterparty is not the netting set's counterparty. |
@@ -123,10 +133,10 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | netting set membership | finance, legal | The trades a netting set nets, by source trade id (16). |
 | trade references | operations | The references a trade carries besides its book and security: trade id, counterparty key, netting set reference (16). |
 | asset class | finance [?] | The kind of asset an eligible collateral line covers. Used in 32 but not defined there; the example kinds are in collateral-scenarios.md A-16. |
-| base currency | finance, legal | The currency of an agreement's calls and of every value in them (A-02). |
+| base currency | finance, legal | The currency of an agreement's collateral calls and of every value in them (A-02). |
 | exposure node | operations | The calculation node that holds the netting set exposure (E in 32b): the sum of the present values of the netting set's included trades, from the bank's side. With no included trade the exposure is 0 (an empty set is a real zero). Absent only when a member's present value is missing. |
-| rejected | operations | The outcome of a margin call check that could not be computed because an input is missing or unusable. The check names the item and issues nothing. |
-| `bank_would_post` | finance | RETIRED by D-141 (the bank may post). It was a rejection reason for a margin call the bank would have had to pay. |
+| rejected | operations | The outcome of a collateral call check that could not be computed because an input is missing or unusable. The check names the item and issues nothing. |
+| `bank_would_post` | finance | RETIRED by D-141 (the bank may post). It was a rejection reason for a collateral call the bank would have had to pay. |
 | missing input | operations | An input that is not a CSA term and is absent: the netting set membership version, the held or posted collateral inventory version, or the netting set exposure. (A security with no maturity date is not a missing input: it is an ineligible asset, D-142.) |
 | `missing_term` | operations | Rejection reason: a required CSA term, the terms version, the schedule version, the schedule's FX haircut, a security line's lower maturity bound or a concentration limit is absent. Never defaulted. |
 | `invalid_term` | operations | Rejection reason: a term is present but unusable: a rounding unit not above 0, a negative MTA, CSA threshold or independent amount, or a currency with no known minor unit (sub-reason `unknown_currency`). Named by the term. |
@@ -236,7 +246,7 @@ are those of control frameworks.
 | **stale** | An impact run invalidated because another release activated after it started. |
 | **cleared / trulyCleared** | No run needed or run signed off / and still based on the active release. |
 | sign-off (**signer**, **acceptor**, **approver**, **reviewer**) | The approving act by someone other than the author. The four names are used for the same control in different files. |
-| supersede, retire, replace | An older release, run or scheduled version is replaced by a newer one. |
+| supersede, retire, replace | An older release, run or scheduled version is replaced by a newer one. For a collateral call (32c), superseded is Veridian's record of a collateral call replaced by a newer reported collateral call for the same agreement, payer and valuation date; operations may say "replaced collateral call". Not cancelled. |
 
 ### Records and traceability
 
