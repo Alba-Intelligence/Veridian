@@ -2,7 +2,22 @@ import Config
 
 config :veridian,
   ecto_repos: [Veridian.Repo],
-  ash_domains: [Veridian.Store]
+  ash_domains: [Veridian.Store, Veridian.Collateral, Veridian.Reconciliation]
+
+# Permissions (D-146 G-Q5; spec 04 is not built), as data/permitted(actor, permission,
+# scope): for each permission, for each scope (for "collateral.lifecycle.record", the
+# agreement's counterparty_ref), the source adapter ids allowed to exercise it:
+#   %{"collateral.lifecycle.record" => %{"COUNTERPARTY-X" => ["adapter-id"]}}
+# Deny by default: a permission, scope or adapter not listed is refused. Read by
+# Veridian.Collateral.Intake.
+config :veridian, :permissions, %{}
+
+# The terms of each collateral agreement that the lifecycle intake needs until spec 32
+# agreements are stored (Veridian.Collateral.Intake): the counterparty_ref (the scope
+# of the permission), the opening balance (a decimal string, base currency, at most 4
+# decimals) and the reference of the owner of the agreement's balance breaks (D-144
+# G-2). An agreement not listed is refused; malformed terms are an error.
+config :veridian, :collateral_agreements, %{}
 
 # Counts unicode codepoints, as SQL data layers do (Ash's recommended setting).
 config :ash, default_string_length_count: :codepoints

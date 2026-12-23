@@ -32,15 +32,25 @@ defmodule ObligationCoverageTest do
 
   # Runs the gate with a test dir holding `tag_lines` (in one file) and a waiver file
   # holding `waiver_lines`. Returns {output, exit_code}.
-  defp scenario(tag_lines, waiver_lines) do
-    dir = Path.join(System.tmp_dir!(), "obligation_coverage_#{System.os_time()}_#{System.unique_integer([:positive])}")
+  # `other_specs` are the other specs whose tags and waivers share the test dir and the
+  # waiver file (passed after the waiver file).
+  defp scenario(tag_lines, waiver_lines, other_specs \\ []) do
+    dir = scratch_dir()
     tests = Path.join(dir, "test")
     File.mkdir_p!(tests)
     File.write!(Path.join(tests, "fixture_test.exs"), Enum.join(["defmodule FixtureTest do" | tag_lines] ++ ["end"], "\n"))
     waivers = Path.join(dir, "waivers.txt")
     File.write!(waivers, Enum.join(waiver_lines, "\n") <> "\n")
-    System.cmd("elixir", [@script, @spec_path, tests, waivers], stderr_to_stdout: true)
+    System.cmd("elixir", [@script, @spec_path, tests, waivers | other_specs], stderr_to_stdout: true)
   end
+
+  defp scratch_dir,
+    do: Path.join(System.tmp_dir!(), "obligation_coverage_#{System.os_time()}_#{System.unique_integer([:positive])}")
+
+  # Another spec for the scoping scenarios: a real spec whose obligations are disjoint
+  # from the fixture's, and one of its obligation ids.
+  @other_spec Path.join(@root, "specs/collateral/32c-collateral-call-lifecycle.allium")
+  @other_id "rule-success.RecordCollateralCallIssued"
 
   test "every obligation tagged, no waivers: passes and counts them" do
     {msg, code} = scenario(tag_lines(@ids), [])
@@ -91,5 +101,48 @@ defmodule ObligationCoverageTest do
     {msg, code} = scenario(tag_lines(@ids -- ["rule-success.OpenOrder"]), ["rule-success.OpenOrder | NOT TESTED | "])
     assert code != 0
     assert msg =~ "expected `<id> | <class> | <reason>`", msg
+  end
+
+  # Scoping: several specs share the test dir and the waiver file.
+
+  test "a tag and a waiver of another spec named after the waiver file are left to that spec's run" do
+    {msg, code} =
+      scenario(tag_lines(@ids) ++ ["    # obligation: #{@other_id}"], ["rule-failure.RecordCollateralCallIssued.1 | NOT TESTED | fixture"], [@other_spec])
+
+    assert code == 0, msg
+    assert msg =~ "14 covered, 0 waived, 14 obligations", msg
+  end
+
+  test "negative control: the same tag and waiver without naming the other spec are unknown obligations" do
+    {msg, code} =
+      scenario(tag_lines(@ids) ++ ["    # obligation: #{@other_id}"], ["rule-failure.RecordCollateralCallIssued.1 | NOT TESTED | fixture"])
+
+    assert code != 0
+    assert msg =~ "test tag names unknown obligation #{@other_id}", msg
+    assert msg =~ "waiver names unknown obligation rule-failure.RecordCollateralCallIssued.1", msg
+  end
+
+  test "negative control: a tag of another spec covers nothing in this spec" do
+    {msg, code} =
+      scenario(tag_lines(List.delete(@ids, "rule-success.PayOrder")) ++ ["    # obligation: #{@other_id}"], [], [@other_spec])
+
+    assert code != 0
+    assert msg =~ "obligation rule-success.PayOrder has neither a test tag nor a waiver", msg
+  end
+
+  test "an id that is an obligation of this spec and of another fails as ambiguous" do
+    dir = scratch_dir()
+    File.mkdir_p!(dir)
+    copy = Path.join(dir, "order_copy.allium")
+    File.cp!(@spec_path, copy)
+    {msg, code} = scenario(tag_lines(@ids), [], [copy])
+    assert code != 0
+    assert msg =~ "obligation rule-success.OpenOrder is in more than one spec", msg
+  end
+
+  test "another spec that does not exist fails" do
+    {msg, code} = scenario(tag_lines(@ids), [], [Path.join(@root, "specs/no_such_spec.allium")])
+    assert code != 0
+    assert msg =~ "other spec not found", msg
   end
 end

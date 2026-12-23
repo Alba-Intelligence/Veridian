@@ -1,7 +1,7 @@
 # Obligation coverage gate: every test obligation of an Allium spec (`allium plan`)
 # must be covered by a test tag or waived, and no tag or waiver may name an
 # obligation the spec does not have.
-#   elixir tools/obligation_coverage.exs <spec.allium> <test_dir> <waiver_file>
+#   elixir tools/obligation_coverage.exs <spec.allium> <test_dir> <waiver_file> [<other.allium> ...]
 # A test marks the obligation it checks with a comment line `# obligation: <id>`
 # in any .exs file under <test_dir>. The waiver file has one line per waived id:
 #   <id> | <class> | <reason>
@@ -9,6 +9,12 @@
 # be tagged (a stale waiver). Exit 0 with a one-line summary when the set is
 # complete; exit 1 naming each problem otherwise; exit 2 on bad arguments.
 # Needs `allium` on PATH (reads `allium plan --format tsv`, whose first column is the id).
+#
+# Several specs may share the test dir and the waiver file: the other specs checked by
+# the gate are named after the waiver file. A tag or waiver naming an obligation of an
+# other spec is left to that spec's run (it covers nothing here); one naming an
+# obligation of no spec given is unknown, as before. An id that is an obligation of
+# this spec and of an other one is a problem (a tag could not say which it covers).
 
 defmodule ObligationCoverage do
   @classes ["NOT IMPLEMENTED", "UNREACHABLE", "NOT TESTED"]
@@ -16,8 +22,8 @@ defmodule ObligationCoverage do
 
   def main(argv) do
     case argv do
-      [spec, test_dir, waivers] ->
-        case run(spec, test_dir, waivers) do
+      [spec, test_dir, waivers | other_specs] ->
+        case run(spec, test_dir, waivers, other_specs) do
           {:ok, summary} ->
             IO.puts(summary)
 
@@ -28,19 +34,53 @@ defmodule ObligationCoverage do
         end
 
       _ ->
-        IO.puts(:stderr, "usage: elixir tools/obligation_coverage.exs <spec.allium> <test_dir> <waiver_file>")
+        IO.puts(
+          :stderr,
+          "usage: elixir tools/obligation_coverage.exs <spec.allium> <test_dir> <waiver_file> [<other.allium> ...]"
+        )
+
         System.halt(2)
     end
   end
 
-  def run(spec, test_dir, waivers) do
+  def run(spec, test_dir, waivers, other_specs \\ []) do
     with :ok <- exists(spec, :file, "spec"),
          :ok <- exists(test_dir, :dir, "test directory"),
+         :ok <- all_ok(Enum.map(other_specs, &exists(&1, :file, "other spec"))),
          {:ok, ids} <- spec_ids(spec),
+         {:ok, other_ids} <- other_ids(spec, ids, other_specs),
          {:ok, waiver_list} <- read_waivers(waivers) do
-      check(ids, read_tags(test_dir), waiver_list)
+      tags = Map.drop(read_tags(test_dir), MapSet.to_list(other_ids))
+      waiver_list = Enum.reject(waiver_list, &MapSet.member?(other_ids, &1.id))
+      check(ids, tags, waiver_list)
     end
   end
+
+  defp all_ok(results) do
+    case for({:error, problems} <- results, problem <- problems, do: problem) do
+      [] -> :ok
+      problems -> {:error, problems}
+    end
+  end
+
+  # The obligation ids of the other specs; an id shared with this spec is a problem.
+  defp other_ids(spec, ids, other_specs) do
+    results = Enum.map(other_specs, fn other -> {other, spec_ids(other)} end)
+
+    with :ok <- all_ok(Enum.map(results, fn {_other, result} -> ok_only(result) end)) do
+      shared =
+        for {other, {:ok, other_set}} <- results,
+            id <- Enum.sort(MapSet.to_list(MapSet.intersection(ids, other_set))),
+            do: "obligation #{id} is in more than one spec (#{spec} and #{other}); a tag cannot say which it covers"
+
+      if shared == [],
+        do: {:ok, Enum.reduce(results, MapSet.new(), fn {_, {:ok, set}}, acc -> MapSet.union(acc, set) end)},
+        else: {:error, shared}
+    end
+  end
+
+  defp ok_only({:ok, _}), do: :ok
+  defp ok_only(error), do: error
 
   defp exists(path, :file, what) do
     if File.regular?(path), do: :ok, else: {:error, ["#{what} not found: #{path}"]}

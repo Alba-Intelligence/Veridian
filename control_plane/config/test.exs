@@ -21,6 +21,36 @@ config :veridian, max_attempts: 2
 
 config :logger, level: :warning
 
+# The collateral lifecycle tests (intake and store replay) record as these source adapters,
+# for these agreements (config.exs: deny by default, agreements listed). The test adapter
+# may record for the counterparties of agreements A and B, the other adapter for C only
+# (Veridian.Collateral.IntakePermissionTest).
+config :veridian, :permissions, %{
+  "collateral.lifecycle.record" => %{
+    "COUNTERPARTY-A" => ["collateral-system-test"],
+    "COUNTERPARTY-B" => ["collateral-system-test"],
+    "COUNTERPARTY-C" => ["collateral-system-other"]
+  }
+}
+
+config :veridian, :collateral_agreements, %{
+  "AGREEMENT-A" => %{
+    counterparty_ref: "COUNTERPARTY-A",
+    opening_balance: "0.0000",
+    balance_owner_ref: "collateral-operations-test"
+  },
+  "AGREEMENT-B" => %{
+    counterparty_ref: "COUNTERPARTY-B",
+    opening_balance: "0.0000",
+    balance_owner_ref: "collateral-operations-test"
+  },
+  "AGREEMENT-C" => %{
+    counterparty_ref: "COUNTERPARTY-C",
+    opening_balance: "0.0000",
+    balance_owner_ref: "collateral-operations-test"
+  }
+}
+
 # Oban in manual testing mode: no queue runs; tests use Oban.Testing.perform_job/3.
 config :veridian, Oban, testing: :manual
 

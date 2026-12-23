@@ -1,8 +1,13 @@
 # Waived obligations of specs/calculation/02b-calculation-node-execution.allium,
-# read by tools/obligation_coverage.exs. One per line: <id> | <class> | <reason>.
+# specs/collateral/32c-collateral-call-lifecycle.allium and
+# specs/collateral/32c-b-collateral-call-settlement.allium, read by
+# tools/obligation_coverage.exs (one run per spec; each run leaves the other specs' ids
+# to their own run). One per line: <id> | <class> | <reason>.
 # Classes: NOT IMPLEMENTED (the code lacks it), UNREACHABLE (no public API path
 # reaches it), NOT TESTED (no test yet; the code exists or is out of scope).
 # A waived id must have no test tag (a tagged id is covered, not waived).
+
+# Spec 02b.
 rule-entity-creation.ComputationSucceeds.1 | NOT IMPLEMENTED | the ResultPayload record is not created by the code (the node fields completed_at and computed_by are built)
 rule-failure.CancelRequest.2 | NOT IMPLEMENTED | the calc.cancel permission is not in the code
 rule-failure.ComputationRunReported.1 | UNREACHABLE | the dispatcher drops a reported work item at commit, so no public API path reaches it
@@ -13,3 +18,86 @@ invariant.CalculationNodeInputsShareDataClass | NOT IMPLEMENTED | data-class inv
 invariant.WhatifNeverLeaks | NOT IMPLEMENTED | data-class invariant: calculation nodes carry no data class in the code
 invariant.ProductionUsesReviewedModels | NOT IMPLEMENTED | production-model invariant: no released_for_production check in the code
 surface-actor.WorkerProtocol | NOT TESTED | no ComputeWorker identity in lib/veridian/worker
+
+# Spec 32c (collateral call lifecycle). "Partial" means a test reaches the behaviour but
+# asserts only the fields named, so it is not counted as coverage.
+entity-fields.CollateralCall | NOT TESTED | no test checks every declared field and its type; collateral_schema_test.exs checks the enum values and constraints only
+entity-fields.LifecycleException | NOT TESTED | no test checks every declared field and its type; collateral_schema_test.exs checks the kind values and constraints only
+entity-optional.CollateralCall.agreed_amount | NOT TESTED | partial: lifecycle_test.exs sees nil (issued) and a value (agreed) in separate tests; no test is about the field accepting both
+entity-optional.CollateralCall.disputed_amount | NOT TESTED | partial: lifecycle_test.exs sees nil (issued) and a value (disputed) in separate tests; no test is about the field accepting both
+entity-optional.CollateralCall.check_result | NOT TESTED | partial: intake_test.exs sets the check fields by link_computed_result; no test asserts them null before the link
+entity-optional.CollateralCall.check_difference | NOT TESTED | partial: intake_test.exs sets check_difference by link_computed_result; no test asserts it null before the link
+when-presence.CollateralCall.agreed_amount | NOT TESTED | partial: collateral_schema_test.exs refuses an agreed amount on an issued row and an agreed row without one; settled, cancelled and superseded rows are not checked
+when-presence.CollateralCall.disputed_amount | NOT TESTED | no test checks disputed_amount against every status (an issued then agreed collateral call is not checked)
+transition-rejected.CollateralCall.status | NOT TESTED | partial: the exception tests refuse some undeclared moves (agreed to disputed, agreed to cancelled); no test enumerates every undeclared transition
+transition-terminal.CollateralCall.status | NOT TESTED | no test applies every event to each terminal status (settled, cancelled, superseded)
+invariant.OneOpenCollateralCallPerKey | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.CollateralCallSettledExactly | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.SupersededLeavesNoTransfer | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.UndisputedAmountMoves | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.ExceptionsNamed | NOT TESTED | the exception_named check constraint exists (collateral_schema_test.exs) but no test shows the database refusing an empty event, reference or reason
+invariant.StatusTransitionsAllowed | NOT TESTED | definitional in the spec; collateral_schema_test.exs checks that the status columns take exactly the spec's values, not that each change follows a transitions edge; the model checks statusTransitionsAllowed and the trace replays compare the code with the model after every step
+rule-success.RecordCollateralCallIssued | NOT IMPLEMENTED | the code does not set check_result, check_difference or payer_differs at issue: they are set only by link_computed_result after the collateral call is issued (design note G-Q4: no LinkComputedResult rule in the spec, the late-link order is open)
+rule-entity-creation.RecordCollateralCallIssued.1 | NOT IMPLEMENTED | the code does not set check_result, check_difference or payer_differs at issue (only link_computed_result does, after issue; design note G-Q4); lifecycle_test.exs asserts status, amount, recorded_at and the empty amounts only
+rule-entity-creation.RecordDuplicateOpenCollateralCall.1 | NOT IMPLEMENTED | the code does not set check_result, check_difference or payer_differs at issue (only link_computed_result does, after issue; design note G-Q4); lifecycle_test.exs asserts the new collateral call is issued only
+rule-entity-creation.RecordDuplicateOpenCollateralCall.2 | NOT TESTED | partial: lifecycle_test.exs asserts event, reference, kind and a non-empty reason; not the reason text or recorded_at
+rule-entity-creation.RecordIssuedException.1 | NOT TESTED | partial: lifecycle_test.exs asserts kind and both reason texts; not event, reference or recorded_at
+rule-entity-creation.RecordAgreedException.1 | NOT TESTED | partial: lifecycle_test.exs asserts kind and reference; not event, reason or recorded_at
+rule-entity-creation.RecordDisputedException.1 | NOT TESTED | partial: lifecycle_test.exs asserts the kind only
+rule-entity-creation.RecordDisputeResolvedException.1 | NOT TESTED | partial: lifecycle_test.exs asserts the kind only
+rule-entity-creation.RecordCollateralCallCancelledException.1 | NOT TESTED | partial: lifecycle_test.exs asserts the kind only
+rule-failure.RecordDuplicateOpenCollateralCall.1 | NOT TESTED | no test sends a known collateral call reference while the supersede is blocked
+rule-failure.RecordDuplicateOpenCollateralCall.2 | NOT TESTED | no test sends an amount not above zero while the supersede is blocked
+rule-failure.SupersedeIssuedCollateralCall.1 | NOT TESTED | the core supersedes inside the issued event (Lifecycle); the supersede rules differ only by the status they read and no test isolates this clause
+rule-failure.SupersedeDisputedCollateralCall.1 | NOT TESTED | the core supersedes inside the issued event (Lifecycle); the supersede rules differ only by the status they read and no test isolates this clause
+rule-failure.RecordCollateralCallAgreed.2 | UNREACHABLE | the rule's let already selects status issued, so this requires cannot fail while requires 1 holds
+rule-failure.RecordCollateralCallDisputed.3 | UNREACHABLE | the rule's let already selects status issued, so this requires cannot fail while requires 1 holds
+rule-failure.RecordDisputeResolved.4 | UNREACHABLE | the rule's let already selects status disputed, so this requires cannot fail while requires 1 holds
+rule-failure.RecordDisputeResolvedSettled.4 | UNREACHABLE | the rule's let already selects status disputed, so this requires cannot fail while requires 1 holds
+rule-failure.RecordDisputeResolvedSettled.1 | NOT TESTED | the test of a resolution of an issued collateral call also fails requires 3, so it does not isolate this clause
+surface-actor.CollateralCallSettlementWatch | NOT IMPLEMENTED | no CollateralCallSettlementChecked entry exists: the settle check runs inside the settlement events (AgreementState.settle_if_done)
+surface-provides.CollateralCallSettlementWatch | NOT IMPLEMENTED | no CollateralCallSettlementChecked entry exists: the settle check runs inside the settlement events (AgreementState.settle_if_done)
+surface-actor.CollateralCallIntake | NOT TESTED | the surface's actor is ingest/SourceAdapter and the code has no source adapter identity (a source is a configured string); intake_permission_test.exs refuses a source not permitted for the agreement's counterparty, which is the permission of the surface comment, not the actor
+surface-provides.CollateralCallIntake | NOT TESTED | Intake has one function per provided event, but no test is about the surface offering them (the surface has no when conditions)
+
+# Spec 32c-b (collateral call settlement). "Partial" as for 32c.
+entity-fields.CollateralSettlement | NOT TESTED | no test checks every declared field and its type; collateral_schema_test.exs checks the enum values and constraints only
+entity-fields.ParkedConfirmation | NOT TESTED | no test checks every declared field and its type
+entity-fields.BalanceContribution | NOT TESTED | no test checks every declared field and its type
+entity-fields.LifecycleEventReceipt | NOT TESTED | partial: intake_test.exs asserts event kind, outcome, source, agreement, received_at and payload of one receipt; not every field and type
+entity-fields.CollateralBalanceVersion | NOT TESTED | no test checks every declared field and its type
+entity-optional.CollateralSettlement.confirmation_ref | NOT TESTED | partial: settlement_lifecycle_test.exs sees nil (pending) and a value (settled) in separate tests; no test is about the field accepting both
+entity-optional.CollateralSettlement.settled_on | NOT TESTED | partial: settlement_lifecycle_test.exs sees nil (pending) and a value (settled) in separate tests; no test is about the field accepting both
+entity-optional.LifecycleEventReceipt.settlement_ref | NOT TESTED | partial: intake_test.exs asserts it on confirmation receipts only, never nil on another event's receipt
+entity-optional.LifecycleEventReceipt.confirmation_ref | NOT TESTED | partial: intake_test.exs asserts it on confirmation receipts only, never nil on another event's receipt
+entity-optional.ParkedConfirmation.applied_at | NOT TESTED | partial: nil while parked and a time once applied are asserted in separate tests; no test is about the field accepting both
+when-presence.CollateralSettlement.confirmation_ref | NOT TESTED | partial: collateral_schema_test.exs refuses a settled row without it and settlement_lifecycle_test.exs sees it nil when pending; failed settlements are not checked
+when-presence.CollateralSettlement.settled_on | NOT TESTED | partial: settlement_lifecycle_test.exs sees it nil when pending and set when settled; failed settlements are not checked
+transition-rejected.CollateralSettlement.status | NOT TESTED | partial: the exception tests refuse some undeclared moves (settled to failed, pending re-instructed); no test enumerates every undeclared transition
+transition-terminal.CollateralSettlement.status | NOT TESTED | no test applies every event to a settled settlement
+invariant.NoTransferCountedTwice | NOT TESTED | partial: collateral_schema_test.exs shows the unique index refusing a second contribution; no test asserts that a contribution exists exactly while the settlement is settled
+invariant.SettledWithinAgreed | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.ConfirmationNeverLost | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.SettlementNeverReversed | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+invariant.BalanceIsSumOfSettled | NOT TESTED | definitional in the spec; no test asserts it on the code after every rule; the model checks it (collateral_call.qnt)
+invariant.BalanceBreakIffMismatch | NOT TESTED | no test asserts it on the code after every rule; the model checks it (collateral_call.qnt) and the trace replays compare the code with the model after every step
+rule-entity-creation.RecordSettlementInstructed.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts status, instruction count and the empty confirmation fields; not amount or collateral call
+rule-entity-creation.RecordSettlementInstructedException.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts event, reference and kind; not reason or recorded_at
+rule-entity-creation.RecordSettlementConfirmed.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts signed amount and settled_on of the contribution; not agreement or recorded_at
+rule-entity-creation.RecordSettlementConfirmed.2 | NOT TESTED | partial: intake_test.exs asserts the receipt's outcome and references; not its payload, source or times
+rule-entity-creation.RecordConfirmationAfterFailure.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts the statuses only, not the contribution's fields
+rule-entity-creation.RecordConfirmationAfterFailure.2 | NOT TESTED | no test asserts the receipt of a confirmation after a failure
+rule-entity-creation.ParkSettlementConfirmation.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts settlement and confirmation references, applied_at and unmatched; not agreement, settled_on or received_at
+rule-entity-creation.ParkSettlementConfirmation.2 | NOT TESTED | partial: intake_test.exs asserts the parked receipt's event kind and outcome; not its other fields
+rule-entity-creation.RepeatSettlementConfirmed.1 | NOT TESTED | partial: intake_test.exs asserts the duplicate receipt's outcome and references; not its other fields
+rule-entity-creation.SettlementConfirmedException.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts event, reference and kind; not reason or recorded_at
+rule-entity-creation.SettlementConfirmedException.2 | NOT TESTED | no test asserts the receipt of a conflicting confirmation
+rule-entity-creation.RecordSettlementFailedException.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts the kind only
+rule-entity-creation.RecordSettlementReinstructedException.1 | NOT TESTED | partial: settlement_lifecycle_test.exs asserts the kind only
+rule-entity-creation.RecordCollateralBalance.1 | NOT TESTED | partial: balance_lifecycle_test.exs asserts valuation dates and arrival ordinals; not known_at, amount or recorded_at
+rule-entity-creation.OpenBalanceBreak.1 | NOT IMPLEMENTED | escalate_at is not set: the break is created without it (no business-day calendar for business_days_after); balance_lifecycle_test.exs and intake_test.exs assert kind, state, opened_at, owner and material only
+rule-failure.RecordSettlementReinstructed.2 | NOT TESTED | no test re-instructs a failed settlement whose collateral call is not agreed or disputed
+rule-failure.ClearBalanceBreak.1 | NOT TESTED | no test asserts that an open break stays open while the balances still differ
+rule-failure.ClearBalanceBreak.2 | NOT TESTED | no test isolates a matching balance with no open break
+surface-actor.SettlementIntake | NOT TESTED | the surface's actor is ingest/SourceAdapter and the code has no source adapter identity (a source is a configured string); intake_permission_test.exs refuses settlement events from a source not permitted for the agreement's counterparty, which is the permission of the surface comment, not the actor
+surface-provides.SettlementIntake | NOT TESTED | Intake has one function per provided event, but no test is about the surface offering them (the surface has no when conditions)

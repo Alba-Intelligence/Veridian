@@ -30,13 +30,18 @@
 --
 -- ASSUMED (D-140 Q-07): the undisputed part of a disputed collateral call still moves; the real
 --   CSA text decides.
--- DECISION STATUS (2026-12-22): no D-144 is written. Every D-144 G-n and R-n is a
---   default pending the owner. R-1 to R-10 come from the model build (design section H).
+-- DECISION STATUS (2026-12-23): D-144 (answers G-1 to G-10 of the lifecycle note) and D-146
+--   (answers G-Q1 to G-Q9 of docs/design/collateral-call-records-design.md) are recorded in
+--   docs/design/decisions.md. The rulings R-1 to R-12 (lifecycle note section H; R-1 to R-10
+--   come from the model build) remain PROPOSED, pending the owner.
 --
 -- Vocabulary (docs/design/vocabulary.md "Collateral management" unless NEW):
 --   collateral call: the collateral call as the collateral system reports it, keyed by its collateral call
 --     reference. Veridian's own figure is the computed collateral call of 32b.
 --   collateral call reference: the identifier that the back-office collateral management team's feed (D-144 G-2) gives a collateral call. NEW.
+--     Global: unique across all agreements, as a settlement reference is (32c-b). A
+--     reference already recorded under another agreement is an exception with its receipt,
+--     never a second collateral call (RecordIssuedException; owner, 2026-12-24).
 --   issued, agreed, disputed, cancelled: sent; accepted in full; contested in part or
 --     in full; withdrawn by the source.
 --   superseded: a collateral call replaced by a newer reported collateral call of the same agreement, payer
@@ -63,8 +68,9 @@ entity CollateralCall {
     valuation_date: Timestamp
     payer: vm/TransferPayer
     amount: Decimal
-    disputed_amount: Decimal? when status = disputed | agreed | settled
-    agreed_amount: Decimal? when status = disputed | agreed | settled
+    -- Both kept unchanged by a cancel or supersede; null when cancelled or superseded from issued.
+    disputed_amount: Decimal? when status = disputed | agreed | settled | cancelled | superseded
+    agreed_amount: Decimal? when status = disputed | agreed | settled | cancelled | superseded
     check_result: vm/VariationMarginResult?
     check_difference: Decimal?
     payer_differs: Boolean
@@ -134,12 +140,15 @@ rule RecordDuplicateOpenCollateralCall {
     -- model: collateral_call.hIssued
 }
 
+-- The reference is global (Vocabulary): one recorded under another agreement is named as such.
+-- Allium only for that case: the model has one agreement.
 rule RecordIssuedException {
     when: CollateralCallIssued(adapter, collateral_call_ref, agreement, valuation_date, payer, amount)
     requires: exists CollateralCall{collateral_call_ref: collateral_call_ref} or amount <= 0
     ensures: LifecycleException.created(event: "CollateralCallIssued", reference: collateral_call_ref,
         kind: event_not_applicable,
-        reason: if exists CollateralCall{collateral_call_ref: collateral_call_ref}: "collateral call reference already recorded"
+        reason: if exists CollateralCall{collateral_call_ref: collateral_call_ref, agreement: agreement}: "collateral call reference already recorded"
+            else: if exists CollateralCall{collateral_call_ref: collateral_call_ref}: "collateral call reference already recorded under another agreement"
             else: "amount not positive",
         recorded_at: now)
     -- model: collateral_call.hIssued
@@ -342,7 +351,8 @@ invariant ExceptionsNamed {
 ------------------------------------------------------------
 
 -- Refusal of an event the adapter is not permitted to send (data/permitted, "collateral.lifecycle.record",
--- for the agreement's counterparty) is access control, not a lifecycle exception. The settlement events
+-- for the agreement's counterparty: the agreement the event names, or the one of the collateral call it
+-- names) is access control, not a lifecycle exception. The settlement events
 -- and the balance are in 32c-b-collateral-call-settlement, which has the same surface.
 -- The control plane raises CollateralCallSettlementChecked for an agreed collateral call after each
 -- instruction or confirmation recorded by 32c-b (the rules of 32c-b emit it too).
@@ -385,6 +395,6 @@ open question "DECIDED D-144 G-7 (no reversal): a failure after a confirmation, 
 
 open question "DECIDED D-144 G-8 (resolved amount bounds): above zero, not above the collateral call amount, not below the settled sum; outside, amount_above_agreed. A resolution above the collateral call needs a new collateral call."
 
-open question "DECIDED D-144 G-9 (retry): a failed transfer is re-instructed on the same record with the attempt counted; one settlement reference per transfer."
+open question "DECIDED D-144 G-9 (retry): a failed transfer is re-instructed on the same record with its instruction count increased by 1 (32c-b instruction_count, renamed from attempt by D-146 G-Q6); one settlement reference per transfer."
 
 open question "DECIDED D-144 G-10 (two legs): the 32b net transfer stays one transfer (32b open question, 32b line 421). The key includes the payer, so split legs need no change here."

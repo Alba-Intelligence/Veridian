@@ -91,7 +91,7 @@ module collateral_call_scenarios {
       .then(sendMsg(msgFailS0)).then(deliver(msgFailS0))
       .expect(settlements.get(SETT_A).status == Failed and safety)
       .then(sendMsg(msgReinstrS0)).then(deliver(msgReinstrS0))
-      .expect(settlements.get(SETT_A).status == Pending and settlements.get(SETT_A).attempt == 2 and safety)
+      .expect(settlements.get(SETT_A).status == Pending and settlements.get(SETT_A).instructionCount == 2 and safety)
       .then(sendMsg(msgConfS0)).then(deliver(msgConfS0))
       .expect(settlements.get(SETT_A).status == TransferSettled and collateralCalls.get(COLLATERAL_CALL_A).status == CollateralCallSettled
         and not(notSettledAfterFail) and safety)

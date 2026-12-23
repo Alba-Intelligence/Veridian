@@ -85,6 +85,31 @@ defmodule Veridian.Test.Traces do
     @dir |> Path.join("host_supply.models.sha256") |> File.read!() |> String.trim()
   end
 
+  # Collateral call lifecycle (spec 32c, 32c-b; D-144). The same list, in the same
+  # bytewise order, as code-check.nix hashes; entities.qnt is D-117.
+  @collateral_call_models ~w(collateral/collateral_call.qnt collateral/collateral_call_defs.qnt
+                             collateral/collateral_call_scenarios.qnt entities.qnt)
+
+  @doc "Hash of the collateral_call model files and entities.qnt now; the traces are valid for exactly these."
+  def current_collateral_call_models_hash, do: models_hash(@collateral_call_models)
+
+  @doc "The random runs of `collateral_call`, by fixed seed (veridian-traces, `--mbt`)."
+  def collateral_call_traces, do: wildcard("collateral_call/*.itf.json")
+
+  @doc "The scenario runs of `collateral_call_scenarios.qnt` (quint test), named after their run."
+  def collateral_call_scenario_traces, do: wildcard("collateral_call_scenarios/*.itf.json")
+
+  @doc "One violating run per mutant, as `{mutant_name, path}`."
+  def collateral_call_mutant_traces do
+    "collateral_call_mutants/*.itf.json"
+    |> wildcard()
+    |> Enum.map(&{Path.basename(&1, ".itf.json"), &1})
+  end
+
+  def recorded_collateral_call_models_hash do
+    @dir |> Path.join("collateral_call.models.sha256") |> File.read!() |> String.trim()
+  end
+
   # The named constants of models/entities.qnt that a scenario may pass as an
   # argument. Mirrors entities.qnt: firstId = 0, NO_* = -1. An unknown word raises:
   # it is never read as 0.

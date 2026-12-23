@@ -20,6 +20,17 @@ defmodule Veridian.DataCase do
       []
     )
 
+    # The collateral lifecycle tables (Veridian.Collateral, Veridian.Reconciliation).
+    Ecto.Adapters.SQL.query!(
+      Veridian.Repo,
+      """
+      TRUNCATE collateral_lifecycle_exceptions, collateral_lifecycle_event_receipts,
+        collateral_balance_contributions, collateral_settlements, collateral_calls,
+        parked_confirmations, collateral_balance_versions, reconciliation_breaks
+      """,
+      []
+    )
+
     :ok
   end
 end

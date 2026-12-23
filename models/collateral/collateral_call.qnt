@@ -90,8 +90,12 @@ module collateral_call_model {
   var dupKeys: Set[KeyRec]                 // keys with a duplicate_open_collateral_call exception
   var balApplied: int -> BalVer            // the version applied per date (knownAt NO_KNOWN_AT: none)
   var breakOpen: int -> bool               // the 16 balance break per date
+  // countedTimes and everSettled are model bookkeeping, not spec fields (D-146 G-Q2): spec
+  // 32c-b stores the derived balance as BalanceContribution rows (one per settled settlement,
+  // unique by settlement, never deleted). The replay projects countedTimes(s) from the number
+  // of BalanceContribution rows of s, and everSettled from the settlements with such a row.
   var countedTimes: CollateralSettlementId -> int   // ghost: times added to the derived balance
-  var everSettled: Set[CollateralSettlementId]      // ghost
+  var everSettled: Set[CollateralSettlementId]      // ghost: settlements ever settled
   var everParked: Set[CollateralSettlementId]       // ghost
   var everBroken: Set[int]                          // ghost: dates whose break was ever open
   var received: Set[BalVer]                         // ghost: every balance version delivered
@@ -315,7 +319,7 @@ module collateral_call_model {
     val ok = not(known) and (cc.status == Agreed or (cc.status == Disputed and MUTANT != "undisputed_held")) and
       r.amount > 0 and (MUTANT == "over_instruct" or r.amount <= cc.agreedAmount - liveSum(settlements, c))
     val rec0 = { status: Pending, collateralCallId: c, amount: r.amount, confRef: NO_CONFIRMATION,
-      attempt: 1, settledOn: NO_DATE }
+      instructionCount: 1, settledOn: NO_DATE }
     val pq = parked.filter(q => q.settlementId == s)
     val applyPq = ok and pq.size() > 0
     val rec1 = if (applyPq) pq.fold(rec0, (acc, q) => confirmedRec(acc, q)) else rec0
@@ -369,7 +373,7 @@ module collateral_call_model {
   }
 
   // spec: 32c-b-collateral-call-settlement#RecordSettlementReinstructed, 32c-b-collateral-call-settlement#RecordSettlementReinstructedException
-  // D-144 G-9: the same record, attempt + 1. R-3: the instruction bound is checked again.
+  // D-144 G-9: the same record, instruction count + 1 (D-146 G-Q6). R-3: the instruction bound is checked again.
   // R-11 (PROPOSED): only an agreed or disputed collateral call is re-instructed (the guard below).
   action hReinstructed(r: SettlementMsg): bool = {
     val s = r.settlementId
@@ -377,7 +381,7 @@ module collateral_call_model {
     val cc = collateralCallOrNone(collateralCalls, cur.collateralCallId)
     val ok = cur.status == Failed and (cc.status == Agreed or cc.status == Disputed) and
       liveSum(settlements, cur.collateralCallId) + cur.amount <= cc.agreedAmount
-    val ss2 = if (ok) settlements.set(s, retried(cur)) else settlements
+    val ss2 = if (ok) settlements.set(s, reinstructedRec(cur)) else settlements
     commit(collateralCalls, ss2, parked, excFor(ok, excMsgs, MReinstructed(r)), dupKeys,
       balApplied, breaksOf(collateralCalls, ss2, balApplied), countedTimes, everSettled, everParked, received)
   }
@@ -486,7 +490,7 @@ module collateral_call_model {
   val notCollateralSettled = not(COLLATERAL_CALLS.exists(c => collateralCalls.get(c).status == CollateralCallSettled))
   val notSuperseded = not(COLLATERAL_CALLS.exists(c => collateralCalls.get(c).status == Superseded))
   val notSettledAfterFail = not(SETTLEMENTS.exists(s =>
-    settlements.get(s).attempt > 1 and settlements.get(s).status == TransferSettled))
+    settlements.get(s).instructionCount > 1 and settlements.get(s).status == TransferSettled))
   val notParkedApplied = not(everParked.exists(s => settlements.get(s).status == TransferSettled))
   val notBreakCleared = not(DATES.exists(d => everBroken.contains(d) and not(breakOpen.get(d))))
   val notBothPayersOneDay = not(DATES.exists(d =>

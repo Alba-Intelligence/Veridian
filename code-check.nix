@@ -61,17 +61,22 @@ in {
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
-      
+    
     # The Julia worker the :julia tests launch (same offline instantiation as
     # veridian-julia-test). Offline: a package missing from the depot is an
     # error, never a download (downloads need the user's approval).
     export JULIA_PKG_OFFLINE=true
     julia --project="$DEVENV_ROOT/julia/VeridianWorker" -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
 
-    # Every test obligation of spec 02b has a test tag or a waiver.
+    # Every test obligation of specs 02b, 32c and 32c-b has a test tag or a waiver
+    # (design note collateral-call-records-design.md F-9). The specs share
+    # the test dir and the waiver file: each run names the other specs after the waiver
+    # file, so their tags and waivers are left to their own run.
     # The gate runs from the repository root, where the paths are relative.
     cd "$DEVENV_ROOT"
-    elixir tools/obligation_coverage.exs specs/calculation/02b-calculation-node-execution.allium control_plane/test tools/obligation-waivers.txt
+    elixir tools/obligation_coverage.exs specs/calculation/02b-calculation-node-execution.allium control_plane/test tools/obligation-waivers.txt specs/collateral/32c-collateral-call-lifecycle.allium specs/collateral/32c-b-collateral-call-settlement.allium
+    elixir tools/obligation_coverage.exs specs/collateral/32c-collateral-call-lifecycle.allium control_plane/test tools/obligation-waivers.txt specs/calculation/02b-calculation-node-execution.allium specs/collateral/32c-b-collateral-call-settlement.allium
+    elixir tools/obligation_coverage.exs specs/collateral/32c-b-collateral-call-settlement.allium control_plane/test tools/obligation-waivers.txt specs/calculation/02b-calculation-node-execution.allium specs/collateral/32c-collateral-call-lifecycle.allium
     cd "$DEVENV_ROOT/control_plane"
 
     nice -n 10 mix test
@@ -126,7 +131,7 @@ in {
     cd "$DEVENV_ROOT/julia/VeridianReport"
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     nice -n 10 julia --project=test test/runtests.jl
-    
+      
     # The committed example deliverables must be what the demonstration produces now.
     cd "$DEVENV_ROOT"
     example_tmp="$(mktemp -d)"
@@ -412,6 +417,43 @@ in {
     # The traces are valid for exactly these model files; a test compares.
     ls models/compute/host_supply.qnt models/compute/host_supply_scenarios.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum | cut -d' ' -f1 \
       > "$out/host_supply.models.sha256"
+
+    # Collateral call lifecycle (spec 32c, 32c-b; D-144). Replayed by collateral_call_replay_test.exs
+    # and collateral_call_store_replay_test.exs (control_plane/test/veridian/).
+    cout="$out/collateral_call"; csout="$out/collateral_call_scenarios"; cmout="$out/collateral_call_mutants"
+    mkdir -p "$cout" "$csout" "$cmout"; find "$cout" "$csout" "$cmout" -name '*.itf.json' -delete
+    quint run models/collateral/collateral_call.qnt --main=collateral_call --max-steps=60 --max-samples=200 \
+      --n-traces=20 --seed=20261223 --out-itf="$cout/trace_{seq}.itf.json" --mbt > /dev/null
+    cmut() {  # a violating random run of a mutant gated by a property
+      name="$1" prop="$2" seed="''${3:-1}"
+      if log="$(quint run models/collateral/collateral_call.qnt --main=collateral_call_mutant_$name \
+        --invariant="$prop" --max-samples=20000 --max-steps=60 --seed="$seed" \
+        --out-itf="$cmout/''${name}_{seq}.itf.json" --mbt 2>&1)"; then
+        echo "UNEXPECTED: no violation of $prop in the $name mutant" >&2; exit 1; fi
+      case "$log" in *"[violation]"*) echo "expected violation: $prop in $name" ;;
+        *) echo "$log" >&2; echo "FAILED: no verdict on $prop in $name" >&2; exit 1 ;; esac
+      [ -e "$cmout/''${name}_0.itf.json" ] || { echo "no mutant trace written: $name" >&2; exit 1; }
+      mv "$cmout/''${name}_0.itf.json" "$cmout/$name.itf.json"; find "$cmout" -name "''${name}_*.itf.json" -delete
+    }
+    cscen() {  # the failing scenario of a mutant gated by a scenario (QNT508 expected)
+      name="$1" test="$2" tmp="$(mktemp -d)"
+      quint test models/collateral/collateral_call_scenarios.qnt --main=collateral_call_tests_$name \
+        --match="$test" --out-itf="$tmp/{test}.itf.json" > /dev/null 2>&1 || true
+      f="$(ls "$tmp"/*.itf.json 2>/dev/null | head -n 1)"
+      [ -n "$f" ] || { echo "FAILED: no trace for the $name mutant ($test)" >&2; exit 1; }
+      cp "$f" "$cmout/$name.itf.json"; rm -r "$tmp"
+    }
+    cmut no_supersede oneOpenCollateralCallPerKey; cmut drop_early_confirmation confirmationNeverLost
+    cmut arrival_order balanceBreakIffMismatch; cmut over_instruct settledWithinAgreed
+    cscen count_duplicate duplicateConfirmationTest; cscen supersede_pending supersedeRefusedWhenPendingTest
+    cscen fail_reverses lateFailAfterSettledTest; cscen stale_break breakClearedAfterConfirmationTest
+    cscen undisputed_held undisputedMovesTest; cscen settle_early partialSettleStaysAgreedTest
+    tmp="$(mktemp -d)"
+    quint test models/collateral/collateral_call_scenarios.qnt --main=collateral_call_tests \
+      --out-itf="$tmp/{test}.itf.json" > /dev/null
+    for f in "$tmp"/*.itf.json; do n="''${f##*/}"; n="''${n##*::}"; cp "$f" "$csout/$n"; done; rm -r "$tmp"
+    ls models/collateral/collateral_call*.qnt models/entities.qnt | LC_ALL=C sort | xargs cat | sha256sum \
+      | cut -d' ' -f1 > "$out/collateral_call.models.sha256"
   '';
 
   # Calculation store measurements (D-073, D-078, D-079): not part of any gate. Wall time
@@ -448,7 +490,7 @@ in {
     for setting in fsync synchronous_commit full_page_writes; do
       psql -qX -d postgres -c "ALTER SYSTEM SET $setting = on"
     done
-    
+      
     psql -qX -d postgres -c 'SELECT pg_reload_conf()' > /dev/null
     ${freshDb}
     mix run bench/calc_store_bench_durable.exs

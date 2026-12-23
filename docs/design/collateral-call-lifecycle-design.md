@@ -89,7 +89,7 @@ exception rule: an event whose guard fails is recorded as a lifecycle exception,
 | `SettlementInstructed(settlement_ref, collateral_call_ref, amount)` | requires collateral call status in {agreed, disputed}; amount > 0; amount <= agreed_amount - sum of its non-failed settlements. ensures CollateralSettlement created `pending`; applies a parked confirmation for settlement_ref | `recordInstructed` |
 | `SettlementConfirmed(agreement, settlement_ref, confirmation_ref, settlement_date)` (the agreement is carried for the parked row, G-6) | requires settlement `pending` or `failed` (G-7). ensures status = settled, settled_on set; the collateral call becomes `settled` when its status is agreed and the settled sum = agreed_amount. Unknown settlement_ref: parked (G-6). Already settled with the same confirmation_ref: no change (idempotent) | `recordConfirmed` |
 | `SettlementFailed(settlement_ref)` | requires status = pending. ensures status = failed. On a settled settlement: `conflicting_settlement_event` exception, nothing reversed (G-7) | `recordFailed` |
-| `SettlementReinstructed(settlement_ref)` | requires status = failed and collateral call status agreed or disputed (R-11). ensures status = pending, attempt + 1 (G-9) | `recordReinstructed` |
+| `SettlementReinstructed(settlement_ref)` | requires status = failed and collateral call status agreed or disputed (R-11). ensures status = pending, instruction_count + 1 (G-9; named `attempt` until D-146 G-Q6) | `recordReinstructed` |
 | `CollateralBalanceReported(agreement, effective date, known_at, amount)` | ensures an input version (spec 01); the balance break of each affected date re-evaluated | `recordBalance` |
 | internal, after each rule above | ensures 16 `ReconciliationBreak` kind `value_mismatch` open exactly while reported and derived balances differ | part of each handler |
 
@@ -174,7 +174,7 @@ because constructor names are assumed unique within a module [I]; the header map
 
 State:
 - `collateralCalls: CollateralCallId -> { status, payer, valuationDate, amount, disputedAmount, agreedAmount }`.
-- `settlements: CollateralSettlementId -> { status, collateralCallId, amount, settledOn, attempt }` (`collateralCallId: NO_COLLATERAL_CALL`
+- `settlements: CollateralSettlementId -> { status, collateralCallId, amount, settledOn, instructionCount }` (`collateralCallId: NO_COLLATERAL_CALL`
   before instruction).
 - `network: Set[Event]`: events the source has sent. Delivery keeps the event (so it can arrive twice); `drop` removes
   it (lost); the source may send again. Fault budget `MAX_FAULTS` counts drops and duplicate deliveries.
@@ -275,7 +275,7 @@ names its fields.
 
 Entities: `CollateralCall` (collateral_call_ref, agreement, valuation_date, payer: vm/TransferPayer, amount, disputed_amount?,
 agreed_amount?, check_result: vm/VariationMarginResult?, check_difference: Decimal?, status, `transitions status` as
-in B, recorded_at); `CollateralSettlement` (settlement_ref, collateral_call, amount, attempt, confirmation_ref?,
+in B, recorded_at); `CollateralSettlement` (settlement_ref, collateral_call, amount, instruction_count, confirmation_ref?,
 settled_on?, status, `transitions status`); `LifecycleException` (event, reference, kind: duplicate_open_collateral_call |
 event_for_terminal_collateral_call | conflicting_settlement_event | amount_above_agreed | unmatched_event, recorded_at). Value:
 `CollateralBalanceVersion` content of the balance input series (01). The balance break is a 16 `ReconciliationBreak`
@@ -353,8 +353,9 @@ build used). Already decided, not asked: the undisputed part of a disputed colla
   slice 1.] Consequence: `SettlementNeverReversed` holds.
 - G-8 DECIDED D-144. Bounds of a resolved dispute amount. [Default: settled sum <= agreed amount <= collateral call amount; outside, an
   `amount_above_agreed` exception.] Consequence: a resolution above the collateral call needs a new collateral call.
-- G-9 DECIDED D-144. Retry after a fail: same settlement record re-instructed, or a new settlement? [Default: same record, attempt
-  counted, one settlement reference per transfer.] Consequence: `NoTransferCountedTwice` keys on the settlement.
+- G-9 DECIDED D-144. Retry after a fail: same settlement record re-instructed, or a new settlement? [Default: same record, its
+  instruction count increased by 1 (`instruction_count`, a count, not an ordinal; named "attempt" until D-146 G-Q6),
+  one settlement reference per transfer.] Consequence: `NoTransferCountedTwice` keys on the settlement.
 - G-10 DECIDED D-144. Two legs or one net transfer (32b open question, `32b-variation-margin.allium:421` [V]) changes how many collateral calls
   share a valuation date. [Default: keep one net transfer in 32b; the lifecycle key includes payer anyway, so split
   legs need no change here.] Consequence: the witness `notBothPayersOneDay` is reached through supersede or two collateral calls.

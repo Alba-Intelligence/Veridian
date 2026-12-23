@@ -26,9 +26,13 @@ module collateral_call_defs {
     status: CollateralCallStatus, payer: Payer, valuationDate: int,
     amount: int, disputedAmount: int, agreedAmount: int,
   }
+  // instructionCount (spec 32c-b instruction_count, D-146 G-Q6): how many times the
+  // settlement was instructed, 1 on the first instruction, + 1 per re-instruction. A count,
+  // not an ordinal, so D-121 (0-based ordinals) does not apply; 0 means "not yet
+  // instructed" (NONE_SETT), a true count of zero, not a "none" sentinel.
   type SettRec = {
     status: SettStatus, collateralCallId: CollateralCallId, amount: int,
-    confRef: int, attempt: int, settledOn: int,
+    confRef: int, instructionCount: int, settledOn: int,
   }
   type BalVer = { valuationDate: int, knownAt: int, amount: int }
   type KeyRec = { payer: Payer, valuationDate: int }
@@ -59,7 +63,7 @@ module collateral_call_defs {
   }
   pure val NONE_SETT: SettRec = {
     status: NotInstructed, collateralCallId: NO_COLLATERAL_CALL, amount: NO_AMOUNT,
-    confRef: NO_CONFIRMATION, attempt: 0, settledOn: NO_DATE,
+    confRef: NO_CONFIRMATION, instructionCount: 0, settledOn: NO_DATE,
   }
   // The sentinel for "no message": never in the network, so its delivery is never enabled.
   pure val NO_MSG: Msg = MFailed({ settlementId: NO_SETTLEMENT })
@@ -79,18 +83,18 @@ module collateral_call_defs {
 
   def mkSett(r: SettRec, s: SettStatus): SettRec = {
     status: s, collateralCallId: r.collateralCallId, amount: r.amount,
-    confRef: r.confRef, attempt: r.attempt, settledOn: r.settledOn,
+    confRef: r.confRef, instructionCount: r.instructionCount, settledOn: r.settledOn,
   }
 
   def confirmedRec(r: SettRec, m: ConfirmedMsg): SettRec = {
     status: TransferSettled, collateralCallId: r.collateralCallId, amount: r.amount,
-    confRef: m.confRef, attempt: r.attempt, settledOn: m.settledOn,
+    confRef: m.confRef, instructionCount: r.instructionCount, settledOn: m.settledOn,
   }
 
-  // A reinstructed settlement: same record, attempt counted (G-9).
-  def retried(r: SettRec): SettRec = {
+  // A re-instructed settlement: same record, instruction count + 1 (G-9, D-146 G-Q6).
+  def reinstructedRec(r: SettRec): SettRec = {
     status: Pending, collateralCallId: r.collateralCallId, amount: r.amount,
-    confRef: r.confRef, attempt: r.attempt + 1, settledOn: r.settledOn,
+    confRef: r.confRef, instructionCount: r.instructionCount + 1, settledOn: r.settledOn,
   }
 
   // The bound that a collateral call's agreed amount puts on its settled and pending sum. While no

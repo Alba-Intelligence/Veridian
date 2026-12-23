@@ -16,19 +16,35 @@
 -- Model: models/collateral/collateral_call.qnt is authoritative for the transition system;
 --   this file states the contract. Model tags name this stem: `// spec:
 --   32c-b-collateral-call-settlement#<Construct>`.
--- DECISION STATUS (2026-12-22): every D-144 G-n and R-n is a default pending the owner.
+-- DECISION STATUS (2026-12-23): D-144 and D-146 are recorded (docs/design/decisions.md);
+--   D-146 G-Q1, G-Q2 and G-Q6 shaped LifecycleEventReceipt, BalanceContribution and
+--   instruction_count below. The rulings R-1 to R-12 remain PROPOSED, pending the owner.
 --
 -- Vocabulary (docs/design/vocabulary.md "Collateral management" unless NEW; terms of 32c apply):
 --   collateral settlement: one confirmed transfer of collateral for a collateral call. Status settled
 --     means confirmed, NOT protocol completion.
 --   pending, failed, re-instructed: instructed and awaiting confirmation; reported as
 --     failed; instructed again after a failure.
+--   settlement reference: the source's identifier of one transfer. Global: unique across
+--     all agreements, as a collateral call reference is (32c). A settlement reference recorded
+--     under another agreement (its settlement's collateral call, or its parked confirmation,
+--     belongs to another agreement) makes the event an exception with its receipt, never a
+--     second record (recorded_under_other_agreement; owner, 2026-12-24). NEW.
 --   confirmation reference: the source's identifier of one confirmation; the idempotency key. NEW.
 --   parked confirmation: a confirmation received before its instruction, held. NEW.
 --   collateral balance: cash held under one agreement, signed (held positive, posted
 --     negative, 32b), counting settled collateral only: pending settlements are not in it
 --     and are listed beside it, not netted (D-144 G-3). derived balance: opening balance plus
---     the signed settled transfers up to a date. NEW.
+--     the signed settled transfers up to a date, stored as balance contributions. NEW.
+--   balance contribution: the entry one settled settlement adds to the derived balance (its
+--     amount signed by payer), recorded once when the settlement becomes settled, never
+--     deleted (D-146 G-Q2). NEW.
+--   instruction count: how many times a settlement was instructed: 1 on the first
+--     instruction, + 1 per re-instruction (D-146 G-Q6; formerly "attempt"). A count, not an
+--     ordinal: the 0-based rule for ordinals (D-121) does not apply. NEW.
+--   lifecycle event receipt: the record of one delivered lifecycle event with its payload as
+--     received and its outcome (applied, parked, duplicate, exception); append-only, the
+--     audit trail of the intake (D-146 G-Q1). NEW.
 --   balance break: a 16 ReconciliationBreak of kind value_mismatch. Not a new entity.
 
 use "./32c-collateral-call-lifecycle.allium" as lc
@@ -45,14 +61,11 @@ entity CollateralSettlement {
     settlement_ref: String
     collateral_call: lc/CollateralCall
     amount: Decimal
-    attempt: Integer
+    -- A count (1 on the first instruction, + 1 per re-instruction), not an ordinal (D-146 G-Q6).
+    instruction_count: Integer
     confirmation_ref: String? when status = settled
     settled_on: Timestamp? when status = settled
     status: pending | settled | failed
-    -- Ghosts of the model (collateral_call.qnt countedTimes, everSettled), read by the
-    -- invariants only. The collateral system does not send them.
-    counted_times: Integer
-    ever_settled: Boolean
     recorded_at: Timestamp
 
     transitions status {
@@ -75,12 +88,40 @@ entity ParkedConfirmation {
     unmatched: Boolean
 }
 
--- Every delivered confirmation gets exactly one outcome.
-entity ConfirmationReceipt {
+-- The derived balance as stored entries (D-146 G-Q2): one row per settlement, created in the
+-- same step that settles it, unique by settlement_ref, never updated or deleted. The model's
+-- ghosts project from these rows: collateral_call.qnt countedTimes(s) is the number of rows
+-- of s, everSettled is the set of settlements with a row.
+entity BalanceContribution {
     settlement_ref: String
-    confirmation_ref: String
-    outcome: applied | parked | excepted
+    agreement: agr/CollateralAgreement
+    settled_on: Timestamp
+    signed_amount: Decimal
     recorded_at: Timestamp
+}
+
+-- One receipt per delivered lifecycle event of any kind, the 32c events included, written in
+-- the same step as the event's effects; append-only (D-146 G-Q1). Outcome: applied (a rule
+-- changed the state), parked (a confirmation waits for its instruction), duplicate (a
+-- repeat that changes nothing: PROPOSED R-6, R-7), exception (a LifecycleException was
+-- recorded). The idempotency key of a confirmation is its confirmation_ref, as before.
+-- An event refused at intake (not permitted) gets no receipt (32c surface comment).
+-- Stated explicitly so far only by the confirmation rules below; for every other event the
+-- intake writes the receipt with the outcome of the rule that applied.
+-- computed_result_linked: the link of a collateral call to its 32b computed result (D-146
+-- G-Q4). OPEN: no rule states that link yet (LinkComputedResult, design note
+-- collateral-call-records-design.md G-Q4); the kind exists so the link has its receipt.
+entity LifecycleEventReceipt {
+    event_kind: collateral_call_issued | collateral_call_agreed | collateral_call_disputed
+        | dispute_resolved | collateral_call_cancelled | settlement_instructed
+        | settlement_confirmed | settlement_failed | settlement_reinstructed
+        | collateral_balance_reported | computed_result_linked
+    settlement_ref: String?          -- the settlement a settlement event names
+    confirmation_ref: String?        -- set for settlement_confirmed: the idempotency key
+    payload: String                  -- every field of the event as received
+    outcome: applied | parked | duplicate | exception
+    source: ingest/SourceAdapter
+    received_at: Timestamp
 }
 
 -- One version of the collateral balance input (01 bitemporal series).
@@ -107,29 +148,37 @@ rule RecordSettlementInstructed {
     requires: exists collateral_call and collateral_call.status in {agreed, disputed}
     requires: amount > 0 and amount <= collateral_call.agreed_amount - live_sum(collateral_call)
     requires: not exists CollateralSettlement{settlement_ref: settlement_ref}
+    -- Allium only: the model has one agreement. A confirmation parked under another agreement is a clash.
+    requires: not recorded_under_other_agreement(collateral_call.agreement, settlement_ref)
     ensures: CollateralSettlement.created(settlement_ref: settlement_ref, collateral_call: collateral_call, amount: amount,
-        attempt: 1, status: if exists parked: settled else: pending,
+        instruction_count: 1, status: if exists parked: settled else: pending,
         confirmation_ref: if exists parked: parked.confirmation_ref else: null,
-        settled_on: if exists parked: parked.settled_on else: null,
-        counted_times: if exists parked: 1 else: 0, ever_settled: exists parked, recorded_at: now)
+        settled_on: if exists parked: parked.settled_on else: null, recorded_at: now)
+    -- The parked confirmation settles the new settlement: its balance contribution is recorded.
     ensures: for p in ParkedConfirmations where p.settlement_ref = settlement_ref and p.applied_at = null and p.unmatched = false:
         p.applied_at = now
+        BalanceContribution.created(settlement_ref: settlement_ref, agreement: collateral_call.agreement,
+            settled_on: p.settled_on, signed_amount: signed_amount_of(collateral_call, amount), recorded_at: now)
     ensures: CollateralCallSettlementChecked(collateral_call: collateral_call)
     ensures: CollateralBalanceChanged(collateral_call.agreement, collateral_call.valuation_date)
+    -- Allium only: the model has no unmatched flag (time not modelled); with unmatched = false this rule is hInstructed.
     -- model: collateral_call.hInstructed
 }
 
 -- A repeat of the same instruction changes nothing (PROPOSED R-6). Any other instruction
--- that RecordSettlementInstructed does not admit is an exception.
+-- that RecordSettlementInstructed does not admit is an exception. A settlement reference
+-- recorded under another agreement conflicts (references are global, Vocabulary).
 rule RecordSettlementInstructedException {
     when: SettlementInstructed(adapter, settlement_ref, collateral_call_ref, amount)
     let collateral_call = lc/CollateralCall{collateral_call_ref: collateral_call_ref}
     requires: not (exists collateral_call and collateral_call.status in {agreed, disputed} and amount > 0
-        and amount <= collateral_call.agreed_amount - live_sum(collateral_call) and not exists CollateralSettlement{settlement_ref: settlement_ref})
+        and amount <= collateral_call.agreed_amount - live_sum(collateral_call) and not exists CollateralSettlement{settlement_ref: settlement_ref}
+        and not recorded_under_other_agreement(collateral_call.agreement, settlement_ref))
         and not exists CollateralSettlement{settlement_ref: settlement_ref, amount: amount, collateral_call: collateral_call}
     ensures: lc/LifecycleException.created(event: "SettlementInstructed", reference: settlement_ref,
         kind: if not (exists collateral_call and collateral_call.status in {agreed, disputed}): event_not_applicable
-            else: if exists CollateralSettlement{settlement_ref: settlement_ref}: conflicting_settlement_event
+            else: if exists CollateralSettlement{settlement_ref: settlement_ref}
+                or recorded_under_other_agreement(collateral_call.agreement, settlement_ref): conflicting_settlement_event
             else: amount_above_agreed,
         reason: "instruction not applicable to its collateral call, above the agreed amount, or conflicting with a known settlement",
         recorded_at: now)
@@ -141,11 +190,18 @@ rule RecordSettlementConfirmed {
     when: SettlementConfirmed(adapter, agreement, settlement_ref, confirmation_ref, settlement_date)
     let settlement = CollateralSettlement{settlement_ref: settlement_ref, status: pending}
     requires: exists settlement and settlement.status = pending and settlement.collateral_call.status in {agreed, disputed}
+    -- Allium only: the model has one agreement.
+    requires: not recorded_under_other_agreement(agreement, settlement_ref)
     ensures: settlement.status = settled
     ensures: settlement.confirmation_ref = confirmation_ref
     ensures: settlement.settled_on = settlement_date
-    ensures: ConfirmationReceipt.created(settlement_ref: settlement_ref, confirmation_ref: confirmation_ref,
-        outcome: applied, recorded_at: now)
+    ensures: BalanceContribution.created(settlement_ref: settlement_ref, agreement: settlement.collateral_call.agreement,
+        settled_on: settlement_date, signed_amount: signed_amount_of(settlement.collateral_call, settlement.amount),
+        recorded_at: now)
+    ensures: LifecycleEventReceipt.created(event_kind: settlement_confirmed, settlement_ref: settlement_ref,
+        confirmation_ref: confirmation_ref,
+        payload: confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date),
+        outcome: applied, source: adapter, received_at: now)
     ensures: CollateralCallSettlementChecked(collateral_call: settlement.collateral_call)
     ensures: CollateralBalanceChanged(settlement.collateral_call.agreement, settlement_date)
     -- model: collateral_call.hConfirmed
@@ -156,11 +212,18 @@ rule RecordConfirmationAfterFailure {
     when: SettlementConfirmed(adapter, agreement, settlement_ref, confirmation_ref, settlement_date)
     let settlement = CollateralSettlement{settlement_ref: settlement_ref, status: failed}
     requires: exists settlement and settlement.status = failed and settlement.collateral_call.status in {agreed, disputed}
+    -- Allium only: the model has one agreement.
+    requires: not recorded_under_other_agreement(agreement, settlement_ref)
     ensures: settlement.status = settled
     ensures: settlement.confirmation_ref = confirmation_ref
     ensures: settlement.settled_on = settlement_date
-    ensures: ConfirmationReceipt.created(settlement_ref: settlement_ref, confirmation_ref: confirmation_ref,
-        outcome: applied, recorded_at: now)
+    ensures: BalanceContribution.created(settlement_ref: settlement_ref, agreement: settlement.collateral_call.agreement,
+        settled_on: settlement_date, signed_amount: signed_amount_of(settlement.collateral_call, settlement.amount),
+        recorded_at: now)
+    ensures: LifecycleEventReceipt.created(event_kind: settlement_confirmed, settlement_ref: settlement_ref,
+        confirmation_ref: confirmation_ref,
+        payload: confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date),
+        outcome: applied, source: adapter, received_at: now)
     ensures: CollateralCallSettlementChecked(collateral_call: settlement.collateral_call)
     ensures: CollateralBalanceChanged(settlement.collateral_call.agreement, settlement_date)
     -- model: collateral_call.hConfirmed
@@ -174,8 +237,10 @@ rule ParkSettlementConfirmation {
     ensures: ParkedConfirmation.created(agreement: agreement, settlement_ref: settlement_ref,
         confirmation_ref: confirmation_ref, settled_on: settlement_date, received_at: now,
         applied_at: null, unmatched: false)
-    ensures: ConfirmationReceipt.created(settlement_ref: settlement_ref, confirmation_ref: confirmation_ref,
-        outcome: parked, recorded_at: now)
+    ensures: LifecycleEventReceipt.created(event_kind: settlement_confirmed, settlement_ref: settlement_ref,
+        confirmation_ref: confirmation_ref,
+        payload: confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date),
+        outcome: parked, source: adapter, received_at: now)
     -- model: collateral_call.hConfirmed
 }
 
@@ -184,30 +249,41 @@ rule ParkSettlementConfirmation {
 rule RepeatSettlementConfirmed {
     when: SettlementConfirmed(adapter, agreement, settlement_ref, confirmation_ref, settlement_date)
     requires: exists CollateralSettlement{settlement_ref: settlement_ref, status: settled, confirmation_ref: confirmation_ref}
-        or exists ParkedConfirmation{settlement_ref: settlement_ref, confirmation_ref: confirmation_ref}
-    -- The receipt says what the first delivery did: applied when the transfer is settled, parked
-    -- while the confirmation waits for its instruction (no settlement exists yet).
-    ensures: ConfirmationReceipt.created(settlement_ref: settlement_ref, confirmation_ref: confirmation_ref,
-        outcome: if exists CollateralSettlement{settlement_ref: settlement_ref, status: settled, confirmation_ref: confirmation_ref}: applied else: parked,
-        recorded_at: now)
+        or (not exists CollateralSettlement{settlement_ref: settlement_ref}
+            and exists ParkedConfirmation{settlement_ref: settlement_ref, confirmation_ref: confirmation_ref, settled_on: settlement_date})
+    -- Allium only: the model has one agreement.
+    requires: not recorded_under_other_agreement(agreement, settlement_ref)
+    -- The receipt records the repeat as duplicate: nothing changes, no second balance
+    -- contribution (the first delivery's receipt says applied or parked).
+    ensures: LifecycleEventReceipt.created(event_kind: settlement_confirmed, settlement_ref: settlement_ref,
+        confirmation_ref: confirmation_ref,
+        payload: confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date),
+        outcome: duplicate, source: adapter, received_at: now)
     -- model: collateral_call.hConfirmed
 }
 
--- Any other confirmation: a different one for a settled or parked transfer, or one for a
--- transfer whose collateral call is cancelled or superseded (PROPOSED R-9). Recorded, not applied.
+-- Any other confirmation: a different one for a settled or parked transfer, one for an
+-- unsettled transfer whose collateral call is no longer agreed or disputed (PROPOSED R-9), or
+-- one naming an agreement other than the one its settlement reference is recorded under
+-- (references are global, Vocabulary; Allium only: the model has one agreement). Recorded,
+-- not applied, never parked under the agreement it names.
 rule SettlementConfirmedException {
     when: SettlementConfirmed(adapter, agreement, settlement_ref, confirmation_ref, settlement_date)
     let settlement = CollateralSettlement{settlement_ref: settlement_ref}
     requires: (exists settlement and settlement.status = settled and settlement.confirmation_ref != confirmation_ref)
-        or (exists ParkedConfirmation{settlement_ref: settlement_ref}
-            and not exists ParkedConfirmation{settlement_ref: settlement_ref, confirmation_ref: confirmation_ref})
-        or (exists settlement and settlement.collateral_call.status in {cancelled, superseded})
+        or (not exists CollateralSettlement{settlement_ref: settlement_ref} and exists ParkedConfirmation{settlement_ref: settlement_ref}
+            and not exists ParkedConfirmation{settlement_ref: settlement_ref, confirmation_ref: confirmation_ref, settled_on: settlement_date})
+        or (exists settlement and settlement.status != settled and settlement.collateral_call.status not in {agreed, disputed})
+        or recorded_under_other_agreement(agreement, settlement_ref)
     ensures: lc/LifecycleException.created(event: "SettlementConfirmed", reference: confirmation_ref,
         kind: conflicting_settlement_event,
-        reason: "transfer settled or parked under another confirmation, or its collateral call is cancelled or superseded",
+        reason: if recorded_under_other_agreement(agreement, settlement_ref): "settlement reference recorded under another agreement"
+            else: "transfer settled or parked under another confirmation, or its collateral call is no longer agreed or disputed",
         recorded_at: now)
-    ensures: ConfirmationReceipt.created(settlement_ref: settlement_ref, confirmation_ref: confirmation_ref,
-        outcome: excepted, recorded_at: now)
+    ensures: LifecycleEventReceipt.created(event_kind: settlement_confirmed, settlement_ref: settlement_ref,
+        confirmation_ref: confirmation_ref,
+        payload: confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date),
+        outcome: exception, source: adapter, received_at: now)
     -- model: collateral_call.hConfirmed
 }
 
@@ -233,7 +309,7 @@ rule RecordSettlementFailedException {
     -- model: collateral_call.hFailed
 }
 
--- Re-instruction: the same record, attempt counted (D-144 G-9); the bound is checked
+-- Re-instruction: the same record, instruction count + 1 (D-144 G-9, D-146 G-Q6); the bound is checked
 -- again with failed excluded (PROPOSED R-3).
 rule RecordSettlementReinstructed {
     when: SettlementReinstructed(adapter, settlement_ref)
@@ -243,7 +319,7 @@ rule RecordSettlementReinstructed {
     requires: settlement.collateral_call.status in {agreed, disputed}
     requires: live_sum(settlement.collateral_call) + settlement.amount <= settlement.collateral_call.agreed_amount
     ensures: settlement.status = pending
-    ensures: settlement.attempt = settlement.attempt + 1
+    ensures: settlement.instruction_count = settlement.instruction_count + 1
     -- model: collateral_call.hReinstructed
 }
 
@@ -317,8 +393,13 @@ rule RecordUnmatchedConfirmation {
 
 invariant NoTransferCountedTwice {
     -- model: collateral_call.noTransferCountedTwice
+    -- At most one balance contribution per settlement (the model's countedTimes <= 1), and
+    -- one exists exactly while the settlement is settled (countedTimes = 1 iff settled).
+    for a in BalanceContributions:
+        for b in BalanceContributions:
+            a != b implies a.settlement_ref != b.settlement_ref
     for s in CollateralSettlements:
-        s.counted_times <= 1 and ((s.counted_times = 1) = (s.status = settled))
+        (exists BalanceContribution{settlement_ref: s.settlement_ref}) = (s.status = settled)
 }
 
 invariant BalanceIsSumOfSettled {
@@ -338,15 +419,18 @@ invariant SettledWithinAgreed {
 
 invariant SettlementNeverReversed {
     -- model: collateral_call.settlementNeverReversed
-    for s in CollateralSettlements:
-        s.ever_settled implies s.status = settled
+    -- A balance contribution is never deleted, so its settlement was settled once (the
+    -- model's everSettled); it must still be settled.
+    for c in BalanceContributions:
+        settlement_of_ref(c.settlement_ref).status = settled
 }
 
 invariant ConfirmationNeverLost {
     -- model: collateral_call.confirmationNeverLost
-    -- Every delivery has a receipt; an applied receipt means its transfer is settled.
-    for r in ConfirmationReceipts:
-        r.outcome = applied implies settlement_of_ref(r.settlement_ref).status = settled
+    -- Every delivered confirmation has a receipt; an applied one means its transfer is settled.
+    for r in LifecycleEventReceipts:
+        (r.event_kind = settlement_confirmed and r.outcome = applied)
+            implies settlement_of_ref(r.settlement_ref).status = settled
 }
 
 invariant BalanceBreakIffMismatch {
@@ -361,7 +445,8 @@ invariant BalanceBreakIffMismatch {
 ------------------------------------------------------------
 
 -- An event the adapter is not permitted to send (data/permitted, "collateral.lifecycle.record",
--- for the agreement's counterparty) is refused at intake and reported to the adapter. That is
+-- for the agreement's counterparty: the agreement the event names, or the one of the
+-- collateral call or settlement it names) is refused at intake and reported to the adapter. That is
 -- access control, not a lifecycle exception (as 32 refuses an unpermitted record).
 surface SettlementIntake {
     facing adapter: ingest/SourceAdapter
@@ -384,13 +469,21 @@ surface SettlementIntake {
 -- reported_balance_of(agreement, date): the CollateralBalanceVersion with the greatest known_at
 --   (spec 01 resolve_version, data/01-bitemporal-data.allium).
 -- opening_balance_of(agreement): the opening balance input (32 terms, D-144 G-2).
--- signed_settled_sum(agreement, date): settled settlements with settled_on up to date: +amount
---   for a counterparty payer, -amount for a bank payer.
+-- signed_settled_sum(agreement, date): the sum of signed_amount over the BalanceContribution
+--   rows of the agreement with settled_on up to date (D-146 G-Q2).
+-- signed_amount_of(collateral_call, amount): +amount for a counterparty payer, -amount for a
+--   bank payer (32b sign).
+-- confirmation_payload(agreement, settlement_ref, confirmation_ref, settlement_date): every
+--   field of the SettlementConfirmed event as received, for its LifecycleEventReceipt.
 -- derived_balance_of(agreement, date): opening_balance_of + signed_settled_sum.
 -- break_open_at(agreement, date), balance_break_of(agreement, date): the 16 value_mismatch break
 --   for balance_scope(agreement, date) (a string naming agreement and date).
 -- balance_reconciliation, balance_owner: D-144 G-2.
 -- settlement_of_ref(ref): the CollateralSettlement with that settlement_ref.
+-- recorded_under_other_agreement(agreement, settlement_ref): a CollateralSettlement with that
+--   settlement_ref whose collateral call belongs to another agreement, or (with no such
+--   settlement) a ParkedConfirmation with that settlement_ref of another agreement
+--   (references are global, Vocabulary).
 -- business_days_after: as 16 (D-042).
 -- Internal events: CollateralCallSettlementChecked(collateral_call), CollateralBalanceChanged(agreement, date).
 
