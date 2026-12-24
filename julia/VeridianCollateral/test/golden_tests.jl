@@ -63,7 +63,7 @@ function run_golden(c::GoldenCase)
     inventory_posted = c.posted_absent ? nothing : CollateralInventory(holdings = c.posted)
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
     schedule = demo_schedule(lines = c.lines === nothing ? demo_lines() : c.lines)
-    return collateral_call_margin(
+    return variation_margin_result(
         c.exposure, terms, schedule, membership, inventory_held, c.prices, DEMO_FX, VALUATION_DATE;
         inventory_posted = inventory_posted
     )
@@ -134,8 +134,8 @@ end
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
     schedule = demo_schedule()
     inventory = CollateralInventory(holdings = c.holdings)
-    no_usd = collateral_call_margin(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
-    with_usd = collateral_call_margin(
+    no_usd = variation_margin_result(c.exposure, terms, schedule, membership, inventory, c.prices, DEMO_FX, VALUATION_DATE)
+    with_usd = variation_margin_result(
         c.exposure, terms, schedule, membership, inventory, c.prices,
         merge(DEMO_FX, Dict("USD" => dec("1.2000"))), VALUATION_DATE
     )
@@ -151,7 +151,7 @@ end
 @testset "golden case G-41: the maturity date, once given, values the security (no collateral call)" begin
     # spec: 32d LineRejectionsNameTheAsset, 32e PoolLine.maturity_known; G-41 (with maturity 2029-12-15)
     holding = security_holding("UST-NOMAT", "UST no maturity", "US Treasury", "1000000.00", MAT_UST_1_5Y)
-    res = collateral_call_margin(
+    res = variation_margin_result(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [holding]), Dict("UST-NOMAT" => dec("99.00")), DEMO_FX, VALUATION_DATE
     )

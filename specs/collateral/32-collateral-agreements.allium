@@ -112,7 +112,8 @@ value CsaTerms {
     independent_amount_bank: Decimal?
     csa_collateral_rate: Decimal?
     -- Valuation date convention: the valuation dates are the business days of
-    -- this calendar (03), by name.
+    -- this calendar (03), by name, inside the validity of the calendar
+    -- version. A name with no such calendar is invalid_term (32d).
     valuation_calendar: String?
     -- Key of the input series that holds the eligible collateral schedule.
     eligible_collateral_schedule: String?
@@ -159,7 +160,8 @@ value EligibleCollateralLine {
 }
 
 -- The share of the pool value before the limit (Q-06) that the assets of one
--- concentration group may count for.
+-- concentration group may count for: from 0 to 1, both included (a share
+-- outside is invalid_term "concentration_limit.<group>.max_share", 32d).
 value ConcentrationLimit {
     concentration_group: String
     max_share: Decimal
@@ -173,12 +175,21 @@ value EligibleCollateralSchedule {
     fx_haircut: Decimal?
     concentration_limits: List<ConcentrationLimit>
 
-    -- The FX haircut present, every line complete, and a concentration limit
-    -- for every concentration group a line names.
-    is_complete: fx_haircut != null
+    -- The FX haircut present and not negative, every line complete, a
+    -- concentration limit for every concentration group a line names, every
+    -- haircut that leaves a value (0 <= haircut < 1, and for a cash line
+    -- haircut + FX haircut < 1, since the FX haircut is added to it for cash
+    -- not in the base currency, A-18), and every share from 0 to 1. A term
+    -- out of range is invalid_term by its name (32d): "fx_haircut",
+    -- "eligible_line.<line_ref>.haircut",
+    -- "concentration_limit.<concentration_group>.max_share".
+    is_complete: fx_haircut != null and fx_haircut >= 0
         and lines.all(l => l.is_complete)
+        and lines.all(l => l.haircut >= 0 and l.haircut < 1
+            and (l.form = security or l.haircut + fx_haircut < 1))
         and lines.all(l => l.concentration_group = null
             or concentration_limits.any(c => c.concentration_group = l.concentration_group))
+        and concentration_limits.all(c => c.max_share >= 0 and c.max_share <= 1)
 }
 
 -- One asset of an inventory (held or posted). quantity is the cash amount for
@@ -198,7 +209,9 @@ value CollateralHolding {
 }
 
 -- The content of one version of an agreement's collateral inventory, held or
--- posted. An empty list is a real zero; an absent version is missing.
+-- posted. An empty list is a real zero; an absent version is missing. One
+-- holding per asset_ref: a version that lists an asset twice is refused as an
+-- input error naming it, never counted twice.
 value CollateralInventory {
     holdings: List<CollateralHolding>
 }
@@ -281,7 +294,10 @@ contract CollateralReferenceData {
         -- date, rejects the collateral call naming the security, or the currency
         -- pair and the date (32d, missing_price G-22, missing_fx_rate G-21).
         -- Never zero, never the previous day's value. The base currency needs
-        -- no rate: its rate is 1 by definition (32e PoolLine, G-40).
+        -- no rate: its rate is 1 by definition (32e PoolLine, G-40). A price
+        -- or an FX rate of zero or below is not a market input: the input
+        -- that carries it is refused as an input error naming the asset or
+        -- the currency, and no collateral call is recorded from it (32d).
 
     @invariant MembersShareTheCounterparty
         -- A trade belongs to a netting set only if its counterparty (16,

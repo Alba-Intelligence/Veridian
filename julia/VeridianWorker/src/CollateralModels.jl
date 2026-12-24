@@ -11,13 +11,20 @@
 # collateral:exposure. Prerequisites: the irs:pv_chunk results, named chunk_<i> (the order does not matter).
 # Inputs: netting_set_membership, trade_references, agreement (JSON), book_view ("as_priced" or "mirror":
 # mirror negates every present value, the demo mirror book; anything else, or absent, is a Rejection).
-# Result: exposure_record: (trades, netting_set_exposure) or (missing_present_values). A missing present
-# value is a stored result that lists the trades, not a failure.
+# Result: exposure_record: (trades, netting_set_exposure) in the currency of the present values (the trades'
+# notional currency, PvChunk.jl; every present value in one currency, or a Rejection), (missing_present_values),
+# or (trades = 0) for a netting set with no trade in force: the real zero, whose currency is the base currency
+# of the CSA terms, which this node does not read (32b ExposureFromTheBanksSide). A missing present value is a
+# stored result that lists the trades, not a failure.
 #
 # collateral:vm_collateral_call. Prerequisite: the one collateral:exposure result. Inputs: csa_terms,
 # eligible_collateral_schedule, collateral_inventory (held), collateral_inventory_posted, collateral_prices,
 # fx_rates, netting_set_membership, trade_references, agreement (JSON), valuation_date (YYYY-MM-DD, equal to
-# the date of the job's as_of). Result: result_record of the collateral call.
+# the date of the job's as_of). The exposure must be in the base currency of csa_terms when that currency has a
+# minor unit (a Rejection naming both otherwise; with no usable base currency the collateral call is a stored
+# rejection naming it, and no amount is stored). The valuation calendar is the one csa_terms names among the
+# calendars of the demo market at the valuation date (VeridianIRSBook.demo_calendars, the pricer's calendars).
+# Result: result_record of the collateral call.
 
 const CHUNK_NAME = r"\Achunk_[0-9]+\z"
 
@@ -89,29 +96,35 @@ function collateral_exposure(job, inputs, prerequisites)
     e = netting_set_exposure(
         pvs, membership, refs, agreement.netting_set_ref, agreement.counterparty, agreement.known_netting_sets
     )
-    e.exposure !== nothing && currency === nothing &&
+    # currency is nothing only when no present value was given; exposure_record reads it only for a set of trades.
+    !isempty(e.trades) && e.exposure !== nothing && currency === nothing &&
         throw(Rejection("collateral:exposure has no present value to take the currency from"))
-    # The currency is unused when no exposure is computed (the record then lists the missing trades).
-    base = currency === nothing ? "" : currency
-    return stored(() -> exposure_record(e; base_currency = base))
+    return stored(() -> exposure_record(e; base_currency = currency))
 end
 
-"The exposure of the one collateral:exposure prerequisite: a Decimal, or nothing when it lists missing present values."
+"""
+The exposure of the one collateral:exposure prerequisite, as `(exposure, currency)`: the Decimal and the
+currency of its Money; `(0, nothing)` for a netting set with no trade in force (its currency is the terms'
+base currency); `(nothing, nothing)` when the record lists missing present values.
+"""
 function exposure_of(prerequisites)
     length(prerequisites) == 1 ||
         throw(Rejection("collateral:vm_collateral_call needs exactly one prerequisite, the collateral:exposure result, got $(length(prerequisites))"))
     name, value = only(prerequisites)
-    (value isa NamedTuple && (haskey(value, :netting_set_exposure) || haskey(value, :missing_present_values))) ||
+    value isa NamedTuple ||
         throw(Rejection("prerequisite $name is not a collateral:exposure result"))
-    haskey(value, :missing_present_values) && return nothing
+    haskey(value, :missing_present_values) && return (exposure = nothing, currency = nothing)
+    value == (trades = Int64(0),) && return (exposure = zero(VeridianCollateral.Decimal), currency = nothing)
+    haskey(value, :netting_set_exposure) ||
+        throw(Rejection("prerequisite $name is not a collateral:exposure result"))
     value.netting_set_exposure isa Money ||
         throw(Rejection("prerequisite $name: netting_set_exposure is not a Money"))
-    return money_decimal(value.netting_set_exposure)
+    return (exposure = money_decimal(value.netting_set_exposure), currency = value.netting_set_exposure.currency)
 end
 
 "`collateral:vm_collateral_call`: the variation margin check of spec 32b on the exposure prerequisite (see the header)."
 function vm_collateral_call(job, inputs, prerequisites)
-    exposure = exposure_of(prerequisites)
+    exposure, exposure_currency = exposure_of(prerequisites)
     # The valuation date is the date of the job's as_of; the known_at and recorded_at of the result are the
     # job's as_of instant (the job carries no other clock), and are not stored (records.jl).
     valuation = date_input(inputs, "valuation_date")
@@ -133,10 +146,17 @@ function vm_collateral_call(job, inputs, prerequisites)
         throw(Rejection("input fx_rates is dated $(fx.valuation_date), not the valuation_date $valuation"))
     terms.base_currency === nothing || fx.base_currency == terms.base_currency ||
         throw(Rejection("input fx_rates has base currency $(fx.base_currency), not the base currency of csa_terms"))
+    # 32b ExposureFromTheBanksSide: E is in the base currency. With no usable base currency the collateral call
+    # is a stored rejection naming it, and E is not stored.
+    base = terms.base_currency
+    base !== nothing && VeridianCollateral.has_minor_unit(base) && exposure_currency !== nothing &&
+        exposure_currency != base &&
+        throw(Rejection("prerequisite exposure is in $exposure_currency, not the base currency $base of csa_terms"))
+    calendar = calendar_named(terms.valuation_calendar, demo_calendars(valuation))
     result = collateral_call(
         exposure, terms, schedule, membership, held, posted, prices.prices, fx.rates, valuation;
         agreement_ref = agreement.agreement_ref, known_at = as_of, recorded_at = as_of,
-        business_day = calendar_named(terms.valuation_calendar), trade_references = refs,
+        valuation_calendar = calendar, trade_references = refs,
         netting_set_ref = agreement.netting_set_ref, counterparty = agreement.counterparty,
         known_netting_sets = agreement.known_netting_sets,
     )

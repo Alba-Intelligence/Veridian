@@ -13,12 +13,12 @@ function vm(;
         inventory = CollateralInventory(holdings = holdings),
         posted = EMPTY_POSTED,
         prices = Dict{String, Decimal}(), fx = DEMO_FX,
-        valuation_date = VALUATION_DATE, business_day = us_gov_business_day,
+        valuation_date = VALUATION_DATE, valuation_calendar = US_GOV,
         trade_references = demo_trade_refs()
     )
-    return collateral_call_margin(
+    return variation_margin_result(
         exposure, terms, schedule, membership, inventory, prices, fx, valuation_date;
-        inventory_posted = posted, business_day = business_day, trade_references = trade_references
+        inventory_posted = posted, valuation_calendar = valuation_calendar, trade_references = trade_references
     )
 end
 
@@ -436,11 +436,11 @@ end
     end
 end
 
-@testset "a missing calendar is a missing input, never a default (H1)" begin
-    # spec: 32d InputRejectionsNameEveryTerm (valuation_calendar), CsaTermsNeverDefaulted
-    res = vm(business_day = nothing)
+@testset "a calendar the terms name but nobody gives is invalid_term, never a default (H1, L-2)" begin
+    # spec: 32d invalid_term (valuation_calendar), CsaTermsNeverDefaulted
+    res = vm(valuation_calendar = nothing)
     @test res.outcome == :rejected
-    @test rejected_items(res) == Set([RejectionItem(:missing_input, "valuation_calendar")])
+    @test rejected_items(res) == Set([RejectionItem(:invalid_term, "valuation_calendar")])
 end
 
 @testset "a computed result carries the identities and the fields of 32b (M5)" begin

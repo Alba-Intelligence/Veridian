@@ -55,7 +55,7 @@ end
 function run_random(g::Lcg)
     exposure, terms, holdings, posted, prices, fx = random_inputs(g)
     membership = NettingSetMembership(trade_ids = Set(["T-1"]))
-    res = collateral_call_margin(
+    res = variation_margin_result(
         exposure, terms, demo_schedule(), membership, CollateralInventory(holdings = holdings),
         prices, fx, VALUATION_DATE; inventory_posted = CollateralInventory(holdings = posted)
     )

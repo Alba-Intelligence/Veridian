@@ -17,7 +17,7 @@ using VeridianCollateral: VeridianCollateral, InputError, StorageBoundaryError, 
     collateral_call, netting_set_exposure, parse_agreement, parse_csa_terms, parse_fx_rates, parse_inventory,
     parse_membership, parse_prices, parse_schedule, parse_trade_references, result_record
 using VeridianFRTB: GirrBucket, girr_delta_scenarios, TENORS
-using VeridianIRSBook: demo_book, demo_market, book_sensitivities, net_sensitivities
+using VeridianIRSBook: demo_book, demo_market, demo_calendars, book_sensitivities, net_sensitivities
 using VeridianInstruments: present_value
 import VeridianResults
 

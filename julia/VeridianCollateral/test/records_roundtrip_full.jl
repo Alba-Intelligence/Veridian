@@ -27,7 +27,7 @@ end
 end
 
 @testset "FULL: the exposure node reads back through Arrow" begin
-    inp = demo_inputs(:post)
+    inp = demo_inputs(:post; calendars = DEMO_CALENDARS)
     pvs = priced_demo_book(VeridianCollateral.DEMO_TRADE_COUNT)
     dict = Dict{String, Decimal}(zip(pvs.ids, pvs.decs))
     e = netting_set_exposure(dict, inp.membership, inp.trade_references, "NS-1", "CP-1", Set(["NS-1"]))
@@ -49,7 +49,7 @@ end
         c.exposure, terms, demo_schedule(lines = demo_lines()), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = c.holdings), CollateralInventory(holdings = c.posted), c.prices,
         DEMO_FX, VALUATION_DATE; agreement_ref = AGREEMENT_REF, known_at = DateTime(2030, 1, 1, 9, 0),
-        recorded_at = DateTime(2030, 1, 1, 9, 1), business_day = us_gov_business_day,
+        recorded_at = DateTime(2030, 1, 1, 9, 1), valuation_calendar = US_GOV,
         trade_references = demo_trade_refs(), netting_set_ref = NETTING_SET_REF, counterparty = COUNTERPARTY,
         known_netting_sets = KNOWN_NETTING_SETS
     )

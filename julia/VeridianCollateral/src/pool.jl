@@ -98,19 +98,28 @@ end
 The schedule's overlapping lines, as named rejections (invalid_term, item
 "eligible_collateral_schedule.overlap.<line_ref>", one per line in an overlap). An
 empty set when the lines do not overlap (32 OneLinePerAsset, checked at the gate).
+Two lines of one asset class and currency but of different forms (a cash line and a
+security line) are an overlap: the asset class label does not say which form it is.
 """
 function validate_schedule(schedule::EligibleCollateralSchedule)::Set{RejectionItem}
     items = Set{RejectionItem}()
     lines = schedule.lines
+    overlap!(a, b) = push!(
+        items, RejectionItem(:invalid_term, "eligible_collateral_schedule.overlap.$(a.line_ref)"),
+        RejectionItem(:invalid_term, "eligible_collateral_schedule.overlap.$(b.line_ref)"),
+    )
     for i in eachindex(lines), j in (i + 1):length(lines)
         a, b = lines[i], lines[j]
         (a.asset_class == b.asset_class && a.currency == b.currency) || continue
+        # The form first: a cash line has no band to compare with a security's.
+        if a.form != b.form
+            overlap!(a, b)
+            continue
+        end
         # An incomplete security line is named by schedule_rejections, not here.
         (a.form == :security && a.maturity_from_years === nothing) && continue
         (b.form == :security && b.maturity_from_years === nothing) && continue
-        bands_overlap(a, b) || continue
-        push!(items, RejectionItem(:invalid_term, "eligible_collateral_schedule.overlap.$(a.line_ref)"))
-        push!(items, RejectionItem(:invalid_term, "eligible_collateral_schedule.overlap.$(b.line_ref)"))
+        bands_overlap(a, b) && overlap!(a, b)
     end
     return items
 end

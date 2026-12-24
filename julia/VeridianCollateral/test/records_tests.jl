@@ -48,7 +48,7 @@ end
 
 # The demo results: the netting set exposure from the priced book, then collateral_call.
 function demo_result(side::Symbol)
-    inp = demo_inputs(side)
+    inp = demo_inputs(side; calendars = DEMO_CALENDARS)
     pvs = priced_demo_book(VeridianCollateral.DEMO_TRADE_COUNT)
     exposure = netting_set_exposure(
         Dict{String, Decimal}(zip(pvs.ids, pvs.decs)), inp.membership, inp.trade_references,
@@ -57,7 +57,7 @@ function demo_result(side::Symbol)
     return collateral_call(
         exposure, inp.terms, inp.schedule, inp.membership, inp.inventory_held, inp.inventory_posted,
         inp.prices, inp.fx_rates, inp.valuation_date; agreement_ref = inp.agreement_ref,
-        known_at = inp.known_at, recorded_at = inp.recorded_at, business_day = inp.business_day,
+        known_at = inp.known_at, recorded_at = inp.recorded_at, valuation_calendar = inp.valuation_calendar,
         trade_references = inp.trade_references, netting_set_ref = inp.netting_set_ref,
         counterparty = inp.counterparty, known_netting_sets = inp.known_netting_sets
     )
@@ -74,24 +74,36 @@ function expected_trades(r::VariationMarginResult)
     return Int64(count(id -> !(id in excluded), r.membership.trade_ids))
 end
 
-# Every exact value of a stored and read-back result equals the original (computed results
-# carry the amounts and the pools; a rejected result carries no amounts and no pools).
+# Every exact value of a stored and read-back result equals the original, and every display
+# figure (a name ending in _rounded) is the exact figure rounded half-even to the minor unit
+# (computed results carry the amounts and the pools; a rejected result carries no computed
+# amount, and keeps the exposure and the pools when its base currency has a minor unit, L-5).
 function check_values(r::VariationMarginResult, back::NamedTuple)
     @test back.outcome == r.outcome
     @test back.payer == (r.outcome === :rejected ? nothing : r.payer)
     @test back.trades == expected_trades(r)
-    for field in (:netting_set_exposure, :credit_support_amount, :collateral_position, :difference, :amount)
+    for field in (:credit_support_amount, :collateral_position, :difference, :amount)
         @test getproperty(back, field) == expected_amount(r, field)
     end
     @test back.rejections == sorted_rejections(r)
     @test back.excluded_trades == (r.outcome === :rejected ? nothing : r.excluded_trades)
-    r.outcome === :rejected && return
-    base = r.terms.base_currency
+    base = r.terms === nothing ? nothing : r.terms.base_currency
+    storable = base !== nothing && VeridianCollateral.has_minor_unit(base)
+    @test back.netting_set_exposure == (storable ? r.netting_set_exposure : nothing)
+    if !storable
+        @test back.pool_held === nothing && back.pool_posted === nothing
+        return
+    end
+    shown(x) = x === nothing ? nothing : round_half_even_to_minor_unit(x, base)
     for (side, pool) in ((:pool_held, r.pool_held), (:pool_posted, r.pool_posted))
         p, b = pool, getproperty(back, side)
+        if p === nothing
+            @test b === nothing
+            continue
+        end
         @test b.pool_value == p.pool_value
-        @test b.value_before_limit == p.value_before_limit
-        @test b.concentration_excess == p.concentration_excess
+        @test b.value_before_limit_rounded == shown(p.value_before_limit)
+        @test b.concentration_excess_rounded == shown(p.concentration_excess)
         @test length(b.lines) == length(p.lines)
         for (l, bl) in zip(p.lines, b.lines)
             @test bl.asset_ref == l.asset_ref
@@ -100,15 +112,15 @@ function check_values(r::VariationMarginResult, back::NamedTuple)
             @test bl.haircut == (l.eligible_line === nothing ? nothing : l.eligible_line.haircut)
             @test bl.fx_haircut == l.fx_haircut
             @test bl.fx_rate == l.fx_rate
-            @test bl.value_after_haircut_rounded == round_half_even_to_minor_unit(value_after_haircut(l), base)
+            @test bl.value_after_haircut_rounded == shown(value_after_haircut(l))
         end
         @test length(b.concentration_checks) == length(p.concentration_checks)
         for (c, bc) in zip(p.concentration_checks, b.concentration_checks)
             @test bc.concentration_group == c.concentration_group
             @test bc.max_share == c.max_share
-            @test bc.group_value == c.group_value
-            @test bc.cap_rounded == round_half_even_to_minor_unit(c.cap, base)
-            @test bc.excess == c.excess
+            @test bc.group_value_rounded == shown(c.group_value)
+            @test bc.cap_rounded == shown(c.cap)
+            @test bc.excess_rounded == shown(c.excess)
         end
     end
     return
@@ -182,7 +194,7 @@ end
 end
 
 @testset "the exposure node: trades and exposure, or the missing present values" begin
-    inp = demo_inputs(:post)
+    inp = demo_inputs(:post; calendars = DEMO_CALENDARS)
     pvs = priced_demo_book(VeridianCollateral.DEMO_TRADE_COUNT)
     dict = Dict{String, Decimal}(zip(pvs.ids, pvs.decs))
     e = netting_set_exposure(dict, inp.membership, inp.trade_references, "NS-1", "CP-1", Set(["NS-1"]))
@@ -197,6 +209,12 @@ end
     rec2 = exposure_record(e2; base_currency = "USD")
     @test keys(rec2) == (:missing_present_values,)
     @test rec2.missing_present_values == ["T0007"]
+
+    # Every trade terminated: the real zero, whose currency the collateral call takes from the terms (M-2).
+    none = netting_set_exposure(Dict{String, Decimal}(), NettingSetMembership(trade_ids = Set{String}()), inp.trade_references, "NS-1", "CP-1", Set(["NS-1"]))
+    @test none.exposure == 0
+    @test exposure_record(none; base_currency = nothing) == (trades = Int64(0),)
+    @test_throws ArgumentError exposure_record(e; base_currency = nothing)   # negative control: trades need a currency
 end
 
 @testset "an inexact amount throws StorageBoundaryError naming the field" begin
@@ -217,19 +235,19 @@ end
     @test result_record(with_struct(r; difference = dec("0.0001"))).difference == VC.Money(dec("0.0001"), "USD")
 end
 
-@testset "an inexact pool amount throws, naming the pool and the field" begin
+@testset "an inexact pool value throws, naming the pool; the display figures are rounded (H-1)" begin
     r = run_golden(golden("G-17"))
     p = r.pool_held
     bad = dec(1) / 3
+    third = VC.Money(dec("0.33"), "USD")
     pool(; kw...) = with_struct(p; kw...)
     @test throws_naming(() -> result_record(with_struct(r; pool_held = pool(pool_value = bad))), "pool_held.pool_value")
-    @test throws_naming(() -> result_record(with_struct(r; pool_held = pool(value_before_limit = bad))), "pool_held.value_before_limit")
-    @test throws_naming(() -> result_record(with_struct(r; pool_held = pool(concentration_excess = bad))), "pool_held.concentration_excess")
+    @test result_record(with_struct(r; pool_held = pool(value_before_limit = bad))).pool_held.value_before_limit_rounded == third
+    @test result_record(with_struct(r; pool_held = pool(concentration_excess = bad))).pool_held.concentration_excess_rounded == third
     check = p.concentration_checks[1]
     with_check(; kw...) = pool(concentration_checks = [with_struct(check; kw...)])
-    field(name) = "pool_held.concentration[$(check.concentration_group)].$name"
-    @test throws_naming(() -> result_record(with_struct(r; pool_held = with_check(group_value = bad))), field("group_value"))
-    @test throws_naming(() -> result_record(with_struct(r; pool_held = with_check(excess = bad))), field("excess"))
+    @test only(result_record(with_struct(r; pool_held = with_check(group_value = bad))).pool_held.concentration_checks).group_value_rounded == third
+    @test only(result_record(with_struct(r; pool_held = with_check(excess = bad))).pool_held.concentration_checks).excess_rounded == third
     line = p.lines[1]
     with_line(; kw...) = pool(lines = [with_struct(line; kw...); p.lines[2:end]])
     @test throws_naming(
@@ -263,19 +281,26 @@ end
     end
 end
 
-@testset "a rejected result has no amounts and no pools" begin
+@testset "a rejected result has no computed amount; it keeps the exposure and the pools (L-5)" begin
+    # spec: 32d RejectIncompleteInputs (credit_support_amount, collateral_position, difference, amount,
+    #       payer null; netting_set_exposure, pool_held, pool_posted as computed)
     rejected = [c for c in GOLDEN_CASES if c.outcome == :rejected]
     @test !isempty(rejected)
-    amounts = (
-        :amount, :payer, :netting_set_exposure, :credit_support_amount, :collateral_position,
-        :difference, :pool_held, :pool_posted, :excluded_trades,
-    )
+    amounts = (:amount, :payer, :credit_support_amount, :collateral_position, :difference, :excluded_trades)
+    kept = 0
     for c in rejected
-        rec = result_record(run_golden(c))
+        r = run_golden(c)
+        rec = result_record(r)
         @test rec.outcome == "rejected"
         @test !any(k -> haskey(rec, k), amounts)
         @test !isempty(rec.rejections)
+        storable = r.terms.base_currency !== nothing && VeridianCollateral.has_minor_unit(r.terms.base_currency)
+        @test haskey(rec, :netting_set_exposure) == (storable && r.netting_set_exposure !== nothing)
+        @test haskey(rec, :pool_held) == (storable && r.pool_held !== nothing)
+        @test haskey(rec, :pool_posted) == (storable && r.pool_posted !== nothing)
+        kept += haskey(rec, :pool_held)
     end
+    @test kept > 0   # negative control: the rule is exercised
 end
 
 @testset "no known_at or recorded_at key, and collateral calls at different known_at give the same record" begin
@@ -291,7 +316,7 @@ end
         c.exposure, terms, demo_schedule(lines = demo_lines()), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = c.holdings), CollateralInventory(holdings = c.posted), c.prices,
         DEMO_FX, VALUATION_DATE; agreement_ref = AGREEMENT_REF, known_at = DateTime(2030, 1, 1, 9, 0),
-        recorded_at = DateTime(2030, 1, 1, 9, 1), business_day = us_gov_business_day,
+        recorded_at = DateTime(2030, 1, 1, 9, 1), valuation_calendar = US_GOV,
         trade_references = demo_trade_refs(), netting_set_ref = NETTING_SET_REF, counterparty = COUNTERPARTY,
         known_netting_sets = KNOWN_NETTING_SETS
     )

@@ -41,7 +41,7 @@ module GoldenRecords
         inventory_posted = c.posted_absent ? nothing : CollateralInventory(holdings = c.posted)
         membership = NettingSetMembership(trade_ids = Set(["T-1"]))
         schedule = demo_schedule(lines = c.lines === nothing ? demo_lines() : c.lines)
-        return collateral_call_margin(
+        return variation_margin_result(
             c.exposure, terms, schedule, membership, inventory_held, c.prices, DEMO_FX, VALUATION_DATE;
             inventory_posted = inventory_posted
         )
@@ -58,6 +58,13 @@ end # module GoldenRecords
 golden_ids_not_warmed(types::Dict{String, DataType}, warmed::Set{DataType})::Vector{String} =
     sort!([id for (id, t) in types if !(t in warmed)])
 
+# The golden cases whose record no job can give, with the reason. Only these are left out of the guard, and the
+# test checks that each is indeed not warmed (an entry that a warm-up case covers must be removed).
+const NOT_A_JOB_RECORD = Dict(
+    "G-38" => "an absent posted inventory: collateral_inventory_posted is a required input of " *
+        "collateral:vm_collateral_call, so its absence is a Rejection, never a stored record",
+)
+
 @testset "every golden case's raw record type was produced by the collateral warm-up (D-143)" begin
     # the warm-up cases run directly (no job, no Arrow): their outcomes and raw record types
     warm = Dict(c.name => W.case_record(c) for c in W.COLLATERAL_WARM_UP_CASES)
@@ -67,7 +74,8 @@ golden_ids_not_warmed(types::Dict{String, DataType}, warmed::Set{DataType})::Vec
     warmed = Set{DataType}(typeof(r) for r in values(warm))
     types = GoldenRecords.raw_types()
     println("golden raw record types: ", length(Set(values(types))), "; warm-up record types: ", length(warmed))
-    @test golden_ids_not_warmed(types, warmed) == String[]   # a failure lists the golden ids
+    # a failure lists the golden ids; the cases no job can give are named in NOT_A_JOB_RECORD
+    @test golden_ids_not_warmed(types, warmed) == sort!(collect(keys(NOT_A_JOB_RECORD)))
     # negative control: with no warmed type every golden case is listed
     @test golden_ids_not_warmed(types, Set{DataType}()) == sort!(collect(keys(types)))
 end

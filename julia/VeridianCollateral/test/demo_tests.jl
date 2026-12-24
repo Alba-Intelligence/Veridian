@@ -6,12 +6,12 @@
 
 # collateral_call on the exposure e with the inputs of one demo side.
 function demo_collateral_call(side::Symbol, e::Decimal)
-    i = demo_inputs(side)
+    i = demo_inputs(side; calendars = DEMO_CALENDARS)
     return collateral_call(
         e, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
         i.prices, i.fx_rates, i.valuation_date;
         agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
-        business_day = i.business_day, trade_references = i.trade_references,
+        valuation_calendar = i.valuation_calendar, trade_references = i.trade_references,
         netting_set_ref = i.netting_set_ref, counterparty = i.counterparty,
         known_netting_sets = i.known_netting_sets
     )
@@ -50,9 +50,17 @@ end
     end
 end
 
-@testset "demo_inputs: the side is :post or :receive" begin
-    @test_throws ArgumentError demo_inputs(:other)
-    i = demo_inputs(:post)
+@testset "demo_inputs: the side is :post or :receive; the calendar is the one given (M-3)" begin
+    @test_throws ArgumentError demo_inputs(:other; calendars = DEMO_CALENDARS)
+    i = demo_inputs(:post; calendars = DEMO_CALENDARS)
+    @test i.valuation_calendar == US_GOV
+    @test_throws UndefKeywordError demo_inputs(:post)   # no calendar is taken by default
+    e = try
+        demo_inputs(:post; calendars = [c for c in DEMO_CALENDARS if c.name != "US_GOV"])
+    catch err
+        err
+    end
+    @test e isa InputError && e.field == "csa_terms.valuation_calendar"
     @test i.valuation_date == Date(2026, 12, 15)
     @test length(i.membership.trade_ids) == 1000
     @test i.inventory_held == CollateralInventory(holdings = CollateralHolding[])

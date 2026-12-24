@@ -7,10 +7,11 @@ using Dates: Date
 using JSON: JSON
 using VeridianCanonical: Money, result_id
 using VeridianCollateral: VeridianCollateral
-using VeridianIRSBook: demo_book
+using VeridianIRSBook: demo_book, demo_calendars
 using VeridianInstruments: present_value
 using VeridianResults: VeridianResults
 
+const COLL_CALENDARS = demo_calendars(Date(2026, 12, 15))
 const EXPOSURE = W.production_model_code("collateral:exposure")
 const VM_COLLATERAL_CALL = W.production_model_code("collateral:vm_collateral_call")
 const COLL_N = 20
@@ -106,7 +107,7 @@ end
 # (1) collateral:exposure -----------------------------------------------------------------
 
 @testset "as priced equals netting_set_exposure over the pvs; the post side is negative (1)" begin
-    i = VeridianCollateral.demo_inputs(:post; n = COLL_N)
+    i = VeridianCollateral.demo_inputs(:post; n = COLL_N, calendars = COLL_CALENDARS)
     ref = VeridianCollateral.netting_set_exposure(
         priced_pvs(COLL_N), i.membership, i.trade_references, i.netting_set_ref, i.counterparty, i.known_netting_sets
     )
@@ -167,7 +168,7 @@ end
 
 @testset "the vm collateral call equals collateral_call directly: the post side delivers by the bank, the receive side by the counterparty (2)" begin
     for (side, view, payer) in (("post", "as_priced", "bank"), ("receive", "mirror", "counterparty"))
-        i = VeridianCollateral.demo_inputs(Symbol(side); n = COLL_N)
+        i = VeridianCollateral.demo_inputs(Symbol(side); n = COLL_N, calendars = COLL_CALENDARS)
         pvs = priced_pvs(COLL_N)
         view == "mirror" && (pvs = Dict(id => -v for (id, v) in pvs))
         e = VeridianCollateral.netting_set_exposure(pvs, i.membership, i.trade_references, i.netting_set_ref, i.counterparty, i.known_netting_sets)
@@ -175,7 +176,7 @@ end
             e.exposure, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
             i.prices, i.fx_rates, i.valuation_date;
             agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
-            business_day = i.business_day, trade_references = i.trade_references,
+            valuation_calendar = i.valuation_calendar, trade_references = i.trade_references,
             netting_set_ref = i.netting_set_ref, counterparty = i.counterparty,
             known_netting_sets = i.known_netting_sets
         )
@@ -202,16 +203,64 @@ end
     @test ok.outcome == "delivery"   # negative control
 end
 
-@testset "an unknown valuation calendar is a stored rejection naming valuation_calendar (2)" begin
+@testset "an unknown valuation calendar is a stored rejection, invalid_term valuation_calendar, once (2, L-2)" begin
     pre = exposure_prerequisite("post", "as_priced")
     inputs = vm_inputs("post")
     inputs["csa_terms"] = changed_terms("post", "valuation_calendar" => "NOWHERE")
     out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), inputs, pre))
     @test out.outcome == "rejected"
-    @test any(r -> r.reason == "missing_input" && r.item == "valuation_calendar", out.rejections)
-    @test VeridianCollateral.calendar_named("US_GOV")(Date(2026, 12, 25)) == false
-    @test VeridianCollateral.calendar_named("US_GOV")(Date(2026, 12, 15)) == true
-    @test VeridianCollateral.calendar_named("NOWHERE") === nothing
+    @test [(r.reason, r.item) for r in out.rejections] == [("invalid_term", "valuation_calendar")]
+    inputs["csa_terms"] = changed_terms("post", "valuation_calendar" => nothing)
+    out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), inputs, pre))
+    @test [(r.reason, r.item) for r in out.rejections] == [("missing_term", "valuation_calendar")]
+    @test VeridianCollateral.calendar_named("NOWHERE", COLL_CALENDARS) === nothing
+end
+
+@testset "the valuation calendar is the pricer's full US_GOV: Thanksgiving is not a valuation date (2, M-3)" begin
+    day = "2026-11-26"
+    inputs = vm_inputs("post"; valuation_date = day)
+    for file in ("collateral_prices", "fx_rates")
+        inputs[file] = text_bytes(replace(String(copy(inputs[file])), "2026-12-15" => day))
+    end
+    pre = exposure_prerequisite("post", "as_priced")
+    out = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL; as_of = day * "T00:00:00.000000Z"), inputs, pre))
+    @test out.outcome == "rejected"
+    @test [(r.reason, r.item) for r in out.rejections] == [("not_a_valuation_date", "not a business day: $day")]
+    ok = codec_round_trip(W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), pre))
+    @test ok.outcome == "delivery"   # negative control: 2026-12-15 is a business day
+end
+
+@testset "an exposure not in the base currency is a Rejection naming both currencies (2, M-1)" begin
+    eur = Dict{String, Any}("exposure" => (trades = Int64(COLL_N), netting_set_exposure = Money(1, "EUR")))
+    reason = rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), eur))
+    @test reason !== nothing && occursin("EUR", reason) && occursin("base currency USD", reason)
+    usd = Dict{String, Any}("exposure" => (trades = Int64(COLL_N), netting_set_exposure = Money(1, "USD")))
+    @test rejection_reason(() -> W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"), usd)) === nothing
+    # the present values carry the trades' notional currency
+    rows = W.pv_chunk(model_job("irs:pv_chunk"), chunk_inputs(0; n = COLL_N, size = COLL_SIZE), Dict{String, Any}())
+    book = demo_book(COLL_SIZE; as_of = BOOK_AS_OF, seed = 1)
+    @test [r.present_value.currency for r in rows] == [string(s.fixed.notional.currency) for s in book]
+end
+
+@testset "a netting set with every trade terminated has the real exposure zero, in the base currency (1, 2, M-2)" begin
+    pre = Dict{String, Any}()
+    for i in 0:div(COLL_N - 1, COLL_SIZE)
+        ids = ["T" * lpad(string(k), 4, '0') for k in (i * COLL_SIZE + 1):((i + 1) * COLL_SIZE)]
+        inputs = with_inputs(chunk_inputs(i; n = COLL_N, size = COLL_SIZE), "terminated_trades" => JSON.json(ids))
+        pre["chunk_$i"] = codec_round_trip(W.pv_chunk(model_job("irs:pv_chunk"), inputs, Dict{String, Any}()))
+    end
+    @test all(isempty, values(pre))
+    exposure = codec_round_trip(W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs("post", "as_priced"; n = 0), pre))
+    @test exposure == (trades = Int64(0),)
+    out = codec_round_trip(
+        W.vm_collateral_call(coll_job(VM_COLLATERAL_CALL), vm_inputs("post"; n = 0), Dict{String, Any}("exposure" => exposure))
+    )
+    @test out.outcome == "no_collateral_call"
+    @test out.trades == 0
+    @test out.netting_set_exposure == Money(0, "USD")
+    # negative control: a member trade with no present value is still missing, never zero
+    missing = codec_round_trip(W.collateral_exposure(coll_job(EXPOSURE), exposure_inputs("post", "as_priced"; n = 1), pre))
+    @test missing.missing_present_values == ["T0001"]
 end
 
 @testset "a JSON number in an amount is a rejection naming the field path (2)" begin

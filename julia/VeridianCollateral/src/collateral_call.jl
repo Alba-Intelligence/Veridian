@@ -75,20 +75,67 @@ function term_rejections(t::CsaTerms)::Set{RejectionItem}
     return Set(p for p in problems if p !== nothing)
 end
 
-"The schedule's missing FX haircut, lower maturity bounds and concentration limits, each named."
+"""
+The schedule's missing FX haircut, lower maturity bounds and concentration limits (missing_term), and its
+terms out of range (invalid_term, 32 EligibleCollateralSchedule.is_complete), each named:
+- "fx_haircut" when the FX haircut is below 0;
+- "eligible_line.<line_ref>.haircut" when a line's haircut is below 0, or is 1 or more, or, for a cash
+  line, when the haircut plus the FX haircut is 1 or more (no value would be left: the FX haircut is added
+  to the haircut of cash not in the base currency, A-18);
+- "concentration_limit.<group>.max_share" when a share is below 0 or above 1.
+"""
 function schedule_rejections(s::EligibleCollateralSchedule)::Set{RejectionItem}
     items = Set{RejectionItem}()
-    s.fx_haircut === nothing && push!(items, RejectionItem(:missing_term, "fx_haircut"))
+    fx = s.fx_haircut
+    fx === nothing && push!(items, RejectionItem(:missing_term, "fx_haircut"))
+    fx !== nothing && fx < 0 && push!(items, RejectionItem(:invalid_term, "fx_haircut"))
     for line in s.lines
         if line.form == :security && line.maturity_from_years === nothing
             push!(items, RejectionItem(:missing_term, "eligible_line.$(line.line_ref).maturity_from"))
         end
+        h = line.haircut
+        cut_too_large = h >= 1 || (line.form == :cash && fx !== nothing && h + fx >= 1)
+        (h < 0 || cut_too_large) && push!(items, RejectionItem(:invalid_term, "eligible_line.$(line.line_ref).haircut"))
         group = line.concentration_group
         if group !== nothing && !any(c -> c.concentration_group == group, s.concentration_limits)
             push!(items, RejectionItem(:missing_term, "concentration_limit.$group"))
         end
     end
+    for c in s.concentration_limits
+        0 <= c.max_share <= 1 ||
+            push!(items, RejectionItem(:invalid_term, "concentration_limit.$(c.concentration_group).max_share"))
+    end
     return items
+end
+
+"""
+The valuation date against the valuation calendar the terms name (32 CsaTerms.valuation_calendar). No item
+when the terms or the name are absent (their own missing_term, never a second item). invalid_term
+"valuation_calendar" when no calendar of that name is given (`calendar` is nothing, or has another name).
+not_a_valuation_date "outside the valuation calendar <name>: <date>" when the date is outside the calendar's
+validity (never taken as open), and "not a business day: <date>" on a weekend day or a holiday.
+"""
+function calendar_rejections(
+        terms::Union{Nothing, CsaTerms}, calendar::Union{Nothing, ValuationCalendar}, valuation_date::Date
+    )::Set{RejectionItem}
+    (terms === nothing || terms.valuation_calendar === nothing) && return Set{RejectionItem}()
+    name = terms.valuation_calendar
+    (calendar === nothing || calendar.name != name) && return Set([RejectionItem(:invalid_term, "valuation_calendar")])
+    covers(calendar, valuation_date) ||
+        return Set([RejectionItem(:not_a_valuation_date, "outside the valuation calendar $name: $valuation_date")])
+    is_business_day(calendar, valuation_date) && return Set{RejectionItem}()
+    return Set([RejectionItem(:not_a_valuation_date, "not a business day: $valuation_date")])
+end
+
+"""
+Refuses a price or an FX rate that is not above zero (32 PricesAndRatesNeverDefaulted): an ArgumentError
+naming the key of `values` (an asset_ref or a currency). The JSON parsers refuse it first, by field path.
+"""
+function check_positive(values::AbstractDict, what::AbstractString)
+    for (key, v) in values
+        v > 0 || throw(ArgumentError("$what of $key must be above zero, got $v"))
+    end
+    return nothing
 end
 
 # Each eligible line whose currency has no known minor unit, named once (D-142, G-42).
@@ -136,14 +183,15 @@ end
 """
     collateral_call(exposure, terms, schedule, membership, inventory_held, inventory_posted,
                 prices, fx_rates, valuation_date; agreement_ref, known_at, recorded_at,
-                business_day, trade_references, netting_set_ref, counterparty, known_netting_sets)
+                valuation_calendar, trade_references, netting_set_ref, counterparty, known_netting_sets)
 
 One variation margin check (32b ComputeVariationMargin, two-way, D-141). Every input is
 nothing when its version is absent; `prices` and `fx_rates` are the dictionaries of
-`pool_valuation`. Both inventories are valued by the same schedule and rules (ASSUMED
-symmetric, 32e). Required keywords, with no default:
-- `business_day`: the valuation calendar, a function Date -> Bool; nothing when it is
-  not available (missing_input "valuation_calendar");
+`pool_valuation`, each value above zero (an ArgumentError otherwise). Both inventories are
+valued by the same schedule and rules (ASSUMED symmetric, 32e). Required keywords, with no default:
+- `valuation_calendar`: the ValuationCalendar the terms name (calendar_named), or nothing
+  when no calendar of that name is available (invalid_term "valuation_calendar", see
+  calendar_rejections);
 - `trade_references`, `netting_set_ref`, `counterparty`, `known_netting_sets`: the
   references that list the excluded trades (16) and resolve the netting set names;
 - `agreement_ref`, `known_at`, `recorded_at`: the identities of the result, carried as
@@ -161,10 +209,12 @@ function collateral_call(
         inventory_held::Union{Nothing, CollateralInventory}, inventory_posted::Union{Nothing, CollateralInventory},
         prices::AbstractDict, fx_rates::AbstractDict, valuation_date::Date;
         agreement_ref::AbstractString, known_at::DateTime, recorded_at::DateTime,
-        business_day::Union{Nothing, Function}, trade_references::AbstractVector{TradeReferences},
+        valuation_calendar::Union{Nothing, ValuationCalendar}, trade_references::AbstractVector{TradeReferences},
         netting_set_ref::AbstractString, counterparty::AbstractString,
         known_netting_sets::AbstractSet{<:AbstractString}
     )::VariationMarginResult
+    check_positive(prices, "the price")
+    check_positive(fx_rates, "the FX rate")
     # Gates: every input, named. Nothing below reads an absent one.
     items = Set{RejectionItem}()
     terms === nothing ? push!(items, RejectionItem(:missing_term, "csa_terms")) : union!(items, term_rejections(terms))
@@ -179,11 +229,7 @@ function collateral_call(
     inventory_held === nothing && push!(items, RejectionItem(:missing_input, "collateral_inventory"))
     inventory_posted === nothing && push!(items, RejectionItem(:missing_input, "collateral_inventory_posted"))
     exposure === nothing && push!(items, RejectionItem(:missing_input, "netting_set_exposure"))
-    if business_day === nothing
-        push!(items, RejectionItem(:missing_input, "valuation_calendar"))
-    elseif !business_day(valuation_date)
-        push!(items, RejectionItem(:not_a_valuation_date, "not a business day: $valuation_date"))
-    end
+    union!(items, calendar_rejections(terms, valuation_calendar, valuation_date))
     if membership !== nothing
         for id in sort(collect(membership.trade_ids))
             any(t -> t.trade_id == id, trade_references) ||

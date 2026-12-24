@@ -80,15 +80,15 @@
 --     the "risk exposure amount" of 19d and 22. Qualified name NEW.
 --   credit support amount (R): the signed collateral the agreement requires:
 --     positive held by the bank, negative posted by the bank.
---   collateral position (B): pool value held less pool value posted. NEW.
---   difference (D): R - B; positive, collateral moves to the bank. NEW.
---   payer: the party that makes the transfer: counterparty or bank. NEW.
+--   collateral position (B): pool value held less pool value posted.
+--   difference (D): R - B; positive, collateral moves to the bank.
+--   payer: the party that makes the transfer: counterparty or bank.
 --   delivery amount, return amount: a transfer that builds up collateral in
 --     the direction R requires; one that gives collateral back.
 --   collateral call: here the delivery or return amount computed, not a demand
 --     sent to anyone (D-139 (1)). no collateral call: no amount is due: |D| below the
---     MTA, D = 0, or an amount that rounds to 0. NEW.
---   rejection item: the reason and the named item behind a rejection. NEW.
+--     MTA, D = 0, or an amount that rounds to 0.
+--   rejection item: the reason and the named item behind a rejection.
 
 use "./32-collateral-agreements.allium" as agr
 use "./32e-collateral-pool-valuation.allium" as pv

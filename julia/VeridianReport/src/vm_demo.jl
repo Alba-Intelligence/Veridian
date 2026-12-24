@@ -41,6 +41,29 @@ function vm_inputs_digest(side::Symbol, view::AbstractString, n::Integer)::Vecto
 end
 
 """
+    vm_demo_inputs(side::Symbol; n::Integer)
+
+The demo inputs of `side` (VeridianCollateral.demo_inputs) with the valuation calendar taken from the
+pricer's calendars at the demo valuation date (VeridianIRSBook.demo_calendars), as the worker's
+collateral:vm_collateral_call does: one calendar for the pricer and the collateral call.
+"""
+vm_demo_inputs(side::Symbol; n::Integer) = VeridianCollateral.demo_inputs(
+    side; n, calendars = VeridianIRSBook.demo_calendars(VeridianCollateral.DEMO_VALUATION_DATE),
+)
+
+"""
+    vm_statement_facts(i)::NamedTuple
+
+The facts of the statement from the demo inputs `i` (vm_demo_inputs): the identities, the valuation
+date and the CSA terms. The stored records do not hold the terms: they are read from the agreement
+inputs, here the demo fixtures of the side.
+"""
+vm_statement_facts(i)::NamedTuple = (
+    agreement_ref = i.agreement_ref, counterparty = i.counterparty, netting_set_ref = i.netting_set_ref,
+    valuation_date = i.valuation_date, terms = i.terms,
+)
+
+"""
     vm_statement_single(side::Symbol; n = 1000, chunk_size = 50, heading_level = 1)::String
 
 The collateral call statement of the demo book for `side`: :receive (book view "mirror", the bank receives
@@ -51,7 +74,7 @@ function vm_statement_single(side::Symbol; n::Int = 1000, chunk_size::Int = 50, 
     n >= 1 || throw(ArgumentError("n must be at least 1, got $n"))
     chunk_size >= 1 || throw(ArgumentError("chunk_size must be at least 1, got $chunk_size"))
     view = side == :receive ? "mirror" : "as_priced"
-    i = VeridianCollateral.demo_inputs(side; n)
+    i = vm_demo_inputs(side; n)
     e = VeridianCollateral.netting_set_exposure(
         vm_present_values(side, n, chunk_size), i.membership, i.trade_references,
         i.netting_set_ref, i.counterparty, i.known_netting_sets,
@@ -61,17 +84,13 @@ function vm_statement_single(side::Symbol; n::Int = 1000, chunk_size::Int = 50, 
         e.exposure, i.terms, i.schedule, i.membership, i.inventory_held, i.inventory_posted,
         i.prices, i.fx_rates, i.valuation_date;
         agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
-        business_day = i.business_day, trade_references = i.trade_references,
+        valuation_calendar = i.valuation_calendar, trade_references = i.trade_references,
         netting_set_ref = i.netting_set_ref, counterparty = i.counterparty,
         known_netting_sets = i.known_netting_sets,
-    )
-    facts = (
-        agreement_ref = i.agreement_ref, counterparty = i.counterparty, netting_set_ref = i.netting_set_ref,
-        valuation_date = i.valuation_date, terms = i.terms,
     )
     return render_collateral_call_statement(
         VeridianCollateral.result_record(result), exposure;
         title = VM_DEMO_TITLES[side] * " (" * STATEMENT_PHRASE * ")",
-        inputs_digest = vm_inputs_digest(side, view, n), facts = facts, heading_level = heading_level,
+        inputs_digest = vm_inputs_digest(side, view, n), facts = vm_statement_facts(i), heading_level = heading_level,
     )
 end

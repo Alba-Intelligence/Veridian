@@ -31,7 +31,7 @@ function grid_margin(c)
     )
     posted = c.p == 0 ? EMPTY_POSTED :
         CollateralInventory(holdings = [cash_holding("USD-POSTED", "USD", VeridianCollateral.format_amount(c.p))])
-    return collateral_call_margin(
+    return variation_margin_result(
         c.e, terms, demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])), held,
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; inventory_posted = posted
     )

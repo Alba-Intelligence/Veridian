@@ -4,6 +4,7 @@
 using Dates
 using Test
 using VeridianCollateral
+import VeridianIRSBook
 
 const VALUATION_DATE = Date(2026, 12, 15)
 
@@ -110,10 +111,11 @@ const MAT_UST_1_5Y = Date(2029, 12, 15)  # 3 y
 const MAT_UST_5_10Y = Date(2034, 12, 15) # 8 y
 const MAT_IG = Date(2031, 12, 15)        # 5 y, the IG band has no upper end
 
-# The valuation calendar of the demo (A-09, A-14): USD business days, Monday to
-# Friday, less the holidays listed here (ASSUMED list for the tests).
-const US_GOV_HOLIDAYS = Set([Date(2026, 12, 25), Date(2027, 1, 1)])
-us_gov_business_day(d::Date)::Bool = dayofweek(d) <= 5 && !(d in US_GOV_HOLIDAYS)
+# The valuation calendar of the demo (A-09, A-14): the full US_GOV calendar of the pricer
+# (VeridianIRSBook.demo_calendars, valid from two years before the valuation date to 36 after),
+# never a short list of holidays (audit M-3).
+const DEMO_CALENDARS = VeridianIRSBook.demo_calendars(VALUATION_DATE)
+const US_GOV = calendar_named("US_GOV", DEMO_CALENDARS)
 
 # The identities of the demo agreement, passed to collateral_call (ASSUMED values).
 const AGREEMENT_REF = "CSA-CP1-NS1"
@@ -129,19 +131,19 @@ demo_trade_refs() = [TradeReferences(trade_id = "T-1", counterparty_ref = COUNTE
 # An empty posted inventory (a present version with no holdings: a real zero).
 const EMPTY_POSTED = CollateralInventory(holdings = CollateralHolding[])
 
-# collateral_call with the demo identities and calendar; any keyword replaces one of them.
-# inventory_held is positional; inventory_posted defaults to an empty version, and
-# nothing passed for either models an absent version.
-function collateral_call_margin(
+# The VariationMarginResult of collateral_call with the demo identities and calendar; any keyword
+# replaces one of them. inventory_held is positional; inventory_posted defaults to an empty
+# version, and nothing passed for either models an absent version.
+function variation_margin_result(
         exposure, terms, schedule, membership, inventory_held, prices, fx, valuation_date::Date;
         inventory_posted = EMPTY_POSTED,
-        business_day = us_gov_business_day, trade_references = demo_trade_refs(),
+        valuation_calendar = US_GOV, trade_references = demo_trade_refs(),
         netting_set_ref = NETTING_SET_REF, counterparty = COUNTERPARTY, known_netting_sets = KNOWN_NETTING_SETS
     )
     return collateral_call(
         exposure, terms, schedule, membership, inventory_held, inventory_posted, prices, fx, valuation_date;
         agreement_ref = AGREEMENT_REF, known_at = KNOWN_AT, recorded_at = RECORDED_AT,
-        business_day = business_day, trade_references = trade_references,
+        valuation_calendar = valuation_calendar, trade_references = trade_references,
         netting_set_ref = netting_set_ref, counterparty = counterparty,
         known_netting_sets = known_netting_sets
     )

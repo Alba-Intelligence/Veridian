@@ -102,7 +102,7 @@ const AGREEMENT_JSON = """
     # A missing term is nothing, and collateral_call names it (missing_term), never a default.
     t2 = parse_csa_terms(json_with(CSA_JSON, "\"minimum_transfer_amount\": \"500000.00\",", ""))
     @test t2.minimum_transfer_amount === nothing
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("3456789.12"), t2, demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE
@@ -134,7 +134,7 @@ end
     # A missing FX haircut is nothing, and collateral_call names it.
     s2 = parse_schedule(json_with(SCHEDULE_JSON, "\"fx_haircut\": \"0.08\",", ""))
     @test s2.fx_haircut === nothing
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("3456789.12"), usd_terms(), s2, NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE
@@ -201,7 +201,7 @@ end
 
     # A security with no maturity date is nothing, and collateral_call names the asset (ineligible_asset).
     no_maturity = parse_inventory("""{"holdings": [{"asset_ref": "UST-F", "description": "UST F", "asset_class": "US Treasury", "form": "security", "currency": "USD", "quantity": "2000000.00"}]}""")
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         no_maturity, Dict("UST-F" => dec("100.00")), DEMO_FX, VALUATION_DATE
     )
@@ -236,7 +236,7 @@ end
 
     # A missing price is nothing in the map: collateral_call names the security (missing_price).
     no_price = parse_prices(PRICES_JSON).prices
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [security_holding("UST-F", "UST F", "US Treasury", "2000000.00", MAT_UST_1_5Y)]),
         no_price, DEMO_FX, VALUATION_DATE
@@ -264,7 +264,7 @@ end
     @test e.field == "fx_rates.base_currency"
 
     # CHF is missing on purpose (A-21): collateral_call names the pair and the date (missing_fx_rate).
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "500000.00"), cash_holding("CHF-CASH", "CHF", "1000000.00")]),
         Dict{String, Decimal}(), f.rates, VALUATION_DATE
@@ -306,7 +306,7 @@ end
         {"trade_id": "T-2", "counterparty_ref": "CP-1"}]}"""
     )
     @test two[2].netting_set_ref === nothing
-    r = collateral_call_margin(
+    r = variation_margin_result(
         dec("1000000.00"), usd_terms(), demo_schedule(), NettingSetMembership(trade_ids = Set(["T-1", "T-2"])),
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "1000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; trade_references = two
@@ -360,7 +360,7 @@ end
         parse_inventory(POSTED_EMPTY_JSON; name = "collateral_inventory_posted"),
         p.prices, f.rates, p.valuation_date;
         agreement_ref = a.agreement_ref, known_at = KNOWN_AT, recorded_at = RECORDED_AT,
-        business_day = us_gov_business_day, trade_references = parse_trade_references(REFS_JSON),
+        valuation_calendar = US_GOV, trade_references = parse_trade_references(REFS_JSON),
         netting_set_ref = a.netting_set_ref, counterparty = a.counterparty,
         known_netting_sets = a.known_netting_sets
     )

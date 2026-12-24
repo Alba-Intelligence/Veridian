@@ -8,8 +8,11 @@
 #   julia --project=vm_report_env build_vm_statement.jl stored SIDE N OUT.md EXPOSURE_RESULT VM_RESULT
 #       Decodes the stored records of the collateral:exposure node (EXPOSURE_RESULT) and the collateral:vm_collateral_call
 #       node (VM_RESULT) with read_result, and renders the statement from them with render_collateral_call_statement.
-#       It does NOT call collateral_call or netting_set_exposure: the arithmetic ran in the workers. The facts and the
-#       input digests are the same functions the single-process statement uses (the demo fixtures of the side).
+#       It does NOT call collateral_call or netting_set_exposure: the arithmetic ran in the workers. The records carry
+#       the amounts only: the facts (the CSA terms among them) and the input digests are read from the agreement
+#       inputs, the demo fixtures of the side, by the same functions the single-process statement uses. The records
+#       hold no digest of those inputs, so the statement cannot check that the workers read the same bytes; the
+#       exposure in the two records is cross-checked (render_collateral_call_statement fails on a mismatch).
 #       Writes OUT.md and prints, one per line: OUTCOME, PAYER, EXPOSURE (units of 10^-4) and AMOUNT (units of 10^-4).
 #
 #   julia --project=vm_report_env build_vm_statement.jl fixtures N DIR
@@ -41,15 +44,9 @@ function side_of(text::AbstractString)::Symbol
     return SIDES[text]
 end
 
-# The facts and the title of the statement, as vm_statement_single gives them (same demo inputs, same phrase).
-function statement_facts(side::Symbol, n::Int)
-    i = VeridianCollateral.demo_inputs(side; n)
-    facts = (
-        agreement_ref = i.agreement_ref, counterparty = i.counterparty, netting_set_ref = i.netting_set_ref,
-        valuation_date = i.valuation_date, terms = i.terms,
-    )
-    return facts
-end
+# The facts of the statement, as vm_statement_single gives them: read from the agreement inputs (the demo
+# fixtures of the side), not from the stored records, which hold the amounts only and no digest of the terms.
+statement_facts(side::Symbol, n::Int) = VeridianReport.vm_statement_facts(VeridianReport.vm_demo_inputs(side; n))
 
 statement_title(side::Symbol) = VeridianReport.VM_DEMO_TITLES[side] * " (" * VeridianReport.STATEMENT_PHRASE * ")"
 
@@ -82,7 +79,7 @@ function fixtures(n::Int, dir::AbstractString)
     parsed = VeridianCollateral.parse_trade_references(read(refs_path, String))
     length(parsed) == n && all(parsed[k] == refs[k] for k in 1:n) ||
         error("the trade references bytes do not parse back to the demo netting set")
-    println("fixtures written: ", membership_path, " ", refs_path)
+    return println("fixtures written: ", membership_path, " ", refs_path)
 end
 
 function stored(side::Symbol, n::Int, out::AbstractString, exposure_path::AbstractString, vm_path::AbstractString)
@@ -100,7 +97,7 @@ function stored(side::Symbol, n::Int, out::AbstractString, exposure_path::Abstra
     println("PAYER\t", r.payer === nothing ? "none" : r.payer)
     println("EXPOSURE\t", units_of(VeridianCollateral.money_value(exposure.netting_set_exposure)))
     println("AMOUNT\t", r.amount === nothing ? "none" : units_of(r.amount))
-    println("statement written: ", out)
+    return println("statement written: ", out)
 end
 
 # The read-only modes (no statement written): the stored records, printed as KEY\tVALUE lines.
@@ -124,13 +121,14 @@ function record_summary(path::AbstractString)
         sub = i.sub_reason === nothing ? "none" : String(i.sub_reason)
         println("REJECTION\t", i.reason, "\t", i.item, "\t", sub)
     end
+    return
 end
 
 # The netting set exposure record: TRADES and EXPOSURE (units of 10^-4), or MISSING when a present value is missing.
 function exposure_summary(path::AbstractString)
     e = read_result(read(path))
     e isa NamedTuple || error("the exposure result is not a record: $(typeof(e))")
-    if haskey(e, :missing_present_values)
+    return if haskey(e, :missing_present_values)
         println("MISSING\t", join(e.missing_present_values, ","))
     else
         println("TRADES\t", e.trades)
@@ -145,12 +143,13 @@ function chunk_summary(path::AbstractString)
     for row in rows
         println("PV\t", row.trade_id, "\t", units_of(VeridianCollateral.money_value(row.present_value)))
     end
+    return
 end
 
 function main(args)
     length(args) >= 1 || error("usage: build_vm_statement.jl single|stored|fixtures|record|exposure|chunk ...")
     mode = args[1]
-    if mode == "single"
+    return if mode == "single"
         length(args) == 4 || error("usage: build_vm_statement.jl single SIDE N OUT.md")
         side = side_of(args[2])
         n = parse(Int, args[3])

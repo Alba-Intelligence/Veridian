@@ -89,7 +89,9 @@ defmodule Veridian.Worker.VmExclusionsTest do
 
     base = C.post_graph(d, dir, result_dir, C.defaults())
 
-    # (b): the node succeeds; its outcome is the named rejection, and the record holds no amounts.
+    # (b): the node succeeds; its outcome is the named rejection. The record holds no decision
+    # amount, but keeps the exposure it computed (spec 32d RejectIncompleteInputs; audit L-5):
+    # the n = 20 book from the bank's side, -8,730,210.2325 (stored scaled by 10^4).
     vm_b =
       C.bind_vm_alone(
         dir,
@@ -105,7 +107,7 @@ defmodule Veridian.Worker.VmExclusionsTest do
     rows_b = C.rows(["record", C.result_file(result_dir, vm_b)])
     assert C.value(rows_b, "OUTCOME") == "rejected"
     assert C.fields(rows_b, "REJECTION") == [["missing_term", "minimum_transfer_amount", "none"]]
-    assert C.value(rows_b, "NETTING_SET_EXPOSURE") == "none"
+    assert C.value(rows_b, "NETTING_SET_EXPOSURE") == "-87302102325"
     assert C.value(rows_b, "AMOUNT") == "none"
     assert C.value(rows_b, "PAYER") == "none"
     assert C.value(rows_b, "TRADES") == "none"

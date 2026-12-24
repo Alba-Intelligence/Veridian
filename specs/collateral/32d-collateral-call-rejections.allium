@@ -30,15 +30,33 @@
 --     zero (G-27), a negative MTA, CSA threshold or independent amount, or a
 --     currency (the base currency or an eligible collateral line's) with no
 --     known minor unit: sub-reason unknown_currency, item "currency <code>"
---     (D-142, G-42). Never replaced by a default.
+--     (D-142, G-42). Also (32 EligibleCollateralSchedule.is_complete): a
+--     negative FX haircut, item "fx_haircut"; a line's haircut below 0, or 1
+--     or more, or for a cash line a haircut plus FX haircut of 1 or more,
+--     item "eligible_line.<line_ref>.haircut"; a concentration share below 0
+--     or above 1, item "concentration_limit.<concentration_group>.max_share";
+--     two lines of one asset class and currency that overlap (their bands
+--     intersect, both are cash, or one is cash and the other a security), one
+--     item "eligible_collateral_schedule.overlap.<line_ref>" per line (32
+--     OneLinePerAsset); a valuation calendar name with no calendar of that
+--     name, item "valuation_calendar" (an absent name is missing_term only,
+--     never a second item). Never replaced by a default.
 --   missing_input: the netting set membership version, the held or posted
 --     collateral inventory version, or the netting set exposure is absent.
 --     Items "netting_set_membership", "collateral_inventory",
---     "collateral_inventory_posted" (G-38), "netting_set_exposure". An
---     absent inventory of either side is never zero collateral; an empty one
---     is (G-39).
+--     "collateral_inventory_posted" (G-38), "netting_set_exposure". A member
+--     trade with no references (16 TradeReferences) is missing_input, item
+--     "trade_references.<trade_id>". An absent inventory of either side is
+--     never zero collateral; an empty one is (G-39).
 --   not_a_valuation_date: the date is not a business day of the agreement's
---     valuation calendar.
+--     valuation calendar, item "not a business day: <date>" (ISO 8601), or
+--     it is outside the validity of the calendar version, item "outside the
+--     valuation calendar <name>: <date>" (never taken as a business day).
+--   Input errors (not a rejection reason, no result is recorded): a price or
+--     an FX rate of zero or below, or an inventory that lists an asset_ref
+--     twice, is refused when the input is read, naming the field (the
+--     asset_ref or the currency); never valued, never counted twice (32
+--     PricesAndRatesNeverDefaulted, CollateralInventory).
 --   ineligible_asset: no eligible collateral line covers an asset of either
 --     pool (G-20). A security with no maturity date cannot be placed in a
 --     residual maturity band, so no line covers it (D-142, G-41).
@@ -54,8 +72,13 @@
 --   by "csa_terms" or "eligible_collateral_schedule"; a security line's lower
 --   bound by "eligible_line.<line_ref>.maturity_from"; a group's missing
 --   limit by "concentration_limit.<concentration_group>"; an unknown
---   currency by "currency <code>"; an asset by its description, or as in
---   G-21 and G-22.
+--   currency by "currency <code>"; a line's haircut by
+--   "eligible_line.<line_ref>.haircut"; a group's share by
+--   "concentration_limit.<concentration_group>.max_share"; an overlap by
+--   "eligible_collateral_schedule.overlap.<line_ref>"; a member trade with
+--   no references by "trade_references.<trade_id>"; a date by "not a
+--   business day: <date>" or "outside the valuation calendar <name>:
+--   <date>"; an asset by its description, or as in G-21 and G-22.
 --
 -- Golden cases: RejectIncompleteInputs, RejectionsNameTheItem,
 --   InputRejectionsNameEveryTerm, LineRejectionsNameTheAsset: G-20, G-21,
@@ -66,7 +89,9 @@
 -- Vocabulary: as 32, 32b and 32e. invalid term: a term present with a value
 --   the rule cannot use. missing input: an input version or the netting set
 --   exposure that is absent. unknown_currency: the sub-reason of
---   invalid_term for a currency with no known minor unit. All NEW.
+--   invalid_term for a currency with no known minor unit. input error: an
+--   input refused when it is read (a price or an FX rate not above zero, an
+--   asset listed twice), naming the field; no result is recorded. All NEW.
 --
 -- Enum values of 32b are written with the alias (vm/rejected,
 --   vm/missing_term, ...). allium 3.7.2 resolves neither form: a misspelt
@@ -305,6 +330,8 @@ invariant ScheduleItemsNamed {
 
 -- maturity_from_item(line) = "eligible_line.<line_ref>.maturity_from";
 -- concentration_limit_item(group) = "concentration_limit.<group>".
+-- The other item names (haircut, max_share, overlap, trade_references, the
+--   valuation date) are listed in the header, by reason.
 -- currency_item(code) = "currency <code>", for example "currency XYZ".
 -- missing_term_items, missing_input_items: as their contract comments; the
 --   rejections shown are sorted by reason, then item.

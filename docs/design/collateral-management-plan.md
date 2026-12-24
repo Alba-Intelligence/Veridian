@@ -30,6 +30,8 @@ Collateral management computes what must move, records what moved, and reports i
 
 ## 2. What exists and what is missing
 
+Status: this section describes the state before plan step 2 (2026-12-18).
+
 Reusable [V]:
 - Bitemporal inputs: `specs/data/01-bitemporal-data.allium` and 01b (corrections, four-eyes). Agreements, balances and
   haircuts fit here.

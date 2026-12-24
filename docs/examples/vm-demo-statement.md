@@ -22,8 +22,9 @@ Trades excluded: none.
 
 ### Netting set exposure
 
+Amounts are shown to the minor unit of the base currency (the cent for USD), rounded half to even, and stored to 4 decimal places (D-004). A figure shown to 4 decimal places is the stored figure.
+
 Netting set exposure from the bank's side: USD 167,765,035.37.
-The exposure is computed exactly to 4 decimals and shown to the cent.
 
 ### Terms used
 
@@ -31,10 +32,10 @@ The exposure is computed exactly to 4 decimals and shown to the cent.
 - Threshold of the bank: USD 0.00. The bank posts only for its own exposure above this amount.
 - Independent amount of CP-1: USD 0.00. It is added to the exposure before the threshold is taken off.
 - Independent amount of the bank: USD 0.00. It is added to the bank's side of the exposure before its threshold is taken off.
-- Minimum transfer amount: USD 500,000.00. A collateral call below this amount is not made.
+- Minimum transfer amount: USD 500,000.00. It is tested on the difference D before rounding: no collateral call is made when |D| is below it. A return rounded down below it is still made (D-142).
 - Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of USD 10,000.00.
 - Eligible collateral schedule: csa-demo. Valuation calendar: US_GOV.
-- Collateral interest rate: 0.043. It is not used in this calculation.
+- Collateral interest rate: 4.30% a year. It is not used in this calculation.
 
 ### Credit support amount
 
@@ -52,8 +53,8 @@ There is nothing posted.
 
 ### Concentration checks
 
-- Held, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
-- Posted, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
+- Held, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00; within the limit.
+- Posted, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00; within the limit.
 
 ### Collateral position and difference
 
@@ -99,8 +100,9 @@ Trades excluded: none.
 
 ### Netting set exposure
 
+Amounts are shown to the minor unit of the base currency (the cent for USD), rounded half to even, and stored to 4 decimal places (D-004). A figure shown to 4 decimal places is the stored figure.
+
 Netting set exposure from the bank's side: USD -167,765,035.37.
-The exposure is computed exactly to 4 decimals and shown to the cent.
 
 ### Terms used
 
@@ -108,10 +110,10 @@ The exposure is computed exactly to 4 decimals and shown to the cent.
 - Threshold of the bank: USD 0.00. The bank posts only for its own exposure above this amount.
 - Independent amount of CP-1: USD 0.00. It is added to the exposure before the threshold is taken off.
 - Independent amount of the bank: USD 0.00. It is added to the bank's side of the exposure before its threshold is taken off.
-- Minimum transfer amount: USD 500,000.00. A collateral call below this amount is not made.
+- Minimum transfer amount: USD 500,000.00. It is tested on the difference D before rounding: no collateral call is made when |D| is below it. A return rounded down below it is still made (D-142).
 - Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of USD 10,000.00.
 - Eligible collateral schedule: csa-demo. Valuation calendar: US_GOV.
-- Collateral interest rate: 0.043. It is not used in this calculation.
+- Collateral interest rate: 4.30% a year. It is not used in this calculation.
 
 ### Credit support amount
 
@@ -129,8 +131,8 @@ There is nothing posted.
 
 ### Concentration checks
 
-- Held, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
-- Posted, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00 (rounded to the cent for display); within the limit.
+- Held, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00; within the limit.
+- Posted, IG corporate: value USD 0.00; limit 25% of the value before the limits, that is USD 0.00; within the limit.
 
 ### Collateral position and difference
 

@@ -7,10 +7,9 @@ const DEMO_VALUATION_DATE = Date(2026, 12, 15)
 const DEMO_TRADE_COUNT = 1000
 const DEMO_KNOWN_AT = DateTime(2026, 12, 15, 18, 0)
 const DEMO_RECORDED_AT = DateTime(2026, 12, 15, 18, 5)
-# The valuation calendar of the demo (A-14, US_GOV): Monday to Friday, less these days.
-const DEMO_HOLIDAYS = Set([Date(2026, 12, 25), Date(2027, 1, 1)])
-
-demo_business_day(d::Date)::Bool = dayofweek(d) <= 5 && !(d in DEMO_HOLIDAYS)
+# The valuation calendar of the demo (A-14, US_GOV) is not held here: the caller passes the calendars
+# (for example VeridianIRSBook.demo_calendars, the pricer's), so the collateral call and the pricer read
+# one calendar.
 
 """
     demo_netting_set(n)
@@ -30,18 +29,20 @@ function demo_netting_set(n::Integer)
 end
 
 """
-    demo_inputs(side; n = DEMO_TRADE_COUNT)
+    demo_inputs(side; calendars, n = DEMO_TRADE_COUNT)
 
 The inputs of one demo book, ready for collateral_call, read from `demo/<side>/` in the package
 directory (`side` is :post, S-15, or :receive, S-14). The netting set exposure is not an
-input here: it comes from the pricer, and the caller passes it to collateral_call. Returns a
+input here: it comes from the pricer, and the caller passes it to collateral_call. `calendars`
+(required) are the calendar versions to choose the valuation calendar from (records with the
+fields of ValuationCalendar, such as VeridianIRSBook.demo_calendars(valuation date)). Returns a
 NamedTuple with the keywords and positional inputs of collateral_call (terms, schedule,
 membership, inventory_held, inventory_posted, prices, fx_rates, valuation_date, the
-identities, trade_references, business_day, known_at, recorded_at). An input that does not
-belong to the demo valuation date, or to the agreement's netting set and counterparty, is
-refused with an InputError.
+identities, trade_references, valuation_calendar, known_at, recorded_at). An input that does not
+belong to the demo valuation date, or to the agreement's netting set and counterparty, or a
+valuation calendar the calendars do not hold, is refused with an InputError.
 """
-function demo_inputs(side::Symbol; n::Integer = DEMO_TRADE_COUNT)
+function demo_inputs(side::Symbol; calendars, n::Integer = DEMO_TRADE_COUNT)
     side in (:post, :receive) || throw(ArgumentError("side must be :post or :receive, got $(repr(side))"))
     dir = joinpath(pkgdir(@__MODULE__), "demo", String(side))
     file(name::AbstractString) = read(joinpath(dir, name), String)
@@ -65,6 +66,9 @@ function demo_inputs(side::Symbol; n::Integer = DEMO_TRADE_COUNT)
         throw(InputError("fx_rates.valuation_date", "not the demo valuation date $DEMO_VALUATION_DATE"))
     fx.base_currency == terms.base_currency ||
         throw(InputError("fx_rates.base_currency", "not the base currency of csa_terms"))
+    valuation_calendar = calendar_named(terms.valuation_calendar, calendars)
+    valuation_calendar === nothing &&
+        throw(InputError("csa_terms.valuation_calendar", "no calendar named $(repr(terms.valuation_calendar)) among the calendars given"))
 
     return (
         agreement_ref = agreement.agreement_ref,
@@ -80,7 +84,7 @@ function demo_inputs(side::Symbol; n::Integer = DEMO_TRADE_COUNT)
         fx_rates = fx.rates,
         valuation_date = DEMO_VALUATION_DATE,
         trade_references = netting.trade_references,
-        business_day = demo_business_day,
+        valuation_calendar = valuation_calendar,
         known_at = DEMO_KNOWN_AT,
         recorded_at = DEMO_RECORDED_AT,
     )

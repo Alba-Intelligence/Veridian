@@ -6,7 +6,7 @@ traces", `collateral-management-plan.md:113` [V]) and acceptance test 7 ("The li
 Quint traces, and every negative control diverges", `:81` [V]). Marks: [V] verified, with the file:line read; [I]
 inferred. Paths are relative to the repository root. Decided and not reopened: D-139 (Veridian records, issues nothing,
 makes no external call), D-144 (G-1 to G-10; the back-office collateral management team's feed is authoritative; one
-balance per agreement and valuation date), D-145 (the term is "collateral call", `decisions.md:114` [V]). R-1 to R-12
+balance per agreement and valuation date), D-145 (the term is "collateral call", `decisions.md:114` [V]), D-146 (the answers to section G of this note). R-1 to R-12
 stay PROPOSED (`collateral-call-lifecycle-design.md` section H [V]); this note builds them as the model has them,
 because the model is authoritative for the transition system (D-055, policy section 11 [V]).
 
@@ -151,7 +151,7 @@ Shell, `Veridian.Collateral.Intake` [I]. Public functions named after the surfac
 2. find the event's agreement (named, or through its collateral call or settlement: `Veridian.Collateral.References`)
    and its configured terms (`counterparty_ref`, opening balance, balance owner); no terms: `{:error, :unknown_agreement}`;
 3. permission check `permitted?(source_adapter, "collateral.lifecycle.record", counterparty_ref)` (spec 32c and 32c-b
-   surface comments [V]; the name is PROPOSED; config `%{permission => %{counterparty_ref => [source]}}`, deny by
+   surface comments [V]; config `%{permission => %{counterparty_ref => [source]}}`, deny by
    default); a refusal returns `{:error, :not_permitted}` and records nothing in the lifecycle tables (32c: "access
    control, not a lifecycle exception" [V]); an event of no agreement needs the permission for some counterparty
    (owner question H-Q1 below); see G-Q5;
@@ -214,7 +214,7 @@ Projection after every step (`replay.ex:32-33` [V], "state differs from the mode
 | Model variable (`collateral_call.qnt:83-99` [V]) | Kind | Projected from |
 |---|---|---|
 | `collateralCalls` | state | `CollateralCall` rows by model id; ids never reported are `NONE_COLLATERAL_CALL` (status `NotReported`) |
-| `settlements` | state | `CollateralSettlement` rows; never instructed is `NONE_SETT`; `attempt` = `instruction_count` (G-Q6) |
+| `settlements` | state | `CollateralSettlement` rows; never instructed is `NONE_SETT`; `instructionCount` = `instruction_count` (G-Q6) |
 | `parked` | state | `ParkedConfirmation` rows with `applied_at` nil and not unmatched |
 | `excMsgs` | state | the payloads of `LifecycleException` rows (through their receipt), mapped back to `Msg`, as a set |
 | `dupKeys` | state | exceptions of kind `duplicate_open_collateral_call`: `{payer, valuationDate}` of their payload |
@@ -410,11 +410,11 @@ commit. Implementers run only the focused commands given. The focused `mix test`
     inferred. Main agent: `mix format`, `alejandra`, `veridian-test`, `veridian-spec-check`, commit, merge.
 11. Publication: allowed (D-146); lib, test, fixtures, `code-check.nix` lines and specs are published.
 
-## G. Open design questions for the owner
+## G. Design questions (G-Q1 to G-Q9 DECIDED, D-146)
 
 Each has a recommended default and its consequence. Only questions that change behaviour or what a reviewer meets.
 
-- G-Q1 Event log or current state? [Default: current-state rows as the spec's entities, PLUS an append-only receipt of
+- G-Q1 DECIDED (D-146). Event log or current state? [Default: current-state rows as the spec's entities, PLUS an append-only receipt of
   every delivered event with its full payload and outcome (`LifecycleEventReceipt`), written in the same transaction.
   The state rows are what everyone reads; the receipts are the audit trail.] Why: `LifecycleException` holds only event,
   reference, kind and reason (`32c:88-94` [V]), not the payload, so without receipts an exception cannot be traced to
@@ -422,14 +422,14 @@ Each has a recommended default and its consequence. Only questions that change b
   (`32c-b:79-84` [V]) becomes a special case: rename it to one `LifecycleEventReceipt` for all events (one name per
   concept), an Allium edit. Alternative: a pure event log with state derived on read; rejected as default because every
   read would replay the log and the spec states its rules on entities.
-- G-Q2 Derived balance as contribution rows? [Default: one `BalanceContribution` row per settled settlement, unique by
+- G-Q2 DECIDED (D-146). Derived balance as contribution rows? [Default: one `BalanceContribution` row per settled settlement, unique by
   settlement, replacing the spec's ghost fields `counted_times` and `ever_settled` (`32c-b:52-55` [V]).] Consequence:
   "no transfer counted twice" is enforced by a unique index; 32c-b gains an entity and loses two ghost fields.
-- G-Q3 Balance break record. [Default: a general `ReconciliationBreak` resource (spec 16 subset) in a new
+- G-Q3 DECIDED (D-146). Balance break record. [Default: a general `ReconciliationBreak` resource (spec 16 subset) in a new
   `Veridian.Reconciliation` domain, owner as a string reference until identities exist; escalation fields stored but
   not acted on in step 8.] Consequence: the trades reconciliation of spec 16 reuses it later. Alternative: a
   collateral-only break table, which would be a second name for a break.
-- G-Q4 Link to the computed result and check difference. The control plane cannot read a stored result: results are
+- G-Q4 DECIDED (D-146). Link to the computed result and check difference. The control plane cannot read a stored result: results are
   decoded by Julia (`read_result.jl` in tests [V]); and nothing maps (agreement, valuation date) to a calc_id today
   [I: no such index found]. [Default: `link_computed_result(collateral_call_ref, calc_id, computed)` is called by the
   run that computed the 32b node, with `computed` = amount and payer read by Julia; the shell stores the calc_id,
@@ -445,24 +445,23 @@ Each has a recommended default and its consequence. Only questions that change b
   call reference, calc_id as text, computed amount and payer, null for none) in the transaction of the link. The kind
   is listed in 32c-b `LifecycleEventReceipt` (the schema test requires the column's values to be the spec's), with a
   comment that its rule is open. Who calls it (the run of the 32b node, treated as a source adapter) is H-Q2 below.
-- G-Q5 Who may record events, and is a refusal recorded? Spec 04 is not built: no permission code exists in the control
-  plane [V]. [Default: `permitted?` reads a configured allow-list of source adapter ids per permission, deny by default;
+- G-Q5 DECIDED (D-146). Who may record events, and is a refusal recorded? Spec 04 is not built; the permission is a configured allow-list per counterparty in `intake.ex` (`permitted?/3`). [Default: `permitted?` reads a configured allow-list of source adapter ids per permission, deny by default;
   `collateral.lifecycle.record` is confirmed as the permission name; a refused event is not a lifecycle record but is
   written to the application log with adapter, event and reference, and returned to the caller as `:not_permitted`.]
   Consequence: when the audit trail (spec 04c) exists, refusals move there. Alternative: record refusals as receipts with
   outcome `refused`, which mixes access control into the lifecycle (32c says it is not a lifecycle exception, `32c:343`
   [V]).
-- G-Q6 The settlement's attempt number. The model counts from 1 (`attempt: 1` on instruction, `collateral_call.qnt:317-318`;
-  `+ 1` on retry, `defs:91-94` [V]), while the calculation attempts of this code base are 0-based ordinals (migration
+- G-Q6 DECIDED (D-146). The settlement's attempt number. The model counts from 1 (`instructionCount: 1` on instruction,
+  `collateral_call.qnt`; `+ 1` on re-instruction, `reinstructedRec` in `collateral_call_defs.qnt` [V]), while the calculation attempts of this code base are 0-based ordinals (migration
   `attempt_sequence_zero_based` [V file name]). The same word with two bases breaks minimum surprise. [Default: call it
   a count, `instruction_count` (1 on the first instruction), in spec, model and code; never "attempt".] Consequence: a
   rename in 32c-b and the model (and the witness `notSettledAfterFail` reads `instructionCount > 1`), regenerated traces.
   Alternative: keep "attempt" as a 0-based ordinal (first instruction 0), a model change.
-- G-Q7 Currency of the amounts. [Default: no currency column in slice 1; every amount is in the agreement's base currency,
+- G-Q7 DECIDED (D-146). Currency of the amounts. [Default: no currency column in slice 1; every amount is in the agreement's base currency,
   stated in each resource's moduledoc; a second currency is refused at intake (explicit error).] Consequence: a later
   multi-currency slice adds a column and a migration. Alternative: a currency column now, checked equal to the base
-  currency. G-Q8 Retention: [Default: nothing is deleted; spec 04c decides when built.] Consequence: tables grow.
-- G-Q9 Balance versions: own table or the spec 01 input series? [Default: own table `collateral_balance_versions` with the
+  currency. G-Q8 DECIDED (D-146). Retention: [Default: nothing is deleted; spec 04c decides when built.] Consequence: tables grow.
+- G-Q9 DECIDED (D-146). Balance versions: own table or the spec 01 input series? [Default: own table `collateral_balance_versions` with the
   amount as a column, as 32c-b defines the entity (`32c-b:87-93` [V]); `Store.InputVersion` holds only a content digest
   and resolves by `recorded_at` (`input_version.ex:86-106` [V], `01-bitemporal-data.allium:364-368` [V]), not by the
   source's `known_at`.] Consequence: the balance is not an input of the 32b node; when the collateral feed kind exists,
@@ -478,16 +477,16 @@ Each has a recommended default and its consequence. Only questions that change b
   partial unique indexes via `custom_indexes ... where:`, and advisory locks through `Repo.query`; all [I], confirmed by
   `mix ash.codegen` in task F-6.
 - Whether the focused `mix test <file>` form works outside `veridian-test` (database setup in `test_helper.exs`).
-- Owner questions from the step 8 audit fixes (2026-12-24), defaults taken in code, not decided:
-  - H-Q1 An event of no agreement (it names a collateral call or settlement no agreement has) has no counterparty to
+- Owner questions from the step 8 audit fixes (2026-12-24), defaults taken in code, OPEN/PROPOSED, not decided:
+  - H-Q1 OPEN/PROPOSED. An event of no agreement (it names a collateral call or settlement no agreement has) has no counterparty to
     scope the permission. [Default: permitted to a source that holds `collateral.lifecycle.record` for some
     counterparty; recorded as an exception of no agreement.] Alternative: refuse it (then it is only in the log).
-  - H-Q2 `link_computed_result` is called by the run of the 32b node, not by the collateral system. [Default: that run
+  - H-Q2 OPEN/PROPOSED. `link_computed_result` is called by the run of the 32b node, not by the collateral system. [Default: that run
     is checked as a source adapter with the same permission, scoped to the agreement's counterparty.] Alternative: a
     permission of its own, or no permission for an internal caller (then no receipt source).
-  - H-Q3 A settlement reference clash is filed as `conflicting_settlement_event` (instruction or confirmation), a
+  - H-Q3 OPEN/PROPOSED. A settlement reference clash is filed as `conflicting_settlement_event` (instruction or confirmation), a
     collateral call reference clash as `event_not_applicable` (as 32c `RecordIssuedException`). No new exception kind
     was added; the reason text names the other agreement. Alternative: a kind of its own (`reference_of_other_agreement`).
-  - H-Q4 The confirmation receipt and exception of a clash are filed under the agreement the event names (or, for an
+  - H-Q4 OPEN/PROPOSED. The confirmation receipt and exception of a clash are filed under the agreement the event names (or, for an
     instruction, the agreement of its collateral call), never under the agreement that holds the reference.
 - Valuation date `:date` against `Timestamp` in 32c (`32c:63` [V]); market practice behind G (no CSA text in the repo).

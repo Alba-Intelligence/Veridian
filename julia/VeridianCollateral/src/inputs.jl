@@ -120,10 +120,17 @@ function json_unique_texts(value, field::AbstractString)::Vector{String}
     return out
 end
 
-# A map from a key (asset ref, currency) to a decimal.
-function json_decimal_map(value, path::AbstractString)::Dict{String, Decimal}
+# A map from a key (asset ref, currency) to a decimal above zero (a price or an FX rate of zero or
+# below is refused, naming the key: 32 PricesAndRatesNeverDefaulted).
+function json_positive_map(value, path::AbstractString)::Dict{String, Decimal}
     json_map(value, path)
-    return Dict{String, Decimal}(String(k) => json_decimal(v, "$path.$k") for (k, v) in value)
+    out = Dict{String, Decimal}()
+    for (k, v) in value
+        d = json_decimal(v, "$path.$k")
+        d > 0 || throw(InputError("$path.$k", "must be above zero, got $(repr(v))"))
+        out[String(k)] = d
+    end
+    return out
 end
 
 const CSA_FIELDS = (
@@ -232,7 +239,8 @@ end
 
 One collateral inventory version, held or posted (CollateralInventory, spec 32). Pass
 `name = "collateral_inventory_posted"` for the posted inventory, so that the field paths
-name the series. An empty holdings list is a real zero.
+name the series. An empty holdings list is a real zero. An asset_ref listed twice is refused,
+naming the second (never counted twice).
 """
 function parse_inventory(json; name::AbstractString = "collateral_inventory")::CollateralInventory
     root = String(name)
@@ -241,6 +249,12 @@ function parse_inventory(json; name::AbstractString = "collateral_inventory")::C
         parse_holding(v, "$root.holdings[$(i - 1)]")
             for (i, v) in enumerate(json_list(json_required(d, "holdings", root), "$root.holdings"))
     ]
+    seen = Set{String}()
+    for (i, h) in enumerate(holdings)
+        h.asset_ref in seen &&
+            throw(InputError("$root.holdings[$(i - 1)].asset_ref", "duplicate asset_ref $(repr(h.asset_ref))"))
+        push!(seen, h.asset_ref)
+    end
     return CollateralInventory(holdings = holdings)
 end
 
@@ -250,14 +264,15 @@ const PRICES_FIELDS = ("valuation_date", "prices")
     parse_prices(json)
 
 The prices of the securities at one valuation date, per 100 face, keyed by asset_ref:
-`(valuation_date, prices)`. A security without an entry is missing_price in collateral_call.
+`(valuation_date, prices)`. A security without an entry is missing_price in collateral_call; a price
+of zero or below is refused (InputError naming it).
 """
 function parse_prices(json)
     root = "prices"
     d = json_object(json_read(json, root), root, PRICES_FIELDS)
     return (
         valuation_date = json_field(d, "valuation_date", root, json_date),
-        prices = json_decimal_map(json_required(d, "prices", root), "$root.prices"),
+        prices = json_positive_map(json_required(d, "prices", root), "$root.prices"),
     )
 end
 
@@ -268,7 +283,8 @@ const FX_FIELDS = ("valuation_date", "base_currency", "rates")
 
 The FX rates at one valuation date, units of the base currency per one unit, keyed by
 currency: `(valuation_date, base_currency, rates)`. A currency without a rate is
-missing_fx_rate in collateral_call; the base currency needs no rate.
+missing_fx_rate in collateral_call; the base currency needs no rate. A rate of zero or below is
+refused (InputError naming it).
 """
 function parse_fx_rates(json)
     root = "fx_rates"
@@ -276,7 +292,7 @@ function parse_fx_rates(json)
     return (
         valuation_date = json_field(d, "valuation_date", root, json_date),
         base_currency = json_field(d, "base_currency", root, json_text),
-        rates = json_decimal_map(json_required(d, "rates", root), "$root.rates"),
+        rates = json_positive_map(json_required(d, "rates", root), "$root.rates"),
     )
 end
 

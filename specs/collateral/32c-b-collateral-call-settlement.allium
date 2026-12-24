@@ -29,22 +29,22 @@
 --     all agreements, as a collateral call reference is (32c). A settlement reference recorded
 --     under another agreement (its settlement's collateral call, or its parked confirmation,
 --     belongs to another agreement) makes the event an exception with its receipt, never a
---     second record (recorded_under_other_agreement; owner, 2026-12-24). NEW.
---   confirmation reference: the source's identifier of one confirmation; the idempotency key. NEW.
---   parked confirmation: a confirmation received before its instruction, held. NEW.
+--     second record (recorded_under_other_agreement; owner, 2026-12-24).
+--   confirmation reference: the source's identifier of one confirmation; the idempotency key.
+--   parked confirmation: a confirmation received before its instruction, held.
 --   collateral balance: cash held under one agreement, signed (held positive, posted
 --     negative, 32b), counting settled collateral only: pending settlements are not in it
 --     and are listed beside it, not netted (D-144 G-3). derived balance: opening balance plus
---     the signed settled transfers up to a date, stored as balance contributions. NEW.
+--     the signed settled transfers up to a date, stored as balance contributions.
 --   balance contribution: the entry one settled settlement adds to the derived balance (its
 --     amount signed by payer), recorded once when the settlement becomes settled, never
---     deleted (D-146 G-Q2). NEW.
+--     deleted (D-146 G-Q2).
 --   instruction count: how many times a settlement was instructed: 1 on the first
 --     instruction, + 1 per re-instruction (D-146 G-Q6; formerly "attempt"). A count, not an
---     ordinal: the 0-based rule for ordinals (D-121) does not apply. NEW.
+--     ordinal: the 0-based rule for ordinals (D-121) does not apply.
 --   lifecycle event receipt: the record of one delivered lifecycle event with its payload as
 --     received and its outcome (applied, parked, duplicate, exception); append-only, the
---     audit trail of the intake (D-146 G-Q1). NEW.
+--     audit trail of the intake (D-146 G-Q1).
 --   balance break: a 16 ReconciliationBreak of kind value_mismatch. Not a new entity.
 
 use "./32c-collateral-call-lifecycle.allium" as lc
@@ -488,7 +488,7 @@ surface SettlementIntake {
 -- Internal events: CollateralCallSettlementChecked(collateral_call), CollateralBalanceChanged(agreement, date).
 
 ------------------------------------------------------------
--- Open Questions (PROPOSED defaults; the owner decides; the questions of the collateral call side are in 32c)
+-- Open Questions (DECIDED (D-144) where marked; the others PROPOSED; the questions of the collateral call side are in 32c)
 ------------------------------------------------------------
 
 open question "DECIDED D-144 G-2 (balance break): which reconciliation holds a collateral balance break, and who owns it? Default: one reconciliation per agreement and valuation date, owned by the agreement's data owner (16 has no collateral reconciliation yet)."

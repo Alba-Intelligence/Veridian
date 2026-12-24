@@ -8,6 +8,7 @@ using VeridianCollateral
 # Test-only: the priced demo book (book_exposure_tests.jl).
 using VeridianIRSBook: demo_book, demo_market
 using VeridianInstruments: present_value, USD
+import VeridianInstruments
 import VeridianCanonical as VC
 
 include("helpers.jl")
@@ -29,6 +30,9 @@ include("golden_cases.jl")
     include("inputs_tests.jl")
     include("demo_tests.jl")
     include("records_tests.jl")
+    include("storage_rounding_tests.jl")
+    include("term_range_tests.jl")
+    include("calendar_tests.jl")
     # The full Arrow round trip of every golden case (about 11 min): VERIDIAN_FULL_ROUNDTRIP=1.
     if get(ENV, "VERIDIAN_FULL_ROUNDTRIP", "") == "1"
         @info "FULL ROUND TRIP RUN: VERIDIAN_FULL_ROUNDTRIP=1, every golden case goes through VeridianResults (about 11 min)"

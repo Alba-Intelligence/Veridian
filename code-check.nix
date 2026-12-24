@@ -61,7 +61,7 @@ in {
     # Ash owns the schema (D-080): the migrations must be what the resources say.
     nice -n 10 mix ash.codegen --check
     ${freshDb}
-    
+      
     # The Julia worker the :julia tests launch (same offline instantiation as
     # veridian-julia-test). Offline: a package missing from the depot is an
     # error, never a download (downloads need the user's approval).
@@ -131,10 +131,12 @@ in {
     cd "$DEVENV_ROOT/julia/VeridianReport"
     julia --project=test -e 'using Pkg; Pkg.instantiate()'
     nice -n 10 julia --project=test test/runtests.jl
-      
+    
     # The committed example deliverables must be what the demonstration produces now.
     cd "$DEVENV_ROOT"
     example_tmp="$(mktemp -d)"
+    # Removed on every exit, also when a comparison fails (this script has no other EXIT trap).
+    trap 'rm -rf "$example_tmp"' EXIT
     veridian-demo-irs 1000 "$example_tmp/irs-demo-report.md" "$example_tmp/irs-demo-submission.md" "$example_tmp/irs-demo-submission.csv" >&2
     for f in irs-demo-report.md irs-demo-submission.md irs-demo-submission.csv; do
       cmp "$example_tmp/$f" "docs/examples/$f" || {
@@ -148,7 +150,6 @@ in {
       echo "docs/examples/vm-demo-statement.md is stale: run veridian-demo-vm 1000 docs/examples/vm-demo-statement.md" >&2
       exit 1
     }
-    rm -rf "$example_tmp"
 
     # The batch definition and its backward plan (D-122; docs/design/batch-dsl.md).
     cd "$DEVENV_ROOT/julia/VeridianBatch"
@@ -490,7 +491,7 @@ in {
     for setting in fsync synchronous_commit full_page_writes; do
       psql -qX -d postgres -c "ALTER SYSTEM SET $setting = on"
     done
-      
+    
     psql -qX -d postgres -c 'SELECT pg_reload_conf()' > /dev/null
     ${freshDb}
     mix run bench/calc_store_bench_durable.exs

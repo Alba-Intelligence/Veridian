@@ -19,7 +19,7 @@ Where the lifecycle starts today [V]:
   and no `known_at` (`records.jl:11`): those are the node's inputs (`agreement`, `valuation_date`, as_of;
   `julia/VeridianWorker/src/CollateralModels.jl:17-20`). A lifecycle record therefore links to the node's calc_id and
   takes agreement and valuation date from the node inputs.
-- The control plane has no collateral code: no file under `control_plane/lib` mentions collateral or margin
+- The control plane has no collateral code (as of 2026-12-22, before plan step 8): no file under `control_plane/lib` mentions collateral or margin
   (search, 0 files) [V]. No collateral call record, Ash resource or adapter exists yet.
 - No feed can deliver collateral data: spec 32 open question on the feed kind (`32-collateral-agreements.allium:428`) [V].
   Until it is closed, lifecycle events come from fixtures and the replay adapter only.

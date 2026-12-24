@@ -4,8 +4,12 @@ defmodule Veridian.Worker.VmDistributedTest do
   a real Port transport, a real Dispatcher and the database: per side 4 chunk nodes (`irs:pv_chunk`), the
   exposure node (`collateral:exposure`) and the collateral call node (`collateral:vm_collateral_call`).
 
-  The statements are rendered from the stored records by `test/support/build_vm_statement.jl` and must equal
-  the single-process statements of `VeridianReport.vm_statement_single` byte for byte. The helpers are in
+  The statements are rendered by `test/support/build_vm_statement.jl` and must equal the single-process
+  statements of `VeridianReport.vm_statement_single` byte for byte. The amounts come from the stored records
+  (the exposure record and the collateral call record, whose two exposures must agree). The CSA terms, the
+  other facts and the input digests do not: the records hold no terms and no digest of the inputs, so they are
+  read from the agreement inputs (the demo fixtures of the side), and this test does not prove that the
+  workers read the same terms. The helpers are in
   `Veridian.Test.VmE2E` and `Veridian.Test.JuliaE2E` (test/support). Timings are printed, not asserted.
 
   Run with the julia tag: `mix test --only julia test/veridian/worker/vm_distributed_test.exs`.

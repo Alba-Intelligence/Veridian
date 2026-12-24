@@ -38,7 +38,7 @@
 -- Vocabulary (docs/design/vocabulary.md "Collateral management" unless NEW):
 --   collateral call: the collateral call as the collateral system reports it, keyed by its collateral call
 --     reference. Veridian's own figure is the computed collateral call of 32b.
---   collateral call reference: the identifier that the back-office collateral management team's feed (D-144 G-2) gives a collateral call. NEW.
+--   collateral call reference: the identifier that the back-office collateral management team's feed (D-144 G-2) gives a collateral call.
 --     Global: unique across all agreements, as a settlement reference is (32c-b). A
 --     reference already recorded under another agreement is an exception with its receipt,
 --     never a second collateral call (RecordIssuedException; owner, 2026-12-24).
@@ -48,8 +48,8 @@
 --     and valuation date (operations: "replaced collateral call"). Not cancelled.
 --   disputed amount, undisputed amount: the contested part; the rest still moves.
 --   agreed amount: the amount accepted for settlement.
---   lifecycle exception: a recorded event that no rule can apply. Never dropped. NEW.
---   check difference: reported collateral call amount less the 32b computed amount. NEW.
+--   lifecycle exception: a recorded event that no rule can apply. Never dropped.
+--   check difference: reported collateral call amount less the 32b computed amount.
 --   payer: counterparty or bank (32b).
 
 use "./32b-variation-margin.allium" as vm
@@ -376,7 +376,7 @@ surface CollateralCallIntake {
 }
 
 ------------------------------------------------------------
--- Open Questions (each with its PROPOSED default; the owner decides)
+-- Open Questions (DECIDED (D-144) where marked; the others PROPOSED)
 ------------------------------------------------------------
 
 open question "DECIDED D-144 G-1 (lifecycle record): the collateral call as the collateral system reports it, keyed by its collateral call reference, linked to Veridian's computed result (32b) by agreement and valuation date (latest known_at); the amount difference is shown and the payer is compared (payer_differs), not a status. Consequence: a lifecycle feed from the back-office collateral management team is needed (the feed-kind question of 32); until then fixtures only."

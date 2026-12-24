@@ -7,8 +7,8 @@
 # Absent or empty bytes mean none. An id that is not in this chunk is a rejection naming it.
 #
 # Result: a list of records, one per trade of the chunk that is not terminated, in book order:
-# `(trade_id, present_value)`, trade_id a String, present_value a Money in USD (VeridianCanonical rounds the
-# Float64 PV to 4 decimal places, half-even). This is the only Float64-to-exact boundary: no chunk-level sum.
+# `(trade_id, present_value)`, trade_id a String, present_value a Money in the trade's notional currency
+# (VeridianCanonical rounds the Float64 PV to 4 decimal places, half-even). This is the only Float64-to-exact boundary: no chunk-level sum.
 
 """
 The trade ids named by the `terminated_trades` input, which must be a JSON list of ids of trades of `chunk`.
@@ -44,7 +44,7 @@ function pv_chunk(job, inputs, prerequisites)
     return [
         (
             trade_id = s.trade_id,
-            present_value = Money(present_value(s, curve, fixings, calendars).amount, "USD"),
+            present_value = Money(present_value(s, curve, fixings, calendars).amount, string(s.fixed.notional.currency)),
         )
             for s in chunk if !(s.trade_id in terminated)
     ]

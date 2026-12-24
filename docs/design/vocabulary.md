@@ -108,6 +108,12 @@ Planned, not built. Reviewer per row. Terms marked [?] are to check against the 
 | CVA | regulatory | Credit valuation adjustment risk capital. Later slice. |
 | bank | finance, legal | The party whose side Veridian takes in an agreement. The other party is the counterparty. |
 | counterparty | finance, legal | The other party of an agreement, identified by its key in the parties feed (16, `counterparty_ref`). |
+| settlement reference | operations | The source's identifier of one transfer. Global: unique across all agreements, as a collateral call reference is (32c). A settlement reference recorded under another agreement makes the event an exception with its receipt, never a second record (`recorded_under_other_agreement`). Spec 32c-b:28-32. |
+| instruction count | operations | How many times a settlement was instructed: 1 on the first instruction, + 1 per re-instruction (D-146 G-Q6; formerly "attempt"). A count, not an ordinal: the 0-based rule for ordinals (D-121) does not apply. Spec 32c-b:42-44. |
+| balance contribution | operations | The entry one settled settlement adds to the derived balance (its amount signed by payer), recorded once when the settlement becomes settled, never deleted (D-146 G-Q2). Spec 32c-b:39-41. |
+| lifecycle event receipt | operations | The record of one delivered lifecycle event with its payload as received and its outcome (applied, parked, duplicate, exception); append-only, the audit trail of the intake (D-146 G-Q1). Spec 32c-b:45-47. |
+| check difference | finance, operations | Reported collateral call amount less the 32b computed amount. Spec 32c:52. |
+| `recorded_under_other_agreement` | operations | The reason of the exception when a settlement reference is recorded under another agreement: the settlement's collateral call, or its parked confirmation, belongs to another agreement. The event gets an exception with its receipt, never a second record. Spec 32c-b:30-32. |
 | CSA terms | finance, legal | The data record of one agreement version's terms: thresholds, independent amounts, MTA, rounding unit, base currency, CSA collateral rate, valuation calendar, schedule key. A missing term is rejected by name, never defaulted. |
 | CSA collateral rate | finance | The interest rate on cash collateral, an explicit input of the agreement. |
 | valuation calendar | operations | The calendar whose business days are the valuation dates of an agreement. |

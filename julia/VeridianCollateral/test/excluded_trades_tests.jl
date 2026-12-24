@@ -44,7 +44,7 @@ end
         TradeReferences(trade_id = "T-1", counterparty_ref = "CP-1", netting_set_ref = "NS-1"),
         TradeReferences(trade_id = "T-3", counterparty_ref = "CP-2", netting_set_ref = "NS-1"),
     ]
-    res = collateral_call_margin(
+    res = variation_margin_result(
         dec("3600000.00"), usd_terms(), demo_schedule(), membership,
         CollateralInventory(holdings = [cash_holding("USD-CASH", "USD", "3000000.00")]),
         Dict{String, Decimal}(), DEMO_FX, VALUATION_DATE; trade_references = refs

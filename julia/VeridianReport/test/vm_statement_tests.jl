@@ -1,9 +1,9 @@
 # The collateral call statement (collateral_call_statement.jl) and the single-process demo (vm_demo.jl).
 # Included by runtests.jl. The cases are built from VeridianCollateral's collateral_call on the demo inputs
-# (demo_inputs), with the exposures and inventories stated here; the statement reads only the stored records.
+# (vm_demo_inputs), with the exposures and inventories stated here; the statement reads only the stored records.
 
 import VeridianCollateral
-using VeridianCollateral: demo_inputs, collateral_call, result_record, exposure_record, dec, Decimal,
+using VeridianCollateral: collateral_call, result_record, exposure_record, dec, Decimal,
     CsaTerms, CollateralInventory, CollateralHolding, TradeReferences
 
 const VM_TITLE = "Test statement: ASSUMED terms, not a real agreement"
@@ -16,7 +16,7 @@ function vm_case(
         side::Symbol; n::Integer = 20, exposure = nothing, held = nothing, posted = nothing,
         refs = nothing, terms = nothing
     )
-    i = demo_inputs(side; n)
+    i = VeridianReport.vm_demo_inputs(side; n)
     e = exposure === nothing ? nothing : dec(exposure)
     t = terms === nothing ? i.terms : terms
     result = collateral_call(
@@ -25,7 +25,7 @@ function vm_case(
         posted === nothing ? i.inventory_posted : posted,
         i.prices, i.fx_rates, i.valuation_date;
         agreement_ref = i.agreement_ref, known_at = i.known_at, recorded_at = i.recorded_at,
-        business_day = i.business_day, trade_references = refs === nothing ? i.trade_references : refs,
+        valuation_calendar = i.valuation_calendar, trade_references = refs === nothing ? i.trade_references : refs,
         netting_set_ref = i.netting_set_ref, counterparty = i.counterparty,
         known_netting_sets = i.known_netting_sets,
     )
@@ -85,14 +85,17 @@ cash(quantity; currency = "USD", ref = "H1") = CollateralInventory(
     # No collateral call: below the minimum transfer amount (500,000), tested before rounding.
     c = vm_case(:receive; exposure = "100000")
     @test c.record.outcome == "no_collateral_call"
-    @test occursin("No collateral call: the difference USD 100,000.00 is below the minimum transfer amount.", vm_render(c))
+    @test occursin(
+        "No collateral call: the difference USD 100,000.0000 is below the minimum transfer amount of USD 500,000.00.",
+        vm_render(c)
+    )
 
     # No collateral call: the difference is zero.
     c = vm_case(:receive; exposure = "0")
     @test occursin("No collateral call: the difference is zero.", vm_render(c))
 
     # Rejected: a base currency with no known minor unit, named with its sub-reason.
-    t = demo_inputs(:receive).terms
+    t = VeridianReport.vm_demo_inputs(:receive; n = 20).terms
     bad = CsaTerms(
         base_currency = "XXX", csa_threshold_counterparty = t.csa_threshold_counterparty,
         csa_threshold_bank = t.csa_threshold_bank, minimum_transfer_amount = t.minimum_transfer_amount,

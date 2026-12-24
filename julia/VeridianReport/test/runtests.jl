@@ -137,3 +137,4 @@ end
 include("chunks_test.jl")
 include("submission_test.jl")
 include("vm_statement_tests.jl")
+include("vm_statement_text_tests.jl")

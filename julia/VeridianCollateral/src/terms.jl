@@ -134,9 +134,20 @@ struct CollateralHolding
     end
 end
 
-# 32 CollateralInventory: an empty inventory is a real zero (32d AbsentInventoryNeverZero).
-@kwdef struct CollateralInventory
+# 32 CollateralInventory: an empty inventory is a real zero (32d AbsentInventoryNeverZero). One holding
+# per asset_ref: an asset listed twice is an ArgumentError, never counted twice.
+struct CollateralInventory
     holdings::Vector{CollateralHolding}
+
+    function CollateralInventory(; holdings)
+        list = collect(CollateralHolding, holdings)
+        seen = Set{String}()
+        for h in list
+            h.asset_ref in seen && throw(ArgumentError("asset_ref $(repr(h.asset_ref)) is listed twice in one inventory"))
+            push!(seen, h.asset_ref)
+        end
+        return new(list)
+    end
 end
 
 # 32 NettingSetMembership: the trade ids a netting set nets.

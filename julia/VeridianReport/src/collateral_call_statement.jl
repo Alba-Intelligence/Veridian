@@ -2,6 +2,8 @@
 # plain English. Pure: the text is a function of the record, the exposure record, the facts, the title and
 # the input digests. No clock, no machine name, no Float64: every amount is the exact Rational that
 # VeridianCollateral.result_from_record gives back, rounded only for display (half to even, as the package).
+# The stored record carries the amounts, not the terms: the terms (facts.terms) and the input digests come from
+# the caller, who reads them from the agreement inputs; the record holds no digest to check them against.
 
 const Decimal = VeridianCollateral.Decimal
 const STATEMENT_PHRASE = "ASSUMED terms, not a real agreement"
@@ -57,15 +59,28 @@ end
 rate_text(x::Decimal)::String = decimal_text(x, 6; min_digits = 2)
 quantity_text(x::Decimal)::String = decimal_text(x, 4)
 percent_text(x::Decimal)::String = decimal_text(x * 100, 4) * "%"
+# A rate a year as a percentage, exact from the stored rate (6 decimals, so 4 decimals once in percent).
+annual_rate_text(x::Decimal)::String = decimal_text(x * 100, 4; min_digits = 2) * "% a year"
 
-# The currency code and the amount, as the statement writes an amount: "USD 1.00".
-labelled(x::Decimal, code::AbstractString)::String = (isempty(code) ? "" : code * " ") * money_text(x, code)
+# The rule of the display of amounts, stated once before the first amount (LOW-1 of the audit, D-004).
+const DISPLAY_RULE = "Amounts are shown to the minor unit of the base currency (the cent for USD), rounded half " *
+    "to even, and stored to 4 decimal places (D-004). A figure shown to 4 decimal places is the stored figure."
+# Written after an amount whose currency is not known, never a bare amount (MED-4 of the audit).
+const NO_CURRENCY = "(currency unknown: the base currency is not set)"
+
+# The currency code and the amount, as the statement writes an amount: "USD 1.00"; with no code, the amount
+# then NO_CURRENCY. `exact` shows the amount at 4 decimals, as stored (D-004), not rounded to the minor unit.
+function labelled(x::Decimal, code::AbstractString; exact::Bool = false)::String
+    amount = exact ? decimal_text(x, 4; min_digits = 4) : money_text(x, code)
+    return isempty(code) ? amount * " " * NO_CURRENCY : code * " " * amount
+end
 
 # A term of the terms version, or "not set" when the record of the terms has none.
 term_text(x, code::AbstractString)::String = x === nothing ? "not set" : labelled(x, code)
 
+# A reason with no words is an error that names it (KeyError), never shown as its symbol.
 function rejection_text(i)::String
-    text = get(REASON_WORDS, i.reason, string(i.reason)) * ": " * i.item
+    text = REASON_WORDS[i.reason] * ": " * i.item
     i.asset_ref === nothing || (text *= " (asset $(i.asset_ref))")
     i.sub_reason === nothing || (text *= " (" * SUB_REASON_WORDS[i.sub_reason] * ")")
     return text
@@ -94,12 +109,12 @@ function pool_block(pool, code::AbstractString, name::AbstractString)::Vector{St
     end
     push!(lines, "")
     push!(
-        lines, "Value before concentration limits: $(term_text(pool.value_before_limit, code)). " *
+        lines, "Value before concentration limits: $(term_text(pool.value_before_limit_rounded, code)). " *
             "Pool value after the limits: $(term_text(pool.pool_value, code))."
     )
     push!(
-        lines, "The pool value is computed exactly from the unrounded lines and rounded once, at the total. " *
-            "The value of each line is rounded to the cent for display only."
+        lines, "The pool value is computed exactly from the unrounded lines and rounded once, at the total; " *
+            "the rounded figure of each line, and the value before the limits, do not feed it."
     )
     return lines
 end
@@ -107,11 +122,11 @@ end
 function concentration_lines(r, code::AbstractString)::Vector{String}
     lines = String[]
     for (name, pool) in (("Held", r.pool_held), ("Posted", r.pool_posted)), c in (pool === nothing ? [] : pool.concentration_checks)
-        status = c.excess > 0 ? "over the limit by $(labelled(c.excess, code))." : "within the limit."
+        status = c.excess_rounded > 0 ? "over the limit by $(labelled(c.excess_rounded, code))." : "within the limit."
         push!(
-            lines, "- $name, $(c.concentration_group): value $(labelled(c.group_value, code)); " *
+            lines, "- $name, $(c.concentration_group): value $(labelled(c.group_value_rounded, code)); " *
                 "limit $(percent_text(c.max_share)) of the value before the limits, that is " *
-                "$(labelled(c.cap_rounded, code)) (rounded to the cent for display); $status"
+                "$(labelled(c.cap_rounded, code)); $status"
         )
     end
     isempty(lines) && return ["No concentration limit applies."]
@@ -131,7 +146,9 @@ function decision_sentence(r, facts, code::AbstractString)::String
     d = r.difference
     d == 0 && return "No collateral call: the difference is zero."
     mta = facts.terms.minimum_transfer_amount
-    abs(d) < mta && return "No collateral call: the difference $(labelled(abs(d), code)) is below the minimum transfer amount."
+    # |D| as stored (4 decimals): at the cent it can show as the MTA itself (MED-1 of the audit).
+    abs(d) < mta && return "No collateral call: the difference $(labelled(abs(d), code; exact = true)) is below " *
+        "the minimum transfer amount of $(labelled(mta, code))."
     return "No collateral call: the difference $(labelled(abs(d), code)) rounds to zero."
 end
 
@@ -160,10 +177,12 @@ function terms_lines(t, code::AbstractString, cp::AbstractString)::Vector{String
         "- Threshold of the bank: $(term_text(t.csa_threshold_bank, code)). The bank posts only for its own exposure above this amount.",
         "- Independent amount of $cp: $(term_text(t.independent_amount_counterparty, code)). It is added to the exposure before the threshold is taken off.",
         "- Independent amount of the bank: $(term_text(t.independent_amount_bank, code)). It is added to the bank's side of the exposure before its threshold is taken off.",
-        "- Minimum transfer amount: $(term_text(t.minimum_transfer_amount, code)). A collateral call below this amount is not made.",
+        "- Minimum transfer amount: $(term_text(t.minimum_transfer_amount, code)). It is tested on the difference D " *
+            "before rounding: no collateral call is made when |D| is below it. A return rounded down below it is " *
+            "still made (D-142).",
         "- Rounding: a delivery is rounded up, and a return is rounded down, to a multiple of $(term_text(t.rounding_unit, code)).",
         "- Eligible collateral schedule: $(something_text(t.eligible_collateral_schedule)). Valuation calendar: $(something_text(t.valuation_calendar)).",
-        "- Collateral interest rate: $(t.csa_collateral_rate === nothing ? "not set" : rate_text(t.csa_collateral_rate)). It is not used in this calculation.",
+        "- Collateral interest rate: $(t.csa_collateral_rate === nothing ? "not set" : annual_rate_text(t.csa_collateral_rate)). It is not used in this calculation.",
     ]
 end
 
@@ -178,15 +197,47 @@ function exclusion_lines(r)::Vector{String}
     )
 end
 
+# The lines of the netting set exposure, from the exposure record: an amount in the currency it is stored in
+# (the present values'); zero when no trade is in force (`(trades = 0,)`: the real zero, in the base currency of
+# the terms); or the trades whose present values are missing. When the collateral call record also holds the
+# exposure, the two stored figures must be equal (ArgumentError otherwise: the records are not of one run).
+function exposure_lines(exposure::NamedTuple, r, code::AbstractString)::Vector{String}
+    if haskey(exposure, :netting_set_exposure)
+        m = exposure.netting_set_exposure
+        value, text = VeridianCollateral.money_value(m), labelled(VeridianCollateral.money_value(m), m.currency)
+    elseif haskey(exposure, :missing_present_values)
+        return [
+            "Netting set exposure: not computed. The present values of these trades are missing: " *
+                "$(join(exposure.missing_present_values, ", ")).",
+        ]
+    elseif get(exposure, :trades, nothing) == 0
+        value = zero(Decimal)
+        text = labelled(value, code) * ". No trade is in force: the exposure is zero, in the base currency of the terms"
+    else
+        throw(ArgumentError("the exposure record has no exposure, no missing present values and trades in force: $(repr(exposure))"))
+    end
+    r.netting_set_exposure === nothing || r.netting_set_exposure == value ||
+        throw(
+        ArgumentError(
+            "the collateral call record holds the netting set exposure $(decimal_text(r.netting_set_exposure, 4)), " *
+                "the exposure record $(decimal_text(value, 4)): the records are not of one run"
+        )
+    )
+    return ["Netting set exposure from the bank's side: $text."]
+end
+
 """
     render_collateral_call_statement(record, exposure; title, inputs_digest, facts, heading_level = 1)::String
 
 The statement of one collateral call. `record` is the stored record of the check (result_record), `exposure` the
-stored record of the netting set exposure (exposure_record). `facts` is a NamedTuple with `agreement_ref`,
-`counterparty`, `netting_set_ref`, `valuation_date` and `terms` (the CsaTerms the check used: the record does
-not hold them). `inputs_digest` lists the input files and parameters, each with its digest or value. `title`
-must contain "ASSUMED terms, not a real agreement". The title is a heading of `heading_level`, the sections
-one level below. The text holds no known_at, recorded_at, clock time or machine name.
+stored record of the netting set exposure (exposure_record); when both hold the exposure they must agree
+(ArgumentError). The records carry the amounts only. `facts` is a NamedTuple with `agreement_ref`,
+`counterparty`, `netting_set_ref`, `valuation_date` and `terms` (the CsaTerms the check used): the record does
+not hold them, nor any digest of them, so the caller reads them from the agreement inputs and the statement
+cannot check them against the record. `inputs_digest` lists the input files and parameters, each with its digest
+or value, as the caller computed them from those inputs. `title` must contain "ASSUMED terms, not a real
+agreement". The title is a heading of `heading_level`, the sections one level below. The text holds no known_at,
+recorded_at, clock time or machine name.
 """
 function render_collateral_call_statement(
         record::NamedTuple, exposure::NamedTuple; title::AbstractString,
@@ -214,15 +265,7 @@ function render_collateral_call_statement(
             exclusion_lines(r)...,
         ]
     )
-    block!(
-        out, "$h Netting set exposure", haskey(exposure, :netting_set_exposure) ? [
-                "Netting set exposure from the bank's side: $(labelled(VeridianCollateral.money_value(exposure.netting_set_exposure), code)).",
-                "The exposure is computed exactly to 4 decimals and shown to the cent.",
-            ] : [
-                "Netting set exposure: not computed. The present values of these trades are missing: " *
-                "$(join(exposure.missing_present_values, ", ")).",
-            ]
-    )
+    block!(out, "$h Netting set exposure", vcat([DISPLAY_RULE, ""], exposure_lines(exposure, r, code)))
     block!(out, "$h Terms used", terms_lines(t, code, facts.counterparty))
     block!(out, "$h Credit support amount", credit_support_lines(r, code, facts.counterparty))
     block!(out, "$h Collateral held", pool_block(r.pool_held, code, "held"))

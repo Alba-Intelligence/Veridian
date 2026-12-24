@@ -15,7 +15,10 @@ const COLLATERAL_WARM_UP_PV = production_model_code("irs:pv_chunk")
 "A warm-up case: `name`, the demo `side`, the `view` (as_priced or mirror), the CSA term `changes`, the
 number of trades `n` and the chunk size, the chunk indexes `skip` left out, and the `outcome` the collateral call
 must give (a `vm` false case checks the exposure only). `held`, `posted` (the holdings of the inventories, as
-JSON values), `prices` and `fx` (the JSON documents) replace the demo fixtures; nothing keeps the fixture."
+JSON values), `prices` and `fx` (the JSON documents) replace the demo fixtures; nothing keeps the fixture.
+`terminated` true terminates every trade of the book (each chunk's terminated_trades names all its trades) and
+leaves the netting set with no member: the real zero exposure. `extra_lines` (JSON values) are added to the
+lines of the demo schedule."
 struct CollateralCase
     name::String
     side::String
@@ -30,15 +33,18 @@ struct CollateralCase
     posted::Union{Nothing, Vector{Dict{String, Any}}}
     prices::Union{Nothing, Dict{String, Any}}
     fx::Union{Nothing, Dict{String, Any}}
+    terminated::Bool
+    extra_lines::Vector{Dict{String, Any}}
 end
 
 CollateralCase(
     name, side, view, outcome; n = 1, size = 1, skip = Int[], changes = [], vm = true,
-    held = nothing, posted = nothing, prices = nothing, fx = nothing
+    held = nothing, posted = nothing, prices = nothing, fx = nothing, terminated = false,
+    extra_lines = Dict{String, Any}[]
 ) = CollateralCase(
     name, side, view, n, size, collect(Int, skip),
     Pair{String, Any}[String(k) => v for (k, v) in changes], vm, outcome,
-    held, posted, prices, fx
+    held, posted, prices, fx, terminated, collect(Dict{String, Any}, extra_lines)
 )
 
 "A cash holding of the warm-up inputs, in its own currency (quantity is the cash amount)."
@@ -75,11 +81,21 @@ const WARM_IG = warm_security("IG-CORP", "investment-grade corporate bond", "100
 #   posted_cash_no_collateral_call         G-36 (posted cash pool, no collateral call)
 #   posted_cash_return          G-33 (posted cash pool, return)
 #   posted_mixed               G-35 (both pools, security and foreign cash posted)
-#   rejected_missing_term       G-27a, G-27b, G-38 (rejections {reason, item})
-#   rejected_missing_price      G-20, G-21, G-22, G-41 (rejections with asset_ref; pool line problems)
-#   rejected_unknown_currency   G-42, G-42b (rejections with sub_reason)
+#   rejected_missing_term       G-27a, G-27b (rejections {reason, item}; empty pools, kept, L-5)
+#   rejected_missing_price      a security with no price alone in the pool (no golden case)
+#   rejected_ineligible_mixed   G-20 (cash and an ineligible security: the pools of a rejection are kept, L-5)
+#   rejected_missing_fx         G-21 (cash and foreign cash with no FX rate)
+#   rejected_price_mixed        G-22 (cash and a security with no price)
+#   rejected_no_maturity        G-41 (a security with no maturity date: no line)
+#   rejected_unknown_currency   G-42 (rejections with sub_reason, no amount stored in the unknown base)
+#   rejected_unknown_line_ccy   G-42b (sub_reason, a complete pool kept)
+#   G-38 (an absent posted inventory) is not a shape a job gives: the posted inventory is a required input of
+#   the job, so its absence is a Rejection, never a stored record (warm_up_test.jl names it).
 #   exposure_missing_pv         the collateral:exposure record of a missing present value (not a collateral call)
+#   exposure_no_trade           the collateral:exposure record (trades = 0) of a netting set with every trade
+#                               terminated (M-2; the collateral call on it has the type of no_collateral_call)
 const COLLATERAL_WARM_UP_CASES = CollateralCase[
+    CollateralCase("exposure_no_trade", "post", "as_priced", "no_collateral_call"; n = 2, terminated = true),
     CollateralCase("delivery_bank", "post", "as_priced", "delivery"; changes = ["minimum_transfer_amount" => "0.00"]),
     CollateralCase("no_collateral_call", "post", "as_priced", "no_collateral_call"; changes = ["minimum_transfer_amount" => "1000000000.00"]),
     CollateralCase("rejected_missing_term", "post", "as_priced", "rejected"; changes = ["minimum_transfer_amount" => nothing]),
@@ -122,6 +138,33 @@ const COLLATERAL_WARM_UP_CASES = CollateralCase[
         held = [warm_cash("USD", "400000.00")], changes = ["base_currency" => "XYZ"],
         fx = Dict{String, Any}("valuation_date" => "2026-12-15", "base_currency" => "XYZ", "rates" => Dict{String, Any}())
     ),
+    CollateralCase(
+        "rejected_ineligible_mixed", "receive", "mirror", "rejected"; n = 20, size = 5,
+        held = [warm_cash("USD", "500000.00"), warm_security("ACME", "common stock", "10000.00", "2031-12-15")],
+        prices = warm_prices(Dict("ACME" => "50.00"))
+    ),
+    CollateralCase(
+        "rejected_missing_fx", "receive", "mirror", "rejected"; n = 20, size = 5,
+        held = [warm_cash("USD", "500000.00"), warm_cash("CHF", "1000000.00")]
+    ),
+    CollateralCase(
+        "rejected_price_mixed", "receive", "mirror", "rejected"; n = 20, size = 5,
+        held = [warm_cash("USD", "500000.00"), WARM_UST_F], prices = warm_prices(Dict{String, String}())
+    ),
+    CollateralCase(
+        "rejected_no_maturity", "receive", "mirror", "rejected"; n = 20, size = 5,
+        held = [delete!(warm_security("UST-NOMAT", "US Treasury", "1000000.00", "2029-12-15"), "maturity_date")],
+        prices = warm_prices(Dict("UST-NOMAT" => "99.00"))
+    ),
+    CollateralCase(
+        "rejected_unknown_line_ccy", "receive", "mirror", "rejected"; n = 20, size = 5,
+        held = [warm_cash("USD", "400000.00")],
+        extra_lines = [
+            Dict{String, Any}(
+                "line_ref" => "XYZ cash", "asset_class" => "cash", "form" => "cash", "currency" => "XYZ", "haircut" => "0",
+            ),
+        ]
+    ),
 ]
 
 collateral_bytes(s::AbstractString) = Vector{UInt8}(codeunits(String(s)))
@@ -140,6 +183,14 @@ function collateral_terms(side::AbstractString, changes)
         value === nothing ? delete!(terms, key) : (terms[key] = value)
     end
     return collateral_bytes(JSON.json(terms))
+end
+
+"The schedule of `side` with `extra_lines` added (the demo fixture as it is when there are none)."
+function collateral_schedule(side::AbstractString, extra_lines)
+    isempty(extra_lines) && return collateral_fixture(side, "schedule.json")
+    schedule = JSON.parse(String(collateral_fixture(side, "schedule.json")))
+    append!(schedule["lines"], extra_lines)
+    return collateral_bytes(JSON.json(schedule))
 end
 
 "The membership and trade reference files of a netting set of `n` trades (netting set NS-1, counterparty CP-1)."
@@ -195,14 +246,21 @@ The inputs of `case`, by job: `chunks` (the chunk index and the files of each ir
 """
 function case_files(case::CollateralCase)
     chunks = [(index, chunk_files(case.n, case.size, index)) for index in 0:div(case.n - 1, case.size) if !(index in case.skip)]
-    exposure = netting_files(case.n)
+    if case.terminated
+        for (index, files) in chunks
+            ids = ["T" * lpad(string(k), 4, '0') for k in (index * case.size + 1):min((index + 1) * case.size, case.n)]
+            files["terminated_trades"] = collateral_bytes(JSON.json(ids))
+        end
+    end
+    members = case.terminated ? 0 : case.n
+    exposure = netting_files(members)
     exposure["agreement"] = collateral_fixture(case.side, "agreement.json")
     exposure["book_view"] = collateral_bytes(case.view)
     case.vm || return (chunks = chunks, exposure = exposure, vm = nothing)
-    vm = netting_files(case.n)
+    vm = netting_files(members)
     vm["agreement"] = collateral_fixture(case.side, "agreement.json")
     vm["csa_terms"] = collateral_terms(case.side, case.changes)
-    vm["eligible_collateral_schedule"] = collateral_fixture(case.side, "schedule.json")
+    vm["eligible_collateral_schedule"] = collateral_schedule(case.side, case.extra_lines)
     vm["collateral_inventory"] = inventory_bytes(case.held, case.side, "inventory_held.json")
     vm["collateral_inventory_posted"] = inventory_bytes(case.posted, case.side, "inventory_posted.json")
     vm["collateral_prices"] = case.prices === nothing ?

@@ -1,7 +1,7 @@
 # The inverse of records.jl: a record read back from VeridianResults gives the exact values
 # again (Money to a Rational by units / 10^4, Rate by units / 10^6). A key that is absent is
 # nothing, never 0. The result is a NamedTuple of exact values, enough for the statement
-# renderer; the rounded line figure value_after_haircut_rounded is returned as stored.
+# renderer; the display figures (the names ending in _rounded, records.jl) are returned as stored.
 
 money_value(m::VC.Money)::Decimal = big(m.units) // big(10)^4
 rate_value(r::VC.Rate)::Decimal = big(r.units) // big(10)^6
@@ -30,9 +30,9 @@ function check_from_record(rec::NamedTuple)::NamedTuple
     return (
         concentration_group = rec.concentration_group,
         max_share = rate_value(rec.max_share),
-        group_value = money_value(rec.group_value),
+        group_value_rounded = money_value(rec.group_value_rounded),
         cap_rounded = money_value(rec.cap_rounded),
-        excess = money_value(rec.excess),
+        excess_rounded = money_value(rec.excess_rounded),
     )
 end
 
@@ -40,8 +40,8 @@ function pool_from_record(rec::NamedTuple)::NamedTuple
     return (
         lines = [line_from_record(l) for l in rec.lines],
         concentration_checks = [check_from_record(c) for c in rec.concentration_checks],
-        value_before_limit = opt(rec, :value_before_limit, money_value),
-        concentration_excess = opt(rec, :concentration_excess, money_value),
+        value_before_limit_rounded = opt(rec, :value_before_limit_rounded, money_value),
+        concentration_excess_rounded = opt(rec, :concentration_excess_rounded, money_value),
         pool_value = opt(rec, :pool_value, money_value),
     )
 end
